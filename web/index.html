@@ -80,6 +80,38 @@
                 </button>
             </div>
             <div id="settings-panel" class="settings-panel hidden">
+                <div class="settings-links">
+                    <button type="button" class="settings-link" id="open-saved-page">
+                        <span class="settings-link-icon"><i class="bi bi-bookmark-star-fill"></i></span>
+                        <span class="settings-link-text"><b>Saved Calculations</b><small>View, edit, share &amp; delete</small></span>
+                        <span class="settings-link-count" id="saved-count-badge">0</span>
+                    </button>
+                    <button type="button" class="settings-link settings-link-green" id="open-bill-page">
+                        <span class="settings-link-icon"><i class="bi bi-check2-circle"></i></span>
+                        <span class="settings-link-text"><b>Bill Clear</b><small>Paid &amp; cleared bills</small></span>
+                        <span class="settings-link-count" id="bill-count-badge">0</span>
+                    </button>
+                    <button type="button" class="settings-link" id="open-export-page">
+                        <span class="settings-link-icon"><i class="bi bi-download"></i></span>
+                        <span class="settings-link-text"><b>Export Data</b><small>CSV for Excel &amp; Sheets</small></span>
+                        <span class="settings-link-count" id="export-count-badge">0</span>
+                    </button>
+                    <button type="button" class="settings-link settings-link-danger" id="open-erase-data">
+                        <span class="settings-link-icon"><i class="bi bi-trash3-fill"></i></span>
+                        <span class="settings-link-text"><b>Erase all saved data</b><small>Saved, bills, history &amp; key</small></span>
+                    </button>
+                </div>
+                <h3><i class="bi bi-shield-lock"></i> Privacy</h3>
+                <button type="button" class="settings-link settings-toggle-row" id="privacy-screen-row" role="switch" aria-checked="true">
+                    <span class="settings-link-icon"><i class="bi bi-eye-slash-fill"></i></span>
+                    <span class="settings-link-text"><b>Privacy screen</b><small>Block screenshots &amp; Recents preview</small></span>
+                    <span class="switch" aria-hidden="true"><span></span></span>
+                </button>
+                <button type="button" class="settings-link settings-toggle-row" id="app-lock-row" role="switch" aria-checked="false">
+                    <span class="settings-link-icon"><i class="bi bi-fingerprint"></i></span>
+                    <span class="settings-link-text"><b>App Lock</b><small>Biometric or device PIN on start</small></span>
+                    <span class="switch" aria-hidden="true"><span></span></span>
+                </button>
                 <h3><i class="bi bi-fonts"></i> Text Size</h3>
                 <div class="font-option active" data-size="medium">
                     <div class="fo-dot"></div>
@@ -572,7 +604,7 @@
                     <div class="compare-total">Total: <span id="compare-compound-total">₹0</span></div>
                 </div>
                 <div class="compare-difference">
-                    <span><i class="bi bi-arrow-up-circle-fill"></i> CI earns more by</span>
+                    <span id="compare-difference-label"><i class="bi bi-arrow-up-circle-fill"></i> CI earns more by</span>
                     <span id="compare-difference-value">₹0</span>
                 </div>
             </div>
@@ -852,13 +884,18 @@
         <section id="normal" class="tab-content">
             <div class="calculator">
                 <!-- Display -->
-                <div id="calc-display" class="calc-display">
-                    <div class="calc-expression-wrap">
-                        <span id="expression"></span>
+                <div class="calc-display-wrap">
+                    <div id="calc-display" class="calc-display">
+                        <div class="calc-expression-wrap">
+                            <span id="expression"></span>
+                        </div>
+                        <div class="calc-result-wrap">
+                            <span id="result">0</span>
+                        </div>
                     </div>
-                    <div class="calc-result-wrap">
-                        <span id="result">0</span>
-                    </div>
+                    <button type="button" id="save-calc-pill" class="save-calc-pill" aria-label="Save calculation">
+                        <i class="bi bi-bookmark-plus-fill"></i><span>Save</span>
+                    </button>
                 </div>
 
                 <!-- Keypad -->
@@ -902,6 +939,149 @@
         <button class="tab-item" data-tab="compare"><i class="bi bi-bar-chart-line"></i><span>Compare</span></button>
         <button class="tab-item" data-tab="normal"><i class="bi bi-grid-3x3-gap-fill"></i><span>Calc</span></button>
     </nav>
+
+    <!-- ============================================================
+         Saved Calculations / Bill Clear (full-screen pages)
+         ============================================================ -->
+    <section id="saved-page" class="saved-page hidden" aria-label="Saved Calculations">
+        <div class="saved-phead">
+            <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+            <h2>Saved</h2>
+            <span class="saved-phead-sp"></span>
+        </div>
+        <div class="saved-searchbar">
+            <input type="search" id="saved-search-input" placeholder="Search title, expression…"
+                   aria-label="Search saved calculations" autocomplete="off">
+            <button type="button" class="icon-btn" id="saved-filter-toggle"
+                    aria-label="Filter by tag" aria-expanded="false">
+                <i class="bi bi-funnel-fill"></i>
+            </button>
+        </div>
+        <div class="saved-fpanel hidden" id="saved-filter-panel"></div>
+        <div class="saved-plist" id="saved-list"></div>
+    </section>
+
+    <section id="bill-page" class="saved-page hidden" aria-label="Bill Clear">
+        <div class="saved-phead">
+            <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+            <h2>Bill Clear</h2>
+            <span class="saved-phead-sp"><span class="saved-badge">Paid Bills</span></span>
+        </div>
+        <div class="saved-plist" id="bill-list"></div>
+    </section>
+
+    <section id="export-page" class="saved-page hidden" aria-label="Export Data">
+        <div class="saved-phead">
+            <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+            <h2>Export Data</h2>
+            <span class="saved-phead-sp"></span>
+        </div>
+        <div class="saved-plist">
+            <p class="export-note">
+                <i class="bi bi-exclamation-triangle-fill"></i>
+                CSV files are not encrypted. Anyone who gets the file can read it.
+            </p>
+            <p class="export-note hidden" id="export-lock-note">
+                <i class="bi bi-shield-lock-fill"></i>
+                Saved data is locked. Use “Start fresh” on the Saved Calculations page first.
+            </p>
+            <button type="button" class="export-card" id="export-saved-btn">
+                <span class="export-icon"><i class="bi bi-bookmark-star-fill"></i></span>
+                <span class="export-text"><b>Saved Calculations</b><small id="export-saved-count">Nothing to export</small></span>
+                <i class="bi bi-download"></i>
+            </button>
+            <button type="button" class="export-card" id="export-bill-btn">
+                <span class="export-icon green"><i class="bi bi-check2-circle"></i></span>
+                <span class="export-text"><b>Bill Clear</b><small id="export-bill-count">Nothing to export</small></span>
+                <i class="bi bi-download"></i>
+            </button>
+            <p class="export-hint">
+                Opens the Android share sheet — choose Files, Drive, WhatsApp or email.
+                The temporary cache file is deleted right after sharing.
+            </p>
+        </div>
+    </section>
+
+    <!-- ============================================================
+         Save / Edit Calculation bottom sheet
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="saved-sheet-overlay">
+        <div class="saved-sheet" role="dialog" aria-modal="true" aria-labelledby="saved-sheet-title">
+            <div class="saved-shead">
+                <h2 id="saved-sheet-title">Save Calculation</h2>
+                <button type="button" class="icon-btn" id="saved-sheet-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody">
+                <div class="saved-preview" id="saved-preview">
+                    <div class="saved-preview-ex" id="saved-preview-expr"></div>
+                    <div class="saved-preview-rs" id="saved-preview-result"></div>
+                </div>
+                <div class="saved-field" id="saved-title-field">
+                    <label class="saved-label" for="saved-title-input">Title *</label>
+                    <input id="saved-title-input" maxlength="80"
+                           placeholder="e.g., Monthly Budget, Shopping Total" autocomplete="off">
+                    <div class="saved-error">Title is required</div>
+                </div>
+                <div class="saved-field hidden" id="saved-expr-field">
+                    <label class="saved-label" for="saved-expr-input">Expression</label>
+                    <div class="saved-opbar">
+                        <button type="button" data-saved-ins="+">+</button>
+                        <button type="button" data-saved-ins="-">−</button>
+                        <button type="button" data-saved-ins="×">×</button>
+                        <button type="button" data-saved-ins="÷">÷</button>
+                        <button type="button" data-saved-ins="(">(</button>
+                        <button type="button" data-saved-ins=")">)</button>
+                    </div>
+                    <input id="saved-expr-input" autocomplete="off" inputmode="text" spellcheck="false">
+                    <div class="saved-live" id="saved-live-result"></div>
+                </div>
+                <div class="saved-field">
+                    <label class="saved-label" for="saved-desc-input">Description <span>(optional)</span></label>
+                    <textarea id="saved-desc-input" maxlength="300" rows="3"
+                              placeholder="Why are you saving this calculation?"></textarea>
+                </div>
+                <div class="saved-field">
+                    <label class="saved-label" for="saved-reminder-input">Reminder <span>(optional)</span></label>
+                    <input id="saved-reminder-input" type="datetime-local">
+                </div>
+                <div class="saved-field">
+                    <label class="saved-label">Tags <span>(optional)</span></label>
+                    <div class="saved-tags" id="saved-tag-picker"></div>
+                </div>
+                <div class="saved-note" id="saved-lock-note">
+                    <i class="bi bi-shield-lock-fill"></i>
+                    <span>Saved privately on this device</span>
+                </div>
+            </div>
+            <div class="saved-sfoot" id="saved-sheet-foot"></div>
+        </div>
+    </div>
+
+    <!-- App toast (with optional Undo) -->
+    <div id="app-toast" class="app-toast" role="status" aria-live="polite"></div>
+
+    <!-- App Lock (biometric / device credential) -->
+    <div id="app-lock" class="app-lock hidden" role="dialog" aria-modal="true" aria-labelledby="app-lock-title">
+        <div class="app-lock-box">
+            <div class="app-lock-icon"><i class="bi bi-shield-lock-fill"></i></div>
+            <h2 id="app-lock-title">App Locked</h2>
+            <p id="app-lock-msg">Unlock to view your saved data.</p>
+            <button type="button" class="saved-btn primary grow" id="app-lock-unlock">
+                <i class="bi bi-fingerprint"></i> Unlock
+            </button>
+            <button type="button" class="saved-btn soft grow hidden" id="app-lock-disable">
+                Turn off App Lock
+            </button>
+        </div>
+    </div>
 
     <!-- Custom Modal (replaces confirm()) -->
     <div id="custom-modal-overlay" class="modal-overlay hidden">

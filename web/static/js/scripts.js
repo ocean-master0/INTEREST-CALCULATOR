@@ -40,7 +40,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Pause CSS animations + flush pending writes when the app is backgrounded
-    function onAppHidden() { flushHistory(); flushResults(); fsFlush(); }
+    function onAppHidden() { flushHistory(); flushResults(); fsFlush(); flushVault(); }
     document.addEventListener('visibilitychange', () => {
         document.documentElement.classList.toggle('app-hidden', document.hidden);
         if (document.hidden) onAppHidden();
@@ -136,6 +136,7 @@ document.addEventListener('DOMContentLoaded', () => {
         compareCompoundInterest: document.getElementById('compare-compound-interest'),
         compareCompoundTotal: document.getElementById('compare-compound-total'),
         compareDifference: document.getElementById('compare-difference-value'),
+        compareDifferenceLabel: document.getElementById('compare-difference-label'),
         compareChartContainer: document.getElementById('compare-chart-container'),
         clearCompare: document.getElementById('clear-compare'),
         
@@ -273,7 +274,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let appState = {
         soundEnabled: localStorage.getItem('soundEnabled') !== 'false',
-        history: JSON.parse(localStorage.getItem('calcHistory') || '[]'),
+        history: [],
         currentResult: null,
         currentEmiResult: null,
         currentSettlementResult: null,
@@ -291,21 +292,18 @@ document.addEventListener('DOMContentLoaded', () => {
     let reverseState = { collectionAmount: '', available: '' };
 
     // ============================================================
-    // External File Mirror — Android/data/<appId>/files/
-    // localStorage remains the fast working copy; every change is
-    // also mirrored to JSON files in the app-specific external
-    // directory so data is visible in the phone's file manager.
-    // On boot, mirrored files can restore history/results if
-    // WebView storage was ever cleared. No-op in plain browsers.
+    // External File Mirror — non-sensitive settings only
+    // History, last results and saved items live in the encrypted
+    // vault now; nothing sensitive is written to external storage.
     // ============================================================
 
     const fsPlugin = (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) || null;
-    const FS_MIRRORED_KEYS = ['calcHistory', 'calcResults', 'fontSize', 'soundEnabled'];
+    const FS_MIRRORED_KEYS = ['fontSize', 'soundEnabled'];
 
     const _fsPending = new Set();
     let _fsTimer = null;
     function fsMirror(key) {
-        if (!fsPlugin) return;
+        if (!fsPlugin || FS_MIRRORED_KEYS.indexOf(key) === -1) return;
         _fsPending.add(key);
         clearTimeout(_fsTimer);
         _fsTimer = setTimeout(fsFlush, 1500);   // batch disk writes
@@ -322,32 +320,462 @@ document.addEventListener('DOMContentLoaded', () => {
         _fsPending.clear();
     }
 
-    async function fsHydrate() {
+    // Remove plaintext history/results mirrors left by older builds.
+    async function cleanupLegacyMirrors(force) {
         if (!fsPlugin) return;
-        for (const key of ['calcHistory', 'calcResults']) {
-            try {
-                const res = await fsPlugin.readFile({
-                    path: `${key}.json`,
-                    directory: 'EXTERNAL',
-                    encoding: 'utf8'
-                });
-                const fileData = JSON.parse(res.data);
-                const localRaw = localStorage.getItem(key);
-                const localData = localRaw ? JSON.parse(localRaw) : null;
-                const count = (v) => Array.isArray(v) ? v.length : (v ? Object.keys(v).length : 0);
-                // Only restore when the mirror holds MORE data than
-                // localStorage (e.g. WebView storage was cleared).
-                if (count(fileData) > count(localData)) {
-                    localStorage.setItem(key, JSON.stringify(fileData));
-                    if (key === 'calcHistory') {
-                        appState.history = fileData;
-                        renderHistory();
-                    } else if (key === 'calcResults') {
-                        restoreResultsFromStorage();
-                    }
-                }
-            } catch (e) { /* no mirror yet - first run */ }
+        if (!force && localStorage.getItem('ic_mirror_cleanup_v1') === '1') return;
+        for (const name of ['calcHistory.json', 'calcResults.json']) {
+            try { await fsPlugin.deleteFile({ path: name, directory: 'EXTERNAL' }); } catch (e) { /* already gone */ }
         }
+        try { localStorage.setItem('ic_mirror_cleanup_v1', '1'); } catch (e) {}
+    }
+
+    // ============================================================
+    // Encrypted vault — saved items, history, last results
+    // AES-GCM (WebCrypto), fresh 12-byte IV per write, versioned
+    // payload, one serialized write queue per key. On Android the
+    // raw key lives in the Android Keystore through SecureStorage;
+    // browsers keep a non-extractable CryptoKey in IndexedDB.
+    // ============================================================
+
+    const VAULT_KEYS = {
+        saved: 'ic_saved_v1',
+        history: 'ic_history_v1',
+        results: 'ic_results_v1'
+    };
+    const VAULT_KEY_NAMES = Object.keys(VAULT_KEYS);
+    const VAULT_PREFIX = 'enc:v1:';
+    const VAULT_LEGACY_PREFIX = 'enc:';
+    const VAULT_BAK = '.bak';
+    const VAULT_DB_NAME = 'ic_keys';
+    const VAULT_DB_STORE = 'k';
+    const VAULT_DB_KEY = 'main';
+    const VAULT_SECURE_KEY = 'ic_vault_key_v1';
+    const VAULT_SECURE_PREFIX = 'capacitor-storage_';
+    const VAULT_SUPPORTED = !!(window.crypto && window.crypto.subtle && window.crypto.getRandomValues);
+
+    let vaultCryptoKey = null;
+    let vaultKeyPromise = null;
+    let vaultReadOnly = false;
+    let vaultLoadPromise = null;
+    let vaultUsingNativeKey = false;
+    let vaultWarned = false;
+    let vaultDb = null;
+    let vaultResults = null;
+    let appLocked = false;
+
+    const vaultChains = { saved: Promise.resolve(), history: Promise.resolve(), results: Promise.resolve() };
+    const vaultTimers = { saved: null, history: null, results: null };
+    const vaultPending = { saved: null, history: null, results: null };
+
+    function vaultNativePlugin() {
+        const cap = window.Capacitor;
+        if (!cap || !cap.Plugins) return null;
+        const native = typeof cap.isNativePlatform === 'function'
+            ? cap.isNativePlatform()
+            : (cap.platform && cap.platform !== 'web');
+        return native ? (cap.Plugins.SecureStorage || null) : null;
+    }
+
+    function vaultIdbOpen() {
+        if (vaultDb) return Promise.resolve(vaultDb);
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(VAULT_DB_NAME, 1);
+            req.onupgradeneeded = () => {
+                if (!req.result.objectStoreNames.contains(VAULT_DB_STORE)) {
+                    req.result.createObjectStore(VAULT_DB_STORE);
+                }
+            };
+            req.onsuccess = () => {
+                vaultDb = req.result;
+                resolve(vaultDb);
+            };
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function vaultIdbGet(create) {
+        if (!window.indexedDB || !VAULT_SUPPORTED) return null;
+        const db = await vaultIdbOpen();
+        const existing = await new Promise((resolve, reject) => {
+            const q = db.transaction(VAULT_DB_STORE).objectStore(VAULT_DB_STORE).get(VAULT_DB_KEY);
+            q.onsuccess = () => resolve(q.result);
+            q.onerror = () => reject(q.error);
+        });
+        if (existing) return existing;
+        if (!create) return null;
+        const key = await crypto.subtle.generateKey(
+            { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+        );
+        await new Promise((resolve) => {
+            const tx = db.transaction(VAULT_DB_STORE, 'readwrite');
+            tx.objectStore(VAULT_DB_STORE).put(key, VAULT_DB_KEY);
+            tx.oncomplete = resolve;
+            tx.onerror = resolve;
+        });
+        return key;
+    }
+
+    async function vaultDropIdbKey() {
+        if (!window.indexedDB) return;
+        try {
+            // Do not create an empty key database on a fresh install.
+            if (!vaultDb && indexedDB.databases) {
+                const dbs = await indexedDB.databases();
+                if (!dbs.some((db) => db.name === VAULT_DB_NAME)) return;
+            }
+            const db = vaultDb || await vaultIdbOpen();
+            await new Promise((resolve) => {
+                const tx = db.transaction(VAULT_DB_STORE, 'readwrite');
+                tx.objectStore(VAULT_DB_STORE).delete(VAULT_DB_KEY);
+                tx.oncomplete = resolve;
+                tx.onerror = resolve;
+            });
+        } catch (e) { /* best effort */ }
+    }
+
+    async function vaultNativeRawKey(create) {
+        const plugin = vaultNativePlugin();
+        if (!plugin) return null;
+        const prefixedKey = VAULT_SECURE_PREFIX + VAULT_SECURE_KEY;
+        try {
+            const res = await plugin.internalGetItem({ prefixedKey, sync: false });
+            const data = res && res.data;
+            if (typeof data === 'string' && data) return b64ToBytes(data);
+            if (!create) return null;
+            const raw = crypto.getRandomValues(new Uint8Array(32));
+            await plugin.internalSetItem({ prefixedKey, data: bufToB64(raw.buffer), sync: false });
+            return raw;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    async function vaultEnsureKey() {
+        if (vaultCryptoKey) return vaultCryptoKey;
+        if (!VAULT_SUPPORTED) return null;
+        if (!vaultKeyPromise) {
+            vaultKeyPromise = (async () => {
+                const raw = await vaultNativeRawKey(true);
+                if (raw) {
+                    vaultUsingNativeKey = true;
+                    return crypto.subtle.importKey(
+                        'raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']
+                    );
+                }
+                return vaultIdbGet(true);
+            })().then((key) => {
+                vaultCryptoKey = key;
+                return key;
+            }).catch(() => {
+                vaultKeyPromise = null;
+                return null;
+            });
+        }
+        return vaultKeyPromise;
+    }
+
+    async function vaultEncryptJson(json) {
+        const key = await vaultEnsureKey();
+        if (!key) return null;
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const plain = new TextEncoder().encode('{"v":1,"d":' + json + '}');
+        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain);
+        return VAULT_PREFIX + bufToB64(iv) + '.' + bufToB64(ct);
+    }
+
+    async function vaultDecryptRaw(raw, keyOverride) {
+        const key = keyOverride || await vaultEnsureKey();
+        if (!key) throw new Error('No vault key');
+        let body = String(raw || '');
+        if (body.indexOf(VAULT_PREFIX) === 0) body = body.slice(VAULT_PREFIX.length);
+        else if (body.indexOf(VAULT_LEGACY_PREFIX) === 0) body = body.slice(VAULT_LEGACY_PREFIX.length);
+        else throw new Error('Not encrypted');
+        const parts = body.split('.');
+        if (parts.length !== 2) throw new Error('Bad vault format');
+        const plain = await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv: b64ToBytes(parts[0]) },
+            key,
+            b64ToBytes(parts[1])
+        );
+        const parsed = JSON.parse(new TextDecoder().decode(plain));
+        if (parsed && typeof parsed === 'object' && parsed.v === 1 &&
+            Object.prototype.hasOwnProperty.call(parsed, 'd')) {
+            return parsed.d;
+        }
+        return parsed;
+    }
+
+    // Decrypt with the current key, falling back to the old IDB-only
+    // key so an interrupted native-key migration never loses data.
+    async function vaultDecryptStored(raw) {
+        try {
+            return { value: await vaultDecryptRaw(raw), legacy: false };
+        } catch (e) {
+            const legacyKey = await vaultIdbGet(false);
+            if (!legacyKey) throw e;
+            return { value: await vaultDecryptRaw(raw, legacyKey), legacy: true };
+        }
+    }
+
+    // Migration helper: throws on failure so callers can keep the
+    // plaintext original instead of deleting it.
+    async function vaultWriteImmediate(kind, json) {
+        if (vaultReadOnly) throw new Error('Vault is read-only');
+        const enc = await vaultEncryptJson(json);
+        if (!enc) throw new Error('Encryption unavailable');
+        localStorage.setItem(VAULT_KEYS[kind], enc);
+    }
+
+    function vaultWriteNow(kind, json) {
+        const run = vaultChains[kind].then(async () => {
+            if (vaultReadOnly) return false;
+            try {
+                const enc = await vaultEncryptJson(json);
+                // Fail closed: never fall back to a plaintext blob.
+                if (!enc) throw new Error('Encryption unavailable');
+                localStorage.setItem(VAULT_KEYS[kind], enc);
+                return true;
+            } catch (e) {
+                // Keep the newest value in memory and retry on the next
+                // save/flush instead of writing unencrypted data.
+                vaultPending[kind] = json;
+                if (!vaultWarned) {
+                    vaultWarned = true;
+                    showAppToast('Could not save securely — will retry');
+                }
+                return false;
+            }
+        }).catch(() => false);
+        vaultChains[kind] = run;
+        return run;
+    }
+
+    // Immediate write used by actions that must know whether the data
+    // actually reached the encrypted vault (e.g. saving a new item).
+    function vaultSetNow(kind, value) {
+        if (vaultReadOnly || !VAULT_KEYS[kind]) return Promise.resolve(false);
+        let json;
+        try { json = JSON.stringify(value); } catch (e) { return Promise.resolve(false); }
+        if (vaultTimers[kind]) {
+            clearTimeout(vaultTimers[kind]);
+            vaultTimers[kind] = null;
+        }
+        vaultPending[kind] = null;
+        return vaultWriteNow(kind, json);
+    }
+
+    function vaultSet(kind, value) {
+        if (vaultReadOnly || !VAULT_KEYS[kind]) return;
+        let json;
+        try { json = JSON.stringify(value); } catch (e) { return; }
+        vaultPending[kind] = json;
+        clearTimeout(vaultTimers[kind]);
+        vaultTimers[kind] = setTimeout(() => {
+            vaultTimers[kind] = null;
+            const pending = vaultPending[kind];
+            vaultPending[kind] = null;
+            if (pending != null) vaultWriteNow(kind, pending);
+        }, 300);
+    }
+
+    function flushVault(kind) {
+        const kinds = kind ? [kind] : VAULT_KEY_NAMES;
+        kinds.forEach((name) => {
+            if (vaultTimers[name]) {
+                clearTimeout(vaultTimers[name]);
+                vaultTimers[name] = null;
+            }
+            if (vaultPending[name] != null) {
+                const pending = vaultPending[name];
+                vaultPending[name] = null;
+                vaultWriteNow(name, pending);
+            }
+        });
+    }
+
+    function vaultFail(storageKey, raw) {
+        vaultReadOnly = true;
+        try {
+            if (raw) localStorage.setItem(storageKey + VAULT_BAK, raw);
+        } catch (e) { /* backup is best effort */ }
+        showAppToast('Saved data could not be decrypted');
+    }
+
+    async function vaultLoad() {
+        if (vaultLoadPromise) return vaultLoadPromise;
+        vaultLoadPromise = (async () => {
+            // No eager key creation: an empty install (or a just-wiped
+            // app) should not leave a fresh key in IndexedDB until the
+            // user actually saves something.
+
+            // ---- saved items ----
+            const savedRaw = localStorage.getItem(VAULT_KEYS.saved);
+            if (savedRaw) {
+                try {
+                    let parsed;
+                    let rewrite = false;
+                    if (savedRaw.indexOf(VAULT_PREFIX) === 0 ||
+                        savedRaw.indexOf(VAULT_LEGACY_PREFIX) === 0) {
+                        const decoded = await vaultDecryptStored(savedRaw);
+                        parsed = decoded.value;
+                        rewrite = decoded.legacy || savedRaw.indexOf(VAULT_PREFIX) !== 0;
+                    } else {
+                        parsed = JSON.parse(savedRaw);
+                        rewrite = true;
+                    }
+                    if (Array.isArray(parsed)) {
+                        savedItems = parsed.map(normalizeSavedItem).filter(Boolean);
+                        if (rewrite) {
+                            try { await vaultWriteImmediate('saved', JSON.stringify(parsed)); } catch (e) {}
+                        }
+                    }
+                } catch (e) {
+                    vaultFail(VAULT_KEYS.saved, savedRaw);
+                }
+            }
+
+            // ---- history (plaintext migration is idempotent) ----
+            let historyData = null;
+            const histRaw = localStorage.getItem(VAULT_KEYS.history);
+            if (histRaw) {
+                try {
+                    const decoded = await vaultDecryptStored(histRaw);
+                    historyData = decoded.value;
+                    if ((decoded.legacy || histRaw.indexOf(VAULT_PREFIX) !== 0) && Array.isArray(historyData)) {
+                        try { await vaultWriteImmediate('history', JSON.stringify(historyData)); } catch (e) {}
+                    }
+                } catch (e) {
+                    vaultFail(VAULT_KEYS.history, histRaw);
+                }
+            }
+            if (!historyData) {
+                const legacy = localStorage.getItem('calcHistory');
+                if (legacy) {
+                    try {
+                        const parsed = JSON.parse(legacy);
+                        if (Array.isArray(parsed)) {
+                            historyData = parsed;
+                            await vaultWriteImmediate('history', JSON.stringify(parsed));
+                            localStorage.removeItem('calcHistory');
+                        }
+                    } catch (e) { /* keep plaintext for next run */ }
+                }
+            }
+            if (Array.isArray(historyData)) appState.history = historyData;
+
+            // ---- last results ----
+            let resultsData = null;
+            const resRaw = localStorage.getItem(VAULT_KEYS.results);
+            if (resRaw) {
+                try {
+                    const decoded = await vaultDecryptStored(resRaw);
+                    resultsData = decoded.value;
+                    if ((decoded.legacy || resRaw.indexOf(VAULT_PREFIX) !== 0) &&
+                        resultsData && typeof resultsData === 'object') {
+                        try { await vaultWriteImmediate('results', JSON.stringify(resultsData)); } catch (e) {}
+                    }
+                } catch (e) {
+                    vaultFail(VAULT_KEYS.results, resRaw);
+                }
+            }
+            if (!resultsData) {
+                const legacy = localStorage.getItem('calcResults');
+                if (legacy) {
+                    try {
+                        const parsed = JSON.parse(legacy);
+                        if (parsed && typeof parsed === 'object') {
+                            resultsData = parsed;
+                            await vaultWriteImmediate('results', JSON.stringify(parsed));
+                            localStorage.removeItem('calcResults');
+                        }
+                    } catch (e) { /* keep plaintext for next run */ }
+                }
+            }
+            if (resultsData && typeof resultsData === 'object') vaultResults = resultsData;
+
+            // The native key replaced the old IDB-only key; remove it.
+            if (vaultUsingNativeKey) await vaultDropIdbKey();
+
+            savedLoaded = true;
+            if (!appLocked) {
+                renderSavedLists();
+                renderHistory();
+                if (vaultResults) restoreResultsFromStorage(vaultResults);
+            }
+        })();
+        return vaultLoadPromise;
+    }
+
+    async function vaultStartFresh() {
+        await Promise.all(Object.values(vaultChains));
+        vaultReadOnly = false;
+        VAULT_KEY_NAMES.forEach((kind) => {
+            clearTimeout(vaultTimers[kind]);
+            vaultTimers[kind] = null;
+            vaultPending[kind] = null;
+            try {
+                localStorage.removeItem(VAULT_KEYS[kind]);
+                localStorage.removeItem(VAULT_KEYS[kind] + VAULT_BAK);
+            } catch (e) {}
+        });
+        ['calcHistory', 'calcResults'].forEach((key) => {
+            try { localStorage.removeItem(key); } catch (e) {}
+        });
+        savedItems = [];
+        appState.history = [];
+        vaultResults = null;
+        vaultCryptoKey = null;
+        vaultKeyPromise = null;
+        await cleanupLegacyMirrors(true);
+        await sweepExportCache();
+        location.reload();
+    }
+
+    async function vaultWipe() {
+        await Promise.all(Object.values(vaultChains));
+        VAULT_KEY_NAMES.forEach((kind) => {
+            clearTimeout(vaultTimers[kind]);
+            vaultTimers[kind] = null;
+            vaultPending[kind] = null;
+            try {
+                localStorage.removeItem(VAULT_KEYS[kind]);
+                localStorage.removeItem(VAULT_KEYS[kind] + VAULT_BAK);
+            } catch (e) {}
+        });
+        ['calcHistory', 'calcResults', 'ic_mirror_cleanup_v1'].forEach((key) => {
+            try { localStorage.removeItem(key); } catch (e) {}
+        });
+
+        try {
+            if (vaultDb) { vaultDb.close(); vaultDb = null; }
+            await new Promise((resolve) => {
+                const req = indexedDB.deleteDatabase(VAULT_DB_NAME);
+                req.onsuccess = resolve;
+                req.onerror = resolve;
+                req.onblocked = resolve;
+            });
+        } catch (e) { /* best effort */ }
+
+        const plugin = vaultNativePlugin();
+        if (plugin) {
+            try {
+                await plugin.internalRemoveItem({
+                    prefixedKey: VAULT_SECURE_PREFIX + VAULT_SECURE_KEY,
+                    sync: false
+                });
+            } catch (e) { /* best effort */ }
+        }
+
+        await cleanupLegacyMirrors(true);
+        await sweepExportCache();
+
+        savedItems = [];
+        appState.history = [];
+        vaultResults = null;
+        vaultCryptoKey = null;
+        vaultKeyPromise = null;
+        location.reload();
     }
 
     // Initialize sound icon
@@ -370,16 +798,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 currentSplitResult: appState.currentSplitResult ? { ...appState.currentSplitResult, text: undefined } : null,
                 currentDiscountResult: appState.currentDiscountResult ? { ...appState.currentDiscountResult, text: undefined } : null,
             };
-            localStorage.setItem('calcResults', JSON.stringify(data));
-            fsMirror('calcResults');
+            vaultSet('results', data);
         } catch (e) {}
     }
 
-    function restoreResultsFromStorage() {
+    function restoreResultsFromStorage(data) {
         try {
-            const raw = localStorage.getItem('calcResults');
-            if (!raw) return;
-            const data = JSON.parse(raw);
+            if (!data || typeof data !== 'object') return;
             if (data.currentResult) {
                 appState.currentResult = data.currentResult;
                 appState.currentResult.text = '';
@@ -394,31 +819,43 @@ document.addEventListener('DOMContentLoaded', () => {
                         it = tt - r0.principal;
                     }
                     const f = v => Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                    elements.interestResult.innerHTML = `${r0.type === 'compound' ? 'Compound' : 'Simple'} Interest: ₹${f(it)}<br>Total Amount: ₹${f(tt)}`;
+                    const typeLabel = r0.type === 'compound' ? 'Compound' : 'Simple';
+                    elements.interestResult.innerHTML = `${typeLabel} Interest: ₹${f(it)}<br>Total Amount: ₹${f(tt)}`;
                     elements.resultActions?.classList.remove('hidden');
+                    // The saved copy strips share text; rebuild it so Share/WhatsApp
+                    // still work after the app is reopened.
+                    appState.currentResult.text = `${typeLabel} Interest: ₹${f(it)}\nTotal Amount: ₹${f(tt)}`;
                 }
             }
             if (data.currentSplitResult) {
                 appState.currentSplitResult = data.currentSplitResult;
-                appState.currentSplitResult.text = '';
+                const r0 = data.currentSplitResult;
+                if (Array.isArray(r0.shares)) {
+                    appState.currentSplitResult.text = generateSplitText(
+                        r0.shares, Number(r0.subtotal) || 0, Number(r0.taxAmt) || 0,
+                        Number(r0.tipAmt) || 0, Number(r0.discount) || 0,
+                        Number(r0.grandTotal) || 0, Array.isArray(r0.names) ? r0.names : splitState.personNames,
+                        r0.mode || splitState.mode
+                    );
+                } else {
+                    appState.currentSplitResult.text = '';
+                }
             }
             if (data.currentEmiResult) {
                 appState.currentEmiResult = data.currentEmiResult;
-                appState.currentEmiResult.text = '';
-                if (elements.emiMonthly) {
-                    elements.emiMonthly.textContent = `₹${Number(data.currentEmiResult.emi).toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
-                    elements.emiTotalInterest.textContent = `₹${Number(data.currentEmiResult.totalInterest).toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
-                    elements.emiTotalPayment.textContent = `₹${Number(data.currentEmiResult.totalPayment).toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
+                const r0 = data.currentEmiResult;
+                r0.text = '';
+                if (elements.emiMonthly && isFinite(Number(r0.emi))) {
+                    elements.emiMonthly.textContent = `₹${Number(r0.emi).toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
+                    elements.emiTotalInterest.textContent = `₹${Number(r0.totalInterest).toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
+                    elements.emiTotalPayment.textContent = `₹${Number(r0.totalPayment).toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
                     elements.emiBreakdown?.classList.remove('hidden');
                     elements.emiActions?.classList.remove('hidden');
+                    r0.text = `EMI Calculator Result\nLoan: ₹${Number(r0.principal).toLocaleString('en-IN')}\nRate: ${r0.rate}% p.a.\nTenure: ${r0.tenure} months\n\nMonthly EMI: ₹${Number(r0.emi).toLocaleString('en-IN', {maximumFractionDigits: 0})}\nTotal Interest: ₹${Number(r0.totalInterest).toLocaleString('en-IN', {maximumFractionDigits: 0})}\nTotal Payment: ₹${Number(r0.totalPayment).toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
                 }
             }
         } catch (e) {}
     }
-
-    restoreResultsFromStorage();
-    // Restore data that exists only in the external mirror files (was never called before)
-    fsHydrate();
 
     // ============================================================
     // Haptic Feedback (Issue 5)
@@ -645,15 +1082,21 @@ document.addEventListener('DOMContentLoaded', () => {
         switch (item.type) {
             case 'Interest': {
                 switchToTab('interest');
+                if (appState.isDateMode) elements.dateModeToggle?.click();
                 if (data.principal) {
                     document.getElementById('principal').value = Number(data.principal).toLocaleString('en-IN');
-                    if (data.rate) document.getElementById('rate').value = data.rate;
-                    if (data.time) document.getElementById('time').value = data.time;
+                    if (data.rate != null) document.getElementById('rate').value = data.rate;
+                    if (data.time != null) document.getElementById('time').value = data.time;
                     if (data.timeUnit) document.getElementById('time_unit').value = data.timeUnit;
-                    if (data.type === 'compound') {
-                        document.getElementById('interest_type').value = 'compound';
-                        document.querySelector('.slider-track')?.classList.add('active-compound');
-                        document.getElementById('frequency-group').style.display = 'block';
+                    const isCompound = data.type === 'compound';
+                    document.getElementById('interest_type').value = isCompound ? 'compound' : 'simple';
+                    document.querySelector('.slider-track')?.classList.toggle('active-compound', isCompound);
+                    document.getElementById('frequency-group').style.display = isCompound ? 'block' : 'none';
+                    if (isCompound && data.frequency) {
+                        document.getElementById('frequency').value = data.frequency;
+                        document.querySelectorAll('.freq-chip').forEach(c => {
+                            c.classList.toggle('active', c.dataset.value === data.frequency);
+                        });
                     }
                     // Re-submit to recalculate
                     document.getElementById('interest-form')?.dispatchEvent(new Event('submit'));
@@ -664,7 +1107,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 switchToTab('emi');
                 if (data.principal) {
                     document.getElementById('emi-principal').value = Number(data.principal).toLocaleString('en-IN');
-                    if (data.rate) document.getElementById('emi-rate').value = data.rate;
+                    if (data.rate != null) document.getElementById('emi-rate').value = data.rate;
                     if (data.tenure) {
                         document.getElementById('emi-tenure').value = data.tenure;
                         document.getElementById('emi-tenure-unit').value = 'Months';
@@ -688,11 +1131,80 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             case 'Bill Split': {
                 switchToTab('split');
-                if (data.shares) {
-                    elements.splitTotal.value = Number(data.grandTotal || data.subtotal || 0).toLocaleString('en-IN');
-                    if (data.taxAmt) elements.splitTax.value = data.taxAmt.toFixed(2);
-                    if (data.tipAmt) elements.splitTip.value = data.tipAmt.toFixed(2);
-                    if (data.discount) elements.splitDiscount.value = data.discount.toFixed(2);
+                if (Array.isArray(data.shares) && data.shares.length) {
+                    const shares = data.shares;
+                    const names = Array.isArray(data.names) && data.names.length
+                        ? data.names.slice()
+                        : shares.map((_, i) => `Person ${i + 1}`);
+                    let count = parseInt(data.peopleCount, 10);
+                    if (!Number.isInteger(count) || count < 2) count = names.length || shares.length;
+                    count = Math.max(2, Math.min(10, count));
+                    while (names.length < count) names.push(`Person ${names.length + 1}`);
+                    names.length = count;
+
+                    splitState.peopleCount = count;
+                    splitState.personNames = names;
+                    splitState.mode = ['equal', 'custom', 'percent', 'ratio', 'items'].includes(data.mode) ? data.mode : 'equal';
+                    splitState.roundOff = !!data.roundOff;
+                    splitState.proportionalTax = data.proportionalTax !== false;
+
+                    // History stores the pre-discount total and percentage rates.
+                    // Older entries only have absolute tax/tip amounts, so derive
+                    // the rates from the stored subtotal instead.
+                    const discountAmt = Math.max(0, Number(data.discount) || 0);
+                    const storedInputTotal = data.inputTotal == null ? NaN : Number(data.inputTotal);
+                    const baseTotal = Number.isFinite(storedInputTotal)
+                        ? storedInputTotal
+                        : (Number(data.subtotal) || 0) + discountAmt;
+                    const storedSubtotal = Number(data.subtotal) || 0;
+                    let taxPct = Number(data.taxPct);
+                    if (!Number.isFinite(taxPct)) taxPct = storedSubtotal > 0 ? (Number(data.taxAmt) || 0) / storedSubtotal * 100 : 0;
+                    let tipPct = Number(data.tipPct);
+                    if (!Number.isFinite(tipPct)) tipPct = storedSubtotal > 0 ? (Number(data.tipAmt) || 0) / storedSubtotal * 100 : 0;
+
+                    elements.splitTotal.value = baseTotal > 0 ? baseTotal.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '';
+                    elements.splitTax.value = taxPct > 0 ? trimNum(taxPct) : '';
+                    elements.splitTip.value = tipPct > 0 ? trimNum(tipPct) : '';
+                    elements.splitDiscount.value = discountAmt > 0 ? trimNum(discountAmt) : '';
+
+                    // Mode chips and panels
+                    document.querySelectorAll('.split-chip').forEach(c => {
+                        c.classList.toggle('active', c.dataset.mode === splitState.mode);
+                    });
+                    elements.splitModeInput.value = splitState.mode;
+                    elements.itemsSection?.classList.toggle('hidden', splitState.mode !== 'items');
+
+                    // Toggles
+                    elements.roundToggle.setAttribute('aria-checked', String(splitState.roundOff));
+                    elements.roundToggle.classList.toggle('on', splitState.roundOff);
+                    elements.roundToggle.querySelector('.toggle-pill')?.classList.toggle('on', splitState.roundOff);
+                    elements.roundToggle.querySelector('.toggle-knob')?.classList.toggle('on', splitState.roundOff);
+                    elements.splitTaxToggle.setAttribute('aria-checked', String(splitState.proportionalTax));
+                    elements.splitTaxToggle.classList.toggle('on', splitState.proportionalTax);
+                    elements.splitTaxToggle.querySelector('.toggle-pill')?.classList.toggle('on', splitState.proportionalTax);
+                    elements.splitTaxToggle.querySelector('.toggle-knob')?.classList.toggle('on', splitState.proportionalTax);
+                    elements.splitTaxMode.value = splitState.proportionalTax ? 'proportional' : 'equal';
+
+                    // Items (old entries may store the assignee name instead of index)
+                    elements.itemsList.innerHTML = '';
+                    if (splitState.mode === 'items' && Array.isArray(data.items) && data.items.length) {
+                        data.items.forEach(item => addItemRow(item.name || '', item.amount || '', item.assignee ?? 0));
+                    } else {
+                        addItemRow('Item 1', '', 0);
+                    }
+
+                    elements.splitPeople.value = String(count);
+                    initSplitPeople();
+
+                    if (Array.isArray(data.personValues) &&
+                        (splitState.mode === 'custom' || splitState.mode === 'percent' || splitState.mode === 'ratio')) {
+                        document.querySelectorAll('.person-value-input').forEach((input, i) => {
+                            const v = Number(data.personValues[i]);
+                            input.value = Number.isFinite(v) ? String(v) : '';
+                        });
+                    }
+
+                    calculateSplit();
                 }
                 break;
             }
@@ -700,7 +1212,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 switchToTab('discount');
                 if (data.summary) {
                     if (data.price) elements.discountPrice.value = Number(data.price).toLocaleString('en-IN');
-                    if (data.pct) {
+                    if (data.pct != null) {
                         elements.discountPct.value = data.pct;
                         document.querySelectorAll('.discount-chip').forEach(c => {
                             c.classList.toggle('active', c.dataset.pct === String(data.pct));
@@ -716,17 +1228,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Switch to forward mode
                     const forwardOpt = document.querySelector('#settlement-mode-slider .slider-option[data-mode="forward"]');
                     if (forwardOpt) forwardOpt.click();
-                    if (data.collection) document.getElementById('collection-amount').value = Number(data.collection).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-                    if (data.charges) document.getElementById('total-charges').value = Number(data.charges).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-                    if (data.settlenow) document.getElementById('settlenow-charges').value = Number(data.settlenow).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    if (data.collection != null) document.getElementById('collection-amount').value = Number(data.collection).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    if (data.charges != null) document.getElementById('total-charges').value = Number(data.charges).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    if (data.settlenow != null) document.getElementById('settlenow-charges').value = Number(data.settlenow).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
                     ['collection-amount', 'total-charges', 'settlenow-charges'].forEach(id => {
                         document.getElementById(id)?.dispatchEvent(new Event('input', { bubbles: true }));
                     });
                 } else {
                     const reverseOpt = document.querySelector('#settlement-mode-slider .slider-option[data-mode="reverse"]');
                     if (reverseOpt) reverseOpt.click();
-                    if (data.collection) document.getElementById('rev-collection-amount').value = Number(data.collection).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-                    if (data.available) document.getElementById('rev-available').value = Number(data.available).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    if (data.collection != null) document.getElementById('rev-collection-amount').value = Number(data.collection).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    if (data.available != null) document.getElementById('rev-available').value = Number(data.available).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
                     ['rev-collection-amount', 'rev-available'].forEach(id => {
                         document.getElementById(id)?.dispatchEvent(new Event('input', { bubbles: true }));
                     });
@@ -898,14 +1410,14 @@ document.addEventListener('DOMContentLoaded', () => {
             // Set default dates
             const today = new Date();
             if (elements.startDateInput && !elements.startDateInput.value) {
-                elements.startDateInput.value = today.toISOString().split('T')[0];
+                elements.startDateInput.value = toISO(today);
                 const disp = document.getElementById('start-date-display');
                 if (disp) { disp.textContent = formatDisplay(today); disp.parentElement.classList.add('filled'); }
             }
             if (elements.endDateInput && !elements.endDateInput.value) {
                 const nextYear = new Date(today);
                 nextYear.setFullYear(nextYear.getFullYear() + 1);
-                elements.endDateInput.value = nextYear.toISOString().split('T')[0];
+                elements.endDateInput.value = toISO(nextYear);
                 const disp = document.getElementById('end-date-display');
                 if (disp) { disp.textContent = formatDisplay(nextYear); disp.parentElement.classList.add('filled'); }
             }
@@ -1294,12 +1806,12 @@ document.addEventListener('DOMContentLoaded', () => {
         _histTimer = setTimeout(() => { _histTimer = null; writeHistory(); }, 600);
     }
     function writeHistory() {
-        try { localStorage.setItem('calcHistory', JSON.stringify(appState.history)); } catch (e) {}
-        fsMirror('calcHistory');
+        try { vaultSet('history', appState.history); } catch (e) {}
     }
     function flushHistory() { if (_histTimer) { clearTimeout(_histTimer); _histTimer = null; writeHistory(); } }
 
     function saveToHistory(type, data) {
+        if (vaultReadOnly) return;
         const now = Date.now();
         const last = appState.history[0];
         const entry = { id: now, type: type, data: data, t: now, date: new Date().toLocaleString('en-IN') };
@@ -1315,6 +1827,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     
     function renderHistory() {
+        if (appLocked) return;
         if (!elements.historyList) return;
         
         if (appState.history.length === 0) {
@@ -1375,7 +1888,7 @@ document.addEventListener('DOMContentLoaded', () => {
         elements.historyOverlay?.classList.remove('open');
     });
     
-    function showConfirmModal(message) {
+    function showConfirmModal(message, confirmLabel) {
         return new Promise((resolve) => {
             const overlay = document.getElementById('custom-modal-overlay');
             const msg = document.getElementById('modal-message');
@@ -1383,6 +1896,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const cancelBtn = document.getElementById('modal-cancel');
             if (!overlay || !msg || !confirmBtn || !cancelBtn) { resolve(true); return; }
             msg.textContent = message;
+            confirmBtn.textContent = confirmLabel || 'Confirm';
             overlay.classList.remove('hidden');
             const cleanup = () => { overlay.classList.add('hidden'); };
             confirmBtn.onclick = () => { cleanup(); resolve(true); };
@@ -1395,7 +1909,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const confirmed = await showConfirmModal('Clear all history?');
         if (confirmed) {
             appState.history = [];
-            persistHistory();
+            clearTimeout(_histTimer);
+            _histTimer = null;
+            writeHistory();
+            flushVault();
             renderHistory();
         }
     });
@@ -1737,9 +2254,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // EMI Calculator
     // ============================================================
     
+    let emiCalcSeq = 0;
+
     elements.emiForm?.addEventListener('submit', (e) => {
         e.preventDefault();
         playClickSound();
+        const seq = ++emiCalcSeq;
         
         elements.emiSkeleton?.classList.remove('hidden');
         elements.emiResult.innerHTML = '';
@@ -1756,18 +2276,28 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tenureUnit === 'Years') tenure *= 12;
         
         setTimeout(() => {
+            if (seq !== emiCalcSeq) return;
             elements.emiSkeleton?.classList.add('hidden');
             
-            if (isNaN(principal) || isNaN(rate) || isNaN(tenure) || principal <= 0 || rate <= 0 || tenure <= 0) {
+            if (isNaN(principal) || isNaN(rate) || isNaN(tenure) || !Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(tenure) || principal <= 0 || rate < 0 || tenure <= 0) {
                 elements.emiResult.innerHTML = '<p class="error">Please enter valid values</p>';
                 return;
             }
             
             // EMI Calculation: EMI = P × r × (1 + r)^n / ((1 + r)^n - 1)
+            // A 0% loan has no interest component: EMI is just principal / months.
             const monthlyRate = rate / 12 / 100;
-            const emi = principal * monthlyRate * Math.pow(1 + monthlyRate, tenure) / (Math.pow(1 + monthlyRate, tenure) - 1);
+            const emi = monthlyRate > 0
+                ? principal * monthlyRate * Math.pow(1 + monthlyRate, tenure) / (Math.pow(1 + monthlyRate, tenure) - 1)
+                : principal / tenure;
             const totalPayment = emi * tenure;
-            const totalInterest = totalPayment - principal;
+            const totalInterest = Math.max(0, totalPayment - principal);
+
+            if (!Number.isFinite(emi) || !Number.isFinite(totalPayment) || !Number.isFinite(totalInterest)) {
+                elements.emiResult.innerHTML = '<p class="error">Values are too large to calculate</p>';
+                elements.emiActions?.classList.add('hidden');
+                return;
+            }
             
             elements.emiResult.innerHTML = `<p>Monthly EMI: <strong>₹${emi.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</strong></p>`;
             
@@ -1857,13 +2387,17 @@ document.addEventListener('DOMContentLoaded', () => {
     
     elements.clearEmi?.addEventListener('click', () => {
         playClickSound();
+        emiCalcSeq++;
         elements.emiForm?.reset();
         elements.emiResult.innerHTML = '';
         elements.emiBreakdown?.classList.add('hidden');
         elements.emiChartContainer?.classList.add('hidden');
         elements.emiActions?.classList.add('hidden');
         if (appState.emiChart) appState.emiChart.destroy();
+        appState.emiChart = null;
         appState.emiChartData = null;
+        appState.currentEmiResult = null;
+        saveResultsToStorage();
         
         ['emi-principal', 'emi-rate', 'emi-tenure'].forEach(id => {
             const el = document.getElementById(id);
@@ -1898,6 +2432,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const nameInput = row.querySelector('.person-name-input');
             nameInput.addEventListener('input', () => {
                 splitState.personNames[i] = nameInput.value || `Person ${i + 1}`;
+                refreshItemAssignees();
+                // Update the result cards and share text with the new name.
+                if (elements.splitTotal?.value) autoCalculateSplit();
             });
 
             const valInput = row.querySelector('.person-value-input');
@@ -1908,6 +2445,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
         }
+        refreshItemAssignees();
         if (splitState.mode !== 'equal' && splitState.mode !== 'items') {
             autoCalculateSplit();
         }
@@ -1918,7 +2456,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function autoCalculateSplitNow() {
         const totalRaw = elements.splitTotal?.value.replace(/,/g, '') || '';
         const total = parseFloat(totalRaw);
-        if (!totalRaw || isNaN(total) || total <= 0) {
+        if (!totalRaw || isNaN(total) || !Number.isFinite(total) || total <= 0) {
             hideSplitResults();
             return;
         }
@@ -1928,7 +2466,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function calculateSplit() {
         const totalRaw = elements.splitTotal?.value.replace(/,/g, '') || '';
         const total = parseFloat(totalRaw);
-        if (!totalRaw || isNaN(total) || total <= 0) {
+        if (!totalRaw || isNaN(total) || !Number.isFinite(total) || total <= 0) {
             hideSplitResults();
             return;
         }
@@ -1936,19 +2474,22 @@ document.addEventListener('DOMContentLoaded', () => {
         const taxRaw = elements.splitTax?.value.replace(/,/g, '') || '';
         const tipRaw = elements.splitTip?.value.replace(/,/g, '') || '';
         const discRaw = elements.splitDiscount?.value.replace(/,/g, '') || '';
-        const taxPct = parseFloat(taxRaw) || 0;
-        const tipPct = parseFloat(tipRaw) || 0;
-        const discount = parseFloat(discRaw) || 0;
+        const taxPctRaw = parseFloat(taxRaw);
+        const tipPctRaw = parseFloat(tipRaw);
+        const taxPct = Number.isFinite(taxPctRaw) ? Math.max(0, taxPctRaw) : 0;
+        const tipPct = Number.isFinite(tipPctRaw) ? Math.max(0, tipPctRaw) : 0;
+        const discount = Math.max(0, Math.min(parseFloat(discRaw) || 0, total));
         const count = splitState.peopleCount;
         const roundOff = splitState.roundOff;
         const proportional = splitState.proportionalTax;
 
-        let subtotal = total - discount;
+        const subtotal = total - discount;
         const taxAmount = subtotal * taxPct / 100;
         const tipAmount = subtotal * tipPct / 100;
         const grandTotal = subtotal + taxAmount + tipAmount;
 
         let shares = [];
+        let personValues = null;
 
         if (splitState.mode === 'equal') {
             const perPerson = grandTotal / count;
@@ -1960,11 +2501,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const customValues = [];
             for (let i = 0; i < count; i++) {
                 const input = document.querySelector(`.person-value-input[data-index="${i}"]`);
-                const val = parseFloat(input?.value.replace(/,/g, '') || '0');
-                customValues.push(val || 0);
+                const val = Math.max(0, parseFloat(input?.value.replace(/,/g, '') || '0') || 0);
+                customValues.push(val);
                 customTotal += val || 0;
             }
             if (customTotal <= 0) { hideSplitResults(); return; }
+            personValues = customValues;
             const factor = grandTotal / customTotal;
             for (let i = 0; i < count; i++) {
                 const share = customValues[i] * factor;
@@ -1975,11 +2517,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const pcts = [];
             for (let i = 0; i < count; i++) {
                 const input = document.querySelector(`.person-value-input[data-index="${i}"]`);
-                const val = parseFloat(input?.value.replace(/,/g, '') || '0');
-                pcts.push(val || 0);
+                const val = Math.max(0, parseFloat(input?.value.replace(/,/g, '') || '0') || 0);
+                pcts.push(val);
                 pctTotal += val || 0;
             }
             if (pctTotal <= 0) { hideSplitResults(); return; }
+            personValues = pcts;
             const factor = 100 / pctTotal;
             for (let i = 0; i < count; i++) {
                 const share = grandTotal * (pcts[i] * factor) / 100;
@@ -1990,31 +2533,27 @@ document.addEventListener('DOMContentLoaded', () => {
             const ratios = [];
             for (let i = 0; i < count; i++) {
                 const input = document.querySelector(`.person-value-input[data-index="${i}"]`);
-                const val = parseFloat(input?.value.replace(/,/g, '') || '0');
-                ratios.push(val || 0);
+                const val = Math.max(0, parseFloat(input?.value.replace(/,/g, '') || '0') || 0);
+                ratios.push(val);
                 ratioTotal += val || 0;
             }
             if (ratioTotal <= 0) { hideSplitResults(); return; }
+            personValues = ratios;
             for (let i = 0; i < count; i++) {
                 const share = grandTotal * (ratios[i] / ratioTotal);
                 shares.push(roundOff ? Math.round(share) : share);
             }
         } else if (splitState.mode === 'items') {
-            const itemAmounts = {};
-            for (let i = 0; i < count; i++) itemAmounts[splitState.personNames[i] || `Person ${i+1}`] = 0;
+            // Assign items by person index, not by name — two people can share a
+            // name and renaming a person must never move/drop their items.
+            const itemShares = new Array(count).fill(0);
             for (const item of splitState.items) {
-                const amt = parseFloat(item.amount) || 0;
-                const assignee = item.assignee || splitState.personNames[0];
-                if (itemAmounts[assignee] !== undefined) itemAmounts[assignee] += amt;
+                const amt = Math.max(0, parseFloat(item.amount) || 0);
+                let assignee = parseInt(item.assignee, 10);
+                if (!Number.isInteger(assignee) || assignee < 0 || assignee >= count) assignee = 0;
+                itemShares[assignee] += amt;
             }
-            let itemTotal = 0;
-            const itemShares = [];
-            for (let i = 0; i < count; i++) {
-                const name = splitState.personNames[i] || `Person ${i+1}`;
-                const amt = itemAmounts[name] || 0;
-                itemShares.push(amt);
-                itemTotal += amt;
-            }
+            const itemTotal = itemShares.reduce((a, b) => a + b, 0);
             if (itemTotal <= 0) { hideSplitResults(); return; }
             if (proportional) {
                 const factor = grandTotal / itemTotal;
@@ -2022,9 +2561,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     shares.push(roundOff ? Math.round(itemShares[i] * factor) : itemShares[i] * factor);
                 }
             } else {
+                // Items define the pre-tax base. Scale them down by the discount so
+                // the shares add up to the displayed grand total (tax/tip are split
+                // equally in this mode).
+                const itemFactor = itemTotal > 0 ? subtotal / itemTotal : 0;
                 const taxTipPerPerson = (taxAmount + tipAmount) / count;
                 for (let i = 0; i < count; i++) {
-                    const share = itemShares[i] + taxTipPerPerson;
+                    const share = itemShares[i] * itemFactor + taxTipPerPerson;
                     shares.push(roundOff ? Math.round(share) : share);
                 }
             }
@@ -2037,12 +2580,13 @@ document.addEventListener('DOMContentLoaded', () => {
             if (diff !== 0 && shares.length > 0) shares[0] += diff;
         }
 
-        displaySplitResults(shares, subtotal, taxAmount, tipAmount, discount, grandTotal);
+        displaySplitResults(shares, subtotal, taxAmount, tipAmount, discount, grandTotal, personValues);
     }
 
-    function displaySplitResults(shares, subtotal, taxAmt, tipAmt, discount, grandTotal) {
+    function displaySplitResults(shares, subtotal, taxAmt, tipAmt, discount, grandTotal, personValues) {
         const count = splitState.peopleCount;
         const fmt = (v) => '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+        const personName = (i) => splitState.personNames[i] || `Person ${i+1}`;
 
         // Update person share displays
         for (let i = 0; i < count; i++) {
@@ -2053,7 +2597,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Generate result summary
         let resultHTML = '<div class="result-pills">';
         for (let i = 0; i < count; i++) {
-            const name = splitState.personNames[i] || `Person ${i+1}`;
+            const name = escapeHtml(personName(i));
             const color = PERSON_COLORS[i % PERSON_COLORS.length];
             resultHTML += `
                 <div class="result-pill">
@@ -2068,7 +2612,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Breakdown cards
         let breakdownHTML = '';
         for (let i = 0; i < count; i++) {
-            const name = splitState.personNames[i] || `Person ${i+1}`;
+            const name = escapeHtml(personName(i));
             const color = PERSON_COLORS[i % PERSON_COLORS.length];
             let detail = '';
             if (splitState.mode === 'equal') detail = 'Equal share';
@@ -2104,7 +2648,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const payments = [];
         for (let i = 0; i < count; i++) {
             const diff = shares[i] - avg;
-            payments.push({ name: splitState.personNames[i] || `Person ${i+1}`, diff });
+            payments.push({ name: personName(i), diff });
         }
         const debtors = payments.filter(p => p.diff < 0).sort((a, b) => a.diff - b.diff);
         const creditors = payments.filter(p => p.diff > 0).sort((a, b) => b.diff - a.diff);
@@ -2117,7 +2661,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 settleHTML += `
                     <div class="settlement-suggestion">
                         <i class="bi bi-arrow-right-circle-fill ss-arrow"></i>
-                        <span class="ss-text"><strong>${debtors[di].name}</strong> pays <strong>${creditors[ci].name}</strong></span>
+                        <span class="ss-text"><strong>${escapeHtml(debtors[di].name)}</strong> pays <strong>${escapeHtml(creditors[ci].name)}</strong></span>
                         <span class="ss-amount">${fmt(amount)}</span>
                     </div>`;
             }
@@ -2136,11 +2680,18 @@ document.addEventListener('DOMContentLoaded', () => {
         elements.splitActions?.classList.remove('hidden');
 
         // Store result
+        const taxPct = subtotal > 0 ? (taxAmt / subtotal) * 100 : 0;
+        const tipPct = subtotal > 0 ? (tipAmt / subtotal) * 100 : 0;
         appState.currentSplitResult = {
             shares, subtotal, taxAmt, tipAmt, discount, grandTotal,
+            taxPct, tipPct, inputTotal: subtotal + discount,
             names: [...splitState.personNames],
             mode: splitState.mode,
             roundOff: splitState.roundOff,
+            proportionalTax: splitState.proportionalTax,
+            peopleCount: count,
+            personValues: personValues ? personValues.slice() : null,
+            items: splitState.mode === 'items' ? splitState.items.map(item => ({ ...item })) : null,
             text: generateSplitText(shares, subtotal, taxAmt, tipAmt, discount, grandTotal)
         };
 
@@ -2151,9 +2702,8 @@ document.addEventListener('DOMContentLoaded', () => {
         saveResultsToStorage();
     }
 
-    function generateSplitText(shares, subtotal, taxAmt, tipAmt, discount, grandTotal) {
+    function generateSplitText(shares, subtotal, taxAmt, tipAmt, discount, grandTotal, names = splitState.personNames, mode = splitState.mode) {
         const fmt = (v) => '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 });
-        const names = splitState.personNames;
         let text = `📋 Bill Split Summary\n${'━'.repeat(28)}\n`;
         text += `Subtotal: ${fmt(subtotal + discount)}\n`;
         if (taxAmt > 0) text += `Tax: ${fmt(taxAmt)}\n`;
@@ -2162,7 +2712,7 @@ document.addEventListener('DOMContentLoaded', () => {
         text += `${'─'.repeat(28)}\n`;
         text += `Grand Total: ${fmt(grandTotal)}\n`;
         text += `${'━'.repeat(28)}\n`;
-        text += `🧑 Split (${splitState.mode}):\n`;
+        text += `🧑 Split (${mode}):\n`;
         for (let i = 0; i < names.length; i++) {
             text += `  ${names[i]}: ${fmt(shares[i])}\n`;
         }
@@ -2174,6 +2724,7 @@ document.addEventListener('DOMContentLoaded', () => {
         elements.splitBreakdown?.classList.add('hidden');
         elements.splitSettlement?.classList.add('hidden');
         elements.splitActions?.classList.add('hidden');
+        appState.currentSplitResult = null;
         for (let i = 0; i < splitState.peopleCount; i++) {
             const display = document.querySelector(`.person-share-display[data-index="${i}"]`);
             if (display) display.textContent = '';
@@ -2207,6 +2758,29 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // The people count is also a text input — keep it in sync with state so a
+    // typed value cannot silently disagree with the split that is calculated.
+    function applySplitPeopleCount(rawCount) {
+        let count = parseInt(rawCount, 10);
+        if (!Number.isFinite(count)) count = splitState.peopleCount;
+        count = Math.max(2, Math.min(10, count));
+        if (count !== splitState.peopleCount) {
+            splitState.peopleCount = count;
+            splitState.personNames = splitState.personNames.slice(0, count);
+            while (splitState.personNames.length < count) {
+                splitState.personNames.push(`Person ${splitState.personNames.length + 1}`);
+            }
+            elements.splitPeople.value = String(count);
+            initSplitPeople();
+            if (elements.splitTotal?.value) autoCalculateSplit();
+        } else {
+            elements.splitPeople.value = String(count);
+        }
+    }
+
+    elements.splitPeople?.addEventListener('change', () => applySplitPeopleCount(elements.splitPeople.value));
+    elements.splitPeople?.addEventListener('blur', () => applySplitPeopleCount(elements.splitPeople.value));
+
     // --- Split Mode Chips ---
     elements.splitModeChips?.addEventListener('click', (e) => {
         const chip = e.target.closest('.split-chip');
@@ -2227,18 +2801,25 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Items Management ---
     let itemIdCounter = 0;
 
-    function addItemRow(name = '', amount = '', assignee = '') {
+    function addItemRow(name = '', amount = '', assignee = 0) {
         const row = document.createElement('div');
         row.className = 'item-row';
         row.dataset.itemId = itemIdCounter++;
-        const personOpts = splitState.personNames.map((n, i) =>
-            `<option value="${escapeHtml(n)}" ${assignee === n || (!assignee && i === 0) ? 'selected' : ''}>${escapeHtml(n)}</option>`
+        let selectedIndex = Number(assignee);
+        if (!Number.isInteger(selectedIndex)) {
+            selectedIndex = splitState.personNames.indexOf(String(assignee || ''));
+        }
+        if (!Number.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= splitState.peopleCount) {
+            selectedIndex = 0;
+        }
+        const personOpts = splitState.personNames.slice(0, splitState.peopleCount).map((n, i) =>
+            `<option value="${i}" ${selectedIndex === i ? 'selected' : ''}>${escapeHtml(n || `Person ${i + 1}`)}</option>`
         ).join('');
         row.innerHTML = `
             <input type="text" class="item-name" placeholder="Item name" value="${escapeHtml(name)}">
             <div class="item-amount-wrap">
                 <span class="item-currency">₹</span>
-                <input type="text" inputmode="decimal" class="item-amount" placeholder="0.00" value="${amount}">
+                <input type="text" inputmode="decimal" class="item-amount" placeholder="0.00" value="${escapeHtml(amount)}">
             </div>
             <select class="item-assignee">${personOpts}</select>
             <button type="button" class="item-remove-btn"><i class="bi bi-dash-circle"></i></button>
@@ -2265,12 +2846,28 @@ document.addEventListener('DOMContentLoaded', () => {
         autoCalculateSplit();
     }
 
+    // Keep each item's person dropdown in sync with the current people list.
+    // Values are person indexes, so renaming a person cannot detach their items.
+    function refreshItemAssignees() {
+        document.querySelectorAll('.item-row').forEach(row => {
+            const select = row.querySelector('.item-assignee');
+            if (!select) return;
+            const current = parseInt(select.value, 10);
+            select.innerHTML = splitState.personNames.slice(0, splitState.peopleCount).map((n, i) =>
+                `<option value="${i}">${escapeHtml(n || `Person ${i + 1}`)}</option>`
+            ).join('');
+            select.value = String(Number.isInteger(current) && current >= 0 && current < splitState.peopleCount ? current : 0);
+        });
+        // Keep the in-memory items in step with the corrected dropdown values.
+        syncItems();
+    }
+
     function syncItems() {
         splitState.items = [];
         document.querySelectorAll('.item-row').forEach(row => {
             const name = row.querySelector('.item-name')?.value || '';
             const amount = row.querySelector('.item-amount')?.value.replace(/,/g, '') || '';
-            const assignee = row.querySelector('.item-assignee')?.value || '';
+            const assignee = row.querySelector('.item-assignee')?.value || '0';
             splitState.items.push({ name, amount, assignee });
         });
         updateItemRemoveButtons();
@@ -2290,7 +2887,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Init with one item row
-    addItemRow('Item 1', '', splitState.personNames[0] || 'Person 1');
+    addItemRow('Item 1', '', 0);
 
     // --- Toggles ---
     elements.roundToggle?.addEventListener('click', () => {
@@ -2353,6 +2950,8 @@ document.addEventListener('DOMContentLoaded', () => {
         elements.splitSettlement?.classList.add('hidden');
         elements.splitActions?.classList.add('hidden');
         elements.splitSkeleton?.classList.add('hidden');
+        appState.currentSplitResult = null;
+        saveResultsToStorage();
 
         splitState.peopleCount = 2;
         splitState.personNames = ['Person 1', 'Person 2'];
@@ -2386,7 +2985,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Reset items
         elements.itemsList.innerHTML = '';
-        addItemRow('Item 1', '', 'Person 1');
+        addItemRow('Item 1', '', 0);
 
         // Reset people
         initSplitPeople();
@@ -2426,16 +3025,24 @@ document.addEventListener('DOMContentLoaded', () => {
         const price = parseFloat(priceRaw);
         const pct = parseFloat(pctRaw);
 
-        if (!priceRaw || isNaN(price) || price < 0) {
+        if (!priceRaw || isNaN(price) || !Number.isFinite(price) || price < 0) {
             elements.discountResult?.classList.add('hidden');
             elements.discountActions?.classList.add('hidden');
             appState.currentDiscountResult = null;
             return;
         }
 
-        const p = isNaN(pct) || pct < 0 ? 0 : pct;
+        // A discount over 100% would make the selling price negative.
+        let p = isNaN(pct) || pct < 0 ? 0 : pct;
+        const pctError = document.getElementById('discount-pct-error');
+        if (pct > 100) {
+            p = 100;
+            if (pctError) pctError.textContent = 'Discount cannot exceed 100%';
+        } else if (pctError) {
+            pctError.textContent = '';
+        }
         const discountAmt = price * p / 100;
-        const finalPrice = price - discountAmt;
+        const finalPrice = Math.max(0, price - discountAmt);
 
         const fmtINR = (v) => '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -2515,9 +3122,14 @@ document.addEventListener('DOMContentLoaded', () => {
         elements.discountResult?.classList.add('hidden');
         elements.discountActions?.classList.add('hidden');
         appState.currentDiscountResult = null;
+        saveResultsToStorage();
         ['discount-price', 'discount-pct'].forEach(id => {
             const el = document.getElementById(id);
             el?.closest('.input-with-prefix')?.classList.remove('filled');
+        });
+        ['discount-price-error', 'discount-pct-error'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = '';
         });
     });
 
@@ -2614,9 +3226,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!collectRaw || !chargesRaw || !settleRaw ||
             isNaN(collect) || isNaN(charges) || isNaN(settle) ||
+            !Number.isFinite(collect) || !Number.isFinite(charges) || !Number.isFinite(settle) ||
             collect < 0 || charges < 0 || settle < 0) {
             elements.settlementSummary?.classList.add('hidden');
             elements.settlementActions?.classList.add('hidden');
+            appState.currentSettlementResult = null;
             return;
         }
 
@@ -2675,14 +3289,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!collectRaw || !availableRaw ||
             isNaN(collect) || isNaN(available) ||
+            !Number.isFinite(collect) || !Number.isFinite(available) ||
             collect < 0 || available < 0 || available > collect) {
             elements.reverseSummary?.classList.add('hidden');
             elements.revSettlementActions?.classList.add('hidden');
+            appState.currentRevSettlementResult = null;
             return;
         }
 
         const deducted = collect - available;
-        const percent = (deducted / collect) * 100;
+        const percent = collect > 0 ? (deducted / collect) * 100 : 0;
 
         if (elements.rDisplayCollection) animateINR(elements.rDisplayCollection, collect);
         if (elements.rDisplayAvailable) animateINR(elements.rDisplayAvailable, available);
@@ -2918,6 +3534,20 @@ document.addEventListener('DOMContentLoaded', () => {
     // ============================================================
     // Comparison Mode
     // ============================================================
+
+    function showCompareDifference(difference) {
+        if (!elements.compareDifference) return;
+        const absDiff = Math.abs(difference);
+        elements.compareDifference.textContent = `₹${absDiff.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
+        if (!elements.compareDifferenceLabel) return;
+        if (absDiff < 0.5) {
+            elements.compareDifferenceLabel.innerHTML = '<i class="bi bi-dash-circle-fill"></i> Both earn the same';
+        } else if (difference > 0) {
+            elements.compareDifferenceLabel.innerHTML = '<i class="bi bi-arrow-up-circle-fill"></i> CI earns more by';
+        } else {
+            elements.compareDifferenceLabel.innerHTML = '<i class="bi bi-arrow-down-circle-fill"></i> SI earns more by';
+        }
+    }
     
     elements.compareForm?.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -2934,7 +3564,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const rate = parseFloat(document.getElementById('compare-rate').value.replace(/,/g, ''));
             const time = parseFloat(document.getElementById('compare-time').value.replace(/,/g, ''));
             
-            if (isNaN(principal) || isNaN(rate) || isNaN(time) || principal <= 0 || rate <= 0 || time <= 0) {
+            if (isNaN(principal) || isNaN(rate) || isNaN(time) || !Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(time) || principal <= 0 || rate <= 0 || time <= 0) {
                 return;
             }
             
@@ -2944,11 +3574,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const compoundInterest = compoundTotal - principal;
             const difference = compoundInterest - simpleInterest;
             
+            if (!Number.isFinite(compoundTotal) || !Number.isFinite(difference)) {
+                elements.compareResults?.classList.add('hidden');
+                elements.compareChartContainer?.classList.add('hidden');
+                return;
+            }
+
             elements.compareSimpleInterest.textContent = `₹${simpleInterest.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
             elements.compareSimpleTotal.textContent = `₹${simpleTotal.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
             elements.compareCompoundInterest.textContent = `₹${compoundInterest.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
             elements.compareCompoundTotal.textContent = `₹${compoundTotal.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
-            elements.compareDifference.textContent = `₹${difference.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
+            showCompareDifference(difference);
             
             elements.compareResults?.classList.remove('hidden');
             
@@ -2976,15 +3612,20 @@ document.addEventListener('DOMContentLoaded', () => {
         
         if (appState.compareChart) appState.compareChart.destroy();
         
-        const yearsInt = Math.ceil(Math.min(years, 20));
-        const labels = Array.from({length: yearsInt + 1}, (_, i) => `Year ${i}`);
+        const steps = Math.max(1, Math.min(Math.ceil(years), 20));
+        const stepYears = years / steps;
+        const labels = Array.from({length: steps + 1}, (_, i) => {
+            const t = Math.round(stepYears * i * 100) / 100;
+            return `Year ${t}`;
+        });
         
         const simpleData = [principal];
         const compoundData = [principal];
         
-        for (let i = 1; i <= yearsInt; i++) {
-            simpleData.push(principal + (principal * rate * i / 100));
-            compoundData.push(principal * Math.pow(1 + rate / 100, i));
+        for (let i = 1; i <= steps; i++) {
+            const t = stepYears * i;
+            simpleData.push(principal + (principal * rate * t / 100));
+            compoundData.push(principal * Math.pow(1 + rate / 100, t));
         }
         
         appState.compareChart = new Chart(ctx, {
@@ -3106,7 +3747,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const rate = parseFloat(document.getElementById('compare-rate')?.value.replace(/,/g, '') || '');
         const time = parseFloat(document.getElementById('compare-time')?.value.replace(/,/g, '') || '');
 
-        if (isNaN(principal) || isNaN(rate) || isNaN(time) || principal <= 0 || rate <= 0 || time <= 0) {
+        if (isNaN(principal) || isNaN(rate) || isNaN(time) || !Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(time) || principal <= 0 || rate <= 0 || time <= 0) {
+            elements.compareResults?.classList.add('hidden');
+            elements.compareChartContainer?.classList.add('hidden');
             return;
         }
 
@@ -3116,11 +3759,17 @@ document.addEventListener('DOMContentLoaded', () => {
         const compoundInterest = compoundTotal - principal;
         const difference = compoundInterest - simpleInterest;
 
+        if (!Number.isFinite(compoundTotal) || !Number.isFinite(difference)) {
+            elements.compareResults?.classList.add('hidden');
+            elements.compareChartContainer?.classList.add('hidden');
+            return;
+        }
+
         elements.compareSimpleInterest.textContent = `₹${simpleInterest.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
         elements.compareSimpleTotal.textContent = `₹${simpleTotal.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
         elements.compareCompoundInterest.textContent = `₹${compoundInterest.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
         elements.compareCompoundTotal.textContent = `₹${compoundTotal.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
-        elements.compareDifference.textContent = `₹${difference.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
+        showCompareDifference(difference);
 
         elements.compareResults?.classList.remove('hidden');
 
@@ -3135,7 +3784,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 const p = document.getElementById('compare-principal')?.value.replace(/,/g, '') || '';
                 const r = document.getElementById('compare-rate')?.value.replace(/,/g, '') || '';
                 const t = document.getElementById('compare-time')?.value.replace(/,/g, '') || '';
-                if (p && r && t) autoCalculateCompare();
+                if (p && r && t) {
+                    autoCalculateCompare();
+                } else {
+                    clearTimeout(_t_autoCalculateCompare);
+                    elements.compareResults?.classList.add('hidden');
+                    elements.compareChartContainer?.classList.add('hidden');
+                }
             });
         }
     });
@@ -3193,7 +3848,7 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 await navigator.share(shareData);
             } catch (err) {
-                console.log('Share cancelled:', err);
+                // User dismissed the share sheet — nothing to do.
             }
         } else {
             try {
@@ -3519,6 +4174,7 @@ document.addEventListener('DOMContentLoaded', () => {
         appState.isDateMode = false;
         elements.togglePill?.classList.remove('on');
         elements.dateModeToggle?.classList.remove('on');
+        elements.dateModeToggle?.setAttribute('aria-checked', 'false');
         elements.dtIcon?.classList.remove('on');
         elements.manualTimeGroup?.classList.remove('hidden');
         elements.dateRangeGroup?.classList.remove('visible');
@@ -3544,9 +4200,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         
         if (appState.interestChart) appState.interestChart.destroy();
+        appState.interestChart = null;
         appState.interestChartData = null;
         appState.currentResult = null;
         localStorage.removeItem('calcResults');
+        saveResultsToStorage();
     });
 
     // ============================================================
@@ -3561,6 +4219,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     function handleCalculatorButton(value) {
+        if (value !== '=') savedPillSuppressed = false;   // user changed the calculation again
         const wasFinal = calcState.isResultState;   // pressing = again must not duplicate history
         switch (value) {
             case 'C':
@@ -3591,7 +4250,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             summary: `${formatExpression(calcState.expression)} = ${formatNumber(result)}`
                         });
                     } catch (err) {
-                        console.warn('Could not save calculation to history:', err.message);
+                        // Invalid expression — nothing to add to history.
                     }
                 }
                 break;
@@ -3724,6 +4383,9 @@ document.addEventListener('DOMContentLoaded', () => {
             elements.resultSpan.scrollLeft = elements.resultSpan.scrollWidth;
         }
 
+        // Show/hide the floating Save pill on the display card
+        refreshSavePill(isFinal, value);
+
     }
 
     function applyResultFontSize(text) {
@@ -3844,10 +4506,12 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (token === '(') {
                 operators.push(token);
             } else if (token === ')') {
+                let found = false;
                 while (operators.length && operators[operators.length - 1] !== '(') {
                     output.push(operators.pop());
                 }
-                operators.pop(); // Remove '('
+                if (operators.length) { operators.pop(); found = true; }
+                if (!found) throw new Error('Mismatched parentheses');
             } else if ('+-*/'.includes(token)) {
                 while (operators.length && 
                        operators[operators.length - 1] !== '(' &&
@@ -3858,6 +4522,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         
+        if (operators.includes('(')) throw new Error('Mismatched parentheses');
         while (operators.length) output.push(operators.pop());
         return output;
     }
@@ -3886,6 +4551,10 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         
+        // 5(3+2) tokenizes to two adjacent numbers: reject instead of
+        // silently returning the first operand.
+        if (stack.length !== 1) throw new Error('Invalid expression');
+
         // Check for Infinity or NaN
         const result = stack[0];
         if (!isFinite(result)) {
@@ -3902,6 +4571,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('keydown', (e) => {
         const activeTab = document.querySelector('.tab-content.active');
         if (activeTab?.id !== 'normal') return;
+        // Never let calculator hotkeys fire while the Save sheet, a saved
+        // page, the settings popover or a confirm dialog is open.
+        if (isSavedUiBlocking()) return;
         
         const keyMap = {
             '0': '0', '1': '1', '2': '2', '3': '3', '4': '4',
@@ -3917,6 +4589,1240 @@ document.addEventListener('DOMContentLoaded', () => {
             handleCalculatorButton(keyMap[e.key]);
         }
     });
+
+    // ============================================================
+    // Save / Saved Calculations / Bill Clear
+    // One list, two views. Items live in the encrypted vault above.
+    // ============================================================
+
+    const SAVED_TAGS = [
+        ['Shopping', 'bi-cart3'],
+        ['Bills', 'bi-credit-card-2-front'],
+        ['Travel', 'bi-airplane'],
+        ['Food', 'bi-egg-fried'],
+        ['Work', 'bi-briefcase'],
+        ['Home', 'bi-house-door'],
+        ['Education', 'bi-mortarboard'],
+        ['Entertainment', 'bi-tv']
+    ];
+
+    let savedItems = [];
+    let savedLoaded = false;
+    let savedForm = null;
+    let savedSelectedTags = new Set();
+    let savedFilterTags = new Set();
+    let savedSearchTimer = null;
+    let savedToastTimer = null;
+    let savedPillSuppressed = false;
+    let savedNotifWarned = false;
+    let savedPageStack = [];
+
+    function savedEl(id) {
+        return document.getElementById(id);
+    }
+
+    // ---------- crypto helpers ----------
+
+    function bufToB64(buf) {
+        const bytes = new Uint8Array(buf);
+        let binary = '';
+        // Chunked so a large saved list can never blow the call stack
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        return btoa(binary);
+    }
+
+    function b64ToBytes(str) {
+        return Uint8Array.from(atob(str), c => c.charCodeAt(0));
+    }
+
+    // ---------- encrypted persistence (debounced + serialized) ----------
+
+    function scheduleSavedPersist() {
+        vaultSet('saved', savedItems);
+    }
+
+    function persistSavedNow() {
+        return vaultSetNow('saved', savedItems);
+    }
+
+    function flushSavedPersist() {
+        flushVault('saved');
+    }
+
+    function normalizeSavedItem(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const id = Number(raw.id);
+        if (!Number.isFinite(id)) return null;
+        const result = Number(raw.result);
+        return {
+            id,
+            title: String(raw.title || ''),
+            expr: String(raw.expr || ''),
+            result: Number.isFinite(result) ? result : 0,
+            desc: String(raw.desc || ''),
+            reminder: String(raw.reminder || ''),
+            tags: Array.isArray(raw.tags) ? raw.tags.filter(t => typeof t === 'string') : [],
+            savedAt: Number(raw.savedAt) || Date.now(),
+            clearedAt: raw.clearedAt == null ? null : (Number(raw.clearedAt) || Date.now())
+        };
+    }
+
+    async function loadSavedItems() {
+        await vaultLoad();
+    }
+
+    // ---------- toast ----------
+
+    function showAppToast(message, actionLabel, action) {
+        const toast = savedEl('app-toast');
+        if (!toast) return;
+        toast.innerHTML = `<span>${escapeHtml(message)}</span>` +
+            (actionLabel ? `<button type="button">${escapeHtml(actionLabel)}</button>` : '');
+        toast.classList.add('on');
+        if (actionLabel && action) {
+            const btn = toast.querySelector('button');
+            if (btn) {
+                btn.onclick = () => {
+                    toast.classList.remove('on');
+                    action();
+                };
+            }
+        }
+        clearTimeout(savedToastTimer);
+        savedToastTimer = setTimeout(() => toast.classList.remove('on'), actionLabel ? 5000 : 2400);
+    }
+
+    // ---------- reminders (native local notifications) ----------
+
+    function savedNotifPlugin() {
+        return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications) || null;
+    }
+
+    function savedNotificationId(itemId) {
+        return (Math.abs(Math.floor(Number(itemId))) % 2147483646) + 1;
+    }
+
+    async function ensureSavedNotifPermission() {
+        const ln = savedNotifPlugin();
+        if (!ln) return false;
+        try {
+            const check = await ln.checkPermissions();
+            if (check && check.display === 'granted') return true;
+            if (check && check.display === 'denied') return false;
+            const req = await ln.requestPermissions();
+            return !!(req && req.display === 'granted');
+        } catch (e) {
+            return false;
+        }
+    }
+
+    async function cancelSavedNotification(item) {
+        const ln = savedNotifPlugin();
+        if (!ln || !item) return;
+        try {
+            await ln.cancel({ notifications: [{ id: savedNotificationId(item.id) }] });
+        } catch (e) { /* nothing scheduled */ }
+    }
+
+    async function syncSavedNotification(item) {
+        const ln = savedNotifPlugin();
+        if (!ln || !item) return;
+        await cancelSavedNotification(item);
+
+        // Cleared bills and empty reminders must never notify
+        if (item.clearedAt != null || !item.reminder) return;
+        const when = new Date(item.reminder);
+        if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) return;
+
+        const granted = await ensureSavedNotifPermission();
+        if (!granted) {
+            if (!savedNotifWarned) {
+                savedNotifWarned = true;
+                showAppToast('Notifications are off — reminder saved, but no alert will show');
+            }
+            return;
+        }
+        try {
+            await ln.schedule({
+                notifications: [{
+                    id: savedNotificationId(item.id),
+                    title: item.title || 'Saved calculation',
+                    body: `${formatExpression(item.expr)} = ${formatNumber(item.result)}`,
+                    schedule: { at: when, allowWhileIdle: true }
+                }]
+            });
+        } catch (e) {
+            showAppToast('Could not schedule reminder');
+        }
+    }
+
+    // ---------- share ----------
+
+    async function shareSavedItem(item) {
+        const text = `${item.title}\n${formatExpression(item.expr)} = ${formatNumber(item.result)}` +
+            (item.desc ? `\n${item.desc}` : '');
+        const capShare = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Share;
+        try {
+            if (capShare && capShare.share) {
+                await capShare.share({ title: item.title, text });
+                return;
+            }
+            if (navigator.share) {
+                await navigator.share({ title: item.title, text });
+                return;
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+                showAppToast('Copied to clipboard');
+                return;
+            }
+            throw new Error('share unavailable');
+        } catch (e) {
+            const msg = String((e && e.message) || '');
+            if (/abort|cancel/i.test(msg)) return;   // user closed the share sheet
+            showAppToast('Sharing not available');
+        }
+    }
+
+    // ---------- formatting helpers ----------
+
+    function savedFormatDateTime(value) {
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return String(value || '');
+        return d.toLocaleString('en-IN', {
+            month: 'short', day: 'numeric', year: 'numeric',
+            hour: 'numeric', minute: '2-digit'
+        });
+    }
+
+    function savedFormatDate(value) {
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return String(value || '');
+        return d.toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+
+    function savedTagIcon(name) {
+        const found = SAVED_TAGS.find(t => t[0] === name);
+        return found ? found[1] : 'bi-tag-fill';
+    }
+
+    // ---------- list rendering ----------
+
+    function savedSavedItems() {
+        return savedItems.filter(i => i.clearedAt == null);
+    }
+
+    function savedBillItems() {
+        return savedItems.filter(i => i.clearedAt != null);
+    }
+
+    function updateSavedCounts() {
+        const savedCount = savedEl('saved-count-badge');
+        const billCount = savedEl('bill-count-badge');
+        if (savedCount) savedCount.textContent = String(savedSavedItems().length);
+        if (billCount) billCount.textContent = String(savedBillItems().length);
+        const exportBadge = savedEl('export-count-badge');
+        if (exportBadge) exportBadge.textContent = String(savedItems.length);
+        updateExportPage();
+    }
+
+    function savedRecoveryHtml() {
+        if (!vaultReadOnly) return '';
+        return `<div class="vault-recovery" role="alert">
+            <i class="bi bi-shield-exclamation"></i>
+            <div><b>Saved data is locked</b><small>We could not decrypt it. A backup copy is kept.</small></div>
+            <button type="button" data-vault-reset>Start fresh</button>
+        </div>`;
+    }
+
+    function savedActionButton(act, label, icon) {
+        return `<button type="button" data-sact="${act}" aria-label="${label}" title="${label}"><i class="bi ${icon}"></i></button>`;
+    }
+
+    function savedCardHtml(item, isBill) {
+        const reminderTime = item.reminder ? new Date(item.reminder).getTime() : NaN;
+        const hasReminder = Number.isFinite(reminderTime);
+        const late = hasReminder && !isBill && reminderTime < Date.now();
+        const reminderChip = hasReminder
+            ? `<span class="saved-chip${late ? ' late' : ''}"><i class="bi bi-bell-fill"></i>${escapeHtml(savedFormatDateTime(item.reminder))}</span>`
+            : '';
+        const tagChips = (item.tags || []).map(t =>
+            `<span class="saved-chip"><i class="bi ${savedTagIcon(t)}"></i>${escapeHtml(t)}</span>`
+        ).join('');
+        const actions = isBill
+            ? savedActionButton('edit', 'Edit', 'bi-pencil-fill') +
+              savedActionButton('back', 'Move back to Saved', 'bi-arrow-counterclockwise') +
+              savedActionButton('del', 'Delete', 'bi-trash3-fill')
+            : savedActionButton('share', 'Share', 'bi-share-fill') +
+              savedActionButton('edit', 'Edit', 'bi-pencil-fill') +
+              savedActionButton('del', 'Delete', 'bi-trash3-fill');
+
+        return `<article class="saved-item${isBill ? ' bill' : ''}" data-id="${Number(item.id)}">
+            <div class="saved-acts">${actions}</div>
+            ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>Cleared · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
+            <h3>${escapeHtml(item.title)}</h3>
+            <p class="saved-expr">${escapeHtml(formatExpression(item.expr))}</p>
+            <div class="saved-result">= ${escapeHtml(formatNumber(item.result))}</div>
+            ${item.desc ? `<p class="saved-desc">${escapeHtml(item.desc)}</p>` : ''}
+            <div>${tagChips}${reminderChip}</div>
+            <small>Saved: ${escapeHtml(savedFormatDateTime(item.savedAt))}</small>
+        </article>`;
+    }
+
+    function renderSavedLists() {
+        if (appLocked) return;
+        updateSavedCounts();
+        if (!savedLoaded) return;
+
+        const saved = savedSavedItems().sort((a, b) => b.savedAt - a.savedAt);
+        const bill = savedBillItems().sort((a, b) => b.clearedAt - a.clearedAt);
+
+        const searchInput = savedEl('saved-search-input');
+        const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+        const filtered = saved.filter(item => {
+            if (query) {
+                const haystack = `${item.title} ${item.expr} ${item.desc}`.toLowerCase();
+                if (haystack.indexOf(query) === -1) return false;
+            }
+            if (savedFilterTags.size && !item.tags.some(t => savedFilterTags.has(t))) return false;
+            return true;
+        });
+
+        const recovery = savedRecoveryHtml();
+        const savedList = savedEl('saved-list');
+        if (savedList) {
+            savedList.innerHTML = recovery + (filtered.length
+                ? filtered.map(item => savedCardHtml(item, false)).join('')
+                : `<div class="saved-empty">${saved.length ? 'No matches' : 'Nothing saved yet'}</div>`);
+        }
+
+        const billList = savedEl('bill-list');
+        if (billList) {
+            billList.innerHTML = recovery + (bill.length
+                ? bill.map(item => savedCardHtml(item, true)).join('')
+                : '<div class="saved-empty">No cleared bills</div>');
+        }
+    }
+
+    // ---------- CSV export ----------
+
+    const CSV_SAVED_COLUMNS = ['id', 'title', 'expression', 'result', 'description', 'tags', 'reminder', 'saved_at'];
+    const CSV_BILL_COLUMNS = CSV_SAVED_COLUMNS.concat('cleared_at');
+    const CSV_NUMERIC_COLUMNS = new Set(['id', 'result']);
+
+    // Local time with an explicit UTC offset, e.g. 2026-11-27T15:58:00+05:30
+    function csvIsoDate(value) {
+        if (value == null || value === '') return '';
+        const d = value instanceof Date ? value : new Date(value);
+        if (Number.isNaN(d.getTime())) return '';
+        const pad = (n) => String(n).padStart(2, '0');
+        const offset = -d.getTimezoneOffset();
+        const sign = offset >= 0 ? '+' : '-';
+        const abs = Math.abs(offset);
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+            `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
+            `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+    }
+
+    // RFC-4180 quoting + CSV-injection guard. Text cells that start
+    // with = + - @ TAB or CR get a leading apostrophe; numeric columns
+    // (id, result) are always written as plain numbers.
+    function csvCell(value, numeric) {
+        if (numeric) {
+            const n = Number(value);
+            return Number.isFinite(n) ? String(n) : '';
+        }
+        let text = String(value == null ? '' : value);
+        if (/^[=+\-@\t\r\n]/.test(text)) text = "'" + text;
+        text = text.replace(/\r\n|\r|\n/g, '\r\n');
+        return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+    }
+
+    function buildCsv(rows) {
+        const list = Array.isArray(rows) ? rows : [];
+        const hasBill = list.some((row) =>
+            row && Object.prototype.hasOwnProperty.call(row, 'cleared_at')
+        );
+        const columns = hasBill ? CSV_BILL_COLUMNS : CSV_SAVED_COLUMNS;
+        const lines = [columns.join(',')];
+        list.forEach((row) => {
+            lines.push(columns.map((column) =>
+                csvCell(row ? row[column] : '', CSV_NUMERIC_COLUMNS.has(column))
+            ).join(','));
+        });
+        return '\uFEFF' + lines.join('\r\n') + '\r\n';
+    }
+
+    // Test seam: the pure formatter is intentionally reachable from
+    // automated tests without exporting the whole app closure.
+    try { window.__icBuildCsv = buildCsv; } catch (e) {}
+
+    function csvFileName(prefix) {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${prefix}_${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+            `_${pad(d.getHours())}${pad(d.getMinutes())}.csv`;
+    }
+
+    function savedCsvRow(item, isBill) {
+        const row = {
+            id: item.id,
+            title: item.title || '',
+            expression: item.expr || '',
+            result: item.result,
+            description: item.desc || '',
+            tags: (item.tags || []).join('; '),
+            reminder: csvIsoDate(item.reminder),
+            saved_at: csvIsoDate(item.savedAt)
+        };
+        if (isBill) row.cleared_at = csvIsoDate(item.clearedAt);
+        return row;
+    }
+
+    function updateExportPage() {
+        const savedCount = savedSavedItems().length;
+        const billCount = savedBillItems().length;
+        const savedBtn = savedEl('export-saved-btn');
+        const billBtn = savedEl('export-bill-btn');
+        const savedText = savedEl('export-saved-count');
+        const billText = savedEl('export-bill-count');
+        const lockNote = savedEl('export-lock-note');
+        const fmt = (n) => n ? `${n} item${n === 1 ? '' : 's'}` : 'Nothing to export';
+        if (savedBtn) savedBtn.disabled = vaultReadOnly || savedCount === 0;
+        if (billBtn) billBtn.disabled = vaultReadOnly || billCount === 0;
+        if (savedText) savedText.textContent = vaultReadOnly ? 'Data locked' : fmt(savedCount);
+        if (billText) billText.textContent = vaultReadOnly ? 'Data locked' : fmt(billCount);
+        if (lockNote) lockNote.classList.toggle('hidden', !vaultReadOnly);
+    }
+
+    // Only remove CSVs this app created; never touch unrelated cache files.
+    const EXPORT_CSV_RE = /^(saved-calculations|bill-clear)_.*\.csv$/i;
+
+    async function sweepExportCache() {
+        const cap = window.Capacitor;
+        const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+        if (!fs || !fs.readdir) return;
+        try {
+            const listing = await fs.readdir({ path: '', directory: 'CACHE' });
+            const files = (listing && listing.files) || [];
+            for (const file of files) {
+                const name = typeof file === 'string' ? file : file.name;
+                if (name && EXPORT_CSV_RE.test(name)) {
+                    try { await fs.deleteFile({ path: name, directory: 'CACHE' }); } catch (e) {}
+                }
+            }
+        } catch (e) { /* cache may not exist yet */ }
+    }
+
+    async function exportSavedCsv(kind) {
+        const isBill = kind === 'bill';
+        const list = (isBill ? savedBillItems() : savedSavedItems()).slice()
+            .sort(isBill
+                ? (a, b) => (b.clearedAt || 0) - (a.clearedAt || 0)
+                : (a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+        if (!list.length) return;
+
+        const confirmed = await showConfirmModal(
+            'CSV file is not encrypted. Anyone who gets this file can read it.',
+            'Export'
+        );
+        if (!confirmed) return;
+
+        const csv = buildCsv(list.map((item) => savedCsvRow(item, isBill)));
+        const filename = csvFileName(isBill ? 'bill-clear' : 'saved-calculations');
+        const title = isBill ? 'Bill Clear' : 'Saved Calculations';
+        const cap = window.Capacitor;
+        const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+        const share = cap && cap.Plugins && cap.Plugins.Share;
+        let written = false;
+
+        try {
+            if (fs && fs.writeFile && share && share.share) {
+                const result = await fs.writeFile({
+                    path: filename,
+                    data: csv,
+                    directory: 'CACHE',
+                    encoding: 'utf8'
+                });
+                written = true;
+                await share.share({ title, files: [result.uri] });
+                showAppToast('CSV shared');
+                return;
+            }
+
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            showAppToast('CSV downloaded');
+        } catch (e) {
+            const msg = String((e && e.message) || '');
+            if (!/abort|cancel/i.test(msg)) showAppToast('Could not export CSV');
+        } finally {
+            if (written) {
+                try { await fs.deleteFile({ path: filename, directory: 'CACHE' }); } catch (e) {}
+            }
+        }
+    }
+
+    async function confirmVaultReset() {
+        const ok = await showConfirmModal(
+            'Saved data could not be decrypted. Start fresh and delete the unreadable data? This cannot be undone.',
+            'Start fresh'
+        );
+        if (ok) await vaultStartFresh();
+    }
+
+    async function confirmEraseAll() {
+        const first = await showConfirmModal(
+            'Erase all saved calculations, bills, history, results and the encryption key? This cannot be undone.',
+            'Continue'
+        );
+        if (!first) return;
+        const second = await showConfirmModal(
+            'Last chance — every saved item and the key will be permanently deleted.',
+            'Erase everything'
+        );
+        if (second) await vaultWipe();
+    }
+
+    // ---------- privacy screen + app lock ----------
+
+    const APP_LOCK_KEY = 'ic_app_lock';
+    const PRIVACY_KEY = 'ic_privacy_screen';
+    let appLockEnabled = false;
+    let appHiddenAt = 0;
+
+    function appLockPlugin() {
+        const cap = window.Capacitor;
+        if (!cap || !cap.Plugins) return null;
+        const native = typeof cap.isNativePlatform === 'function'
+            ? cap.isNativePlatform()
+            : (cap.platform && cap.platform !== 'web');
+        return native ? (cap.Plugins.BiometricAuthNative || null) : null;
+    }
+
+    function setToggleRow(id, on) {
+        const row = savedEl(id);
+        if (row) row.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+
+    async function applyPrivacyScreen(on) {
+        const cap = window.Capacitor;
+        const plugin = cap && cap.Plugins && cap.Plugins.PrivacyScreen;
+        if (!plugin) return false;
+        try {
+            if (on && plugin.enable) await plugin.enable();
+            else if (!on && plugin.disable) await plugin.disable();
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    async function togglePrivacyScreen() {
+        const row = savedEl('privacy-screen-row');
+        if (!row) return;
+        const on = row.getAttribute('aria-checked') !== 'true';
+        try { localStorage.setItem(PRIVACY_KEY, on ? '1' : '0'); } catch (e) {}
+        setToggleRow('privacy-screen-row', on);
+        const applied = await applyPrivacyScreen(on);
+        if (!applied) {
+            showAppToast('Privacy screen needs the Android app');
+        } else {
+            showAppToast(on ? 'Privacy screen on' : 'Privacy screen off');
+        }
+    }
+
+    function lockApp() {
+        if (!appLockEnabled) return;
+        appLocked = true;
+        document.body.classList.add('app-locked');
+        savedEl('app-lock')?.classList.remove('hidden');
+        savedEl('app-lock-disable')?.classList.add('hidden');
+        const savedList = savedEl('saved-list');
+        const billList = savedEl('bill-list');
+        if (savedList) savedList.innerHTML = '';
+        if (billList) billList.innerHTML = '';
+        if (elements.historyList) elements.historyList.innerHTML = '';
+        requestAppUnlock();
+    }
+
+    function unlockApp() {
+        appLocked = false;
+        document.body.classList.remove('app-locked');
+        savedEl('app-lock')?.classList.add('hidden');
+        renderSavedLists();
+        renderHistory();
+        if (vaultResults) restoreResultsFromStorage(vaultResults);
+    }
+
+    async function requestAppUnlock() {
+        const plugin = appLockPlugin();
+        const msg = savedEl('app-lock-msg');
+        if (!plugin) {
+            unlockApp();
+            return;
+        }
+        let info = null;
+        try { info = await plugin.checkBiometry(); } catch (e) { info = null; }
+        if (!info || !info.deviceIsSecure) {
+            if (msg) msg.textContent = 'No screen lock is set. Add a PIN, pattern or fingerprint in Android settings, then try again.';
+            savedEl('app-lock-disable')?.classList.remove('hidden');
+            return;
+        }
+        if (msg) msg.textContent = 'Unlock to view your saved data.';
+        try {
+            await plugin.internalAuthenticate({
+                reason: 'Unlock Interest Calculator',
+                androidTitle: 'Unlock Interest Calculator',
+                androidSubtitle: 'Use your fingerprint, face or screen lock',
+                cancelTitle: 'Cancel',
+                allowDeviceCredential: true,
+                androidBiometryStrength: 1,
+                androidConfirmationRequired: false
+            });
+            unlockApp();
+        } catch (e) {
+            if (msg) msg.textContent = 'Authentication failed. Tap Unlock to try again.';
+        }
+    }
+
+    async function toggleAppLock() {
+        if (appLockEnabled) {
+            const ok = await showConfirmModal(
+                'Turn off App Lock? The app will open without fingerprint or PIN.',
+                'Turn off'
+            );
+            if (!ok) return;
+            appLockEnabled = false;
+            try { localStorage.setItem(APP_LOCK_KEY, '0'); } catch (e) {}
+            setToggleRow('app-lock-row', false);
+            showAppToast('App Lock off');
+            return;
+        }
+
+        const plugin = appLockPlugin();
+        let info = null;
+        if (plugin) {
+            try { info = await plugin.checkBiometry(); } catch (e) { info = null; }
+        }
+        if (!plugin || !info || !info.deviceIsSecure) {
+            showAppToast('Set a PIN, pattern or fingerprint first');
+            return;
+        }
+        appLockEnabled = true;
+        try { localStorage.setItem(APP_LOCK_KEY, '1'); } catch (e) {}
+        setToggleRow('app-lock-row', true);
+        showAppToast('App Lock on');
+    }
+
+    function initSecurityFeatures() {
+        const privacyOn = localStorage.getItem(PRIVACY_KEY) !== '0';
+        setToggleRow('privacy-screen-row', privacyOn);
+        applyPrivacyScreen(privacyOn);
+        savedEl('privacy-screen-row')?.addEventListener('click', () => {
+            playClickSound();
+            togglePrivacyScreen();
+        });
+
+        appLockEnabled = localStorage.getItem(APP_LOCK_KEY) === '1';
+        setToggleRow('app-lock-row', appLockEnabled);
+        savedEl('app-lock-row')?.addEventListener('click', () => {
+            playClickSound();
+            toggleAppLock();
+        });
+        savedEl('app-lock-unlock')?.addEventListener('click', requestAppUnlock);
+        savedEl('app-lock-disable')?.addEventListener('click', () => {
+            appLockEnabled = false;
+            try { localStorage.setItem(APP_LOCK_KEY, '0'); } catch (e) {}
+            setToggleRow('app-lock-row', false);
+            unlockApp();
+            showAppToast('App Lock off');
+        });
+
+        savedEl('open-export-page')?.addEventListener('click', () => {
+            playClickSound();
+            updateExportPage();
+            openSavedPage('export-page');
+        });
+        savedEl('export-saved-btn')?.addEventListener('click', () => exportSavedCsv('saved'));
+        savedEl('export-bill-btn')?.addEventListener('click', () => exportSavedCsv('bill'));
+        savedEl('open-erase-data')?.addEventListener('click', confirmEraseAll);
+
+        document.querySelectorAll('.saved-page').forEach((page) => {
+            page.addEventListener('click', (e) => {
+                if (e.target.closest('[data-vault-reset]')) confirmVaultReset();
+            });
+        });
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                appHiddenAt = Date.now();
+                return;
+            }
+            if (appLockEnabled && !appLocked && appHiddenAt &&
+                Date.now() - appHiddenAt >= 30000) {
+                lockApp();
+            }
+            appHiddenAt = 0;
+        });
+
+        if (appLockEnabled) lockApp();
+    }
+
+    // ---------- tags ----------
+
+    function renderSavedTagPicker() {
+        const picker = savedEl('saved-tag-picker');
+        if (!picker) return;
+        picker.innerHTML = SAVED_TAGS.map(([name, icon]) =>
+            `<button type="button" class="saved-tag${savedSelectedTags.has(name) ? ' on' : ''}" data-saved-tag="${escapeHtml(name)}"><i class="bi ${icon}"></i>${escapeHtml(name)}</button>`
+        ).join('');
+    }
+
+    function renderSavedFilterPanel() {
+        const panel = savedEl('saved-filter-panel');
+        if (!panel) return;
+        panel.innerHTML = SAVED_TAGS.map(([name, icon]) =>
+            `<button type="button" class="saved-tag${savedFilterTags.has(name) ? ' on' : ''}" data-saved-filter="${escapeHtml(name)}"><i class="bi ${icon}"></i>${escapeHtml(name)}</button>`
+        ).join('');
+    }
+
+    // ---------- pages ----------
+
+    function isSavedPageOpen() {
+        return Array.prototype.some.call(document.querySelectorAll('.saved-page'), p => !p.classList.contains('hidden'));
+    }
+
+    function syncSavedBodyLock() {
+        const sheetOpen = !!(savedEl('saved-sheet-overlay') && !savedEl('saved-sheet-overlay').classList.contains('hidden'));
+        document.body.classList.toggle('saved-locked', isSavedPageOpen() || sheetOpen);
+    }
+
+    function openSavedPage(pageId) {
+        if (savedPageStack[savedPageStack.length - 1] !== pageId) savedPageStack.push(pageId);
+        document.querySelectorAll('.saved-page').forEach(p => p.classList.add('hidden'));
+        const page = savedEl(pageId);
+        if (page) page.classList.remove('hidden');
+        savedEl('settings-panel')?.classList.add('hidden');
+        renderSavedLists();
+        syncSavedBodyLock();
+    }
+
+    function closeSavedPage() {
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('.saved-page')) active.blur();
+        savedPageStack.pop();
+        document.querySelectorAll('.saved-page').forEach(p => p.classList.add('hidden'));
+        const prev = savedPageStack[savedPageStack.length - 1];
+        if (prev) {
+            const prevPage = savedEl(prev);
+            if (prevPage) prevPage.classList.remove('hidden');
+        }
+        syncSavedBodyLock();
+    }
+
+    // ---------- save / edit sheet ----------
+
+    function openSavedSheet(mode, item) {
+        const isEdit = mode === 'edit';
+        savedForm = { mode, item: isEdit ? item : null, snapshot: isEdit ? null : { expr: item.expr, result: item.result } };
+        savedSelectedTags = new Set(isEdit ? (item.tags || []) : []);
+
+        // The body is reused by save and edit modes — reset its scroll after
+        // unhiding (scrollTop cannot be set while display:none).
+        const sheetBody = document.querySelector('#saved-sheet-overlay .saved-sbody');
+
+        const titleEl = savedEl('saved-sheet-title');
+        const preview = savedEl('saved-preview');
+        const exprField = savedEl('saved-expr-field');
+        const note = savedEl('saved-lock-note');
+        const titleInput = savedEl('saved-title-input');
+        const exprInput = savedEl('saved-expr-input');
+        const descInput = savedEl('saved-desc-input');
+        const reminderInput = savedEl('saved-reminder-input');
+        const titleField = savedEl('saved-title-field');
+        const foot = savedEl('saved-sheet-foot');
+
+        if (titleEl) titleEl.textContent = isEdit ? 'Edit Calculation' : 'Save Calculation';
+        if (preview) preview.classList.toggle('hidden', isEdit);
+        if (exprField) exprField.classList.toggle('hidden', !isEdit);
+        if (note) note.classList.toggle('hidden', isEdit);
+        if (titleField) titleField.classList.remove('bad');
+
+        if (titleInput) titleInput.value = isEdit ? (item.title || '') : '';
+        if (exprInput) exprInput.value = isEdit ? (item.expr || '') : (savedForm.snapshot.expr || '');
+        if (descInput) descInput.value = isEdit ? (item.desc || '') : '';
+        if (reminderInput) reminderInput.value = isEdit ? (item.reminder || '') : '';
+
+        if (!isEdit) {
+            const previewExpr = savedEl('saved-preview-expr');
+            const previewResult = savedEl('saved-preview-result');
+            if (previewExpr) previewExpr.textContent = formatExpression(savedForm.snapshot.expr);
+            if (previewResult) previewResult.textContent = '= ' + formatNumber(savedForm.snapshot.result);
+        }
+
+        renderSavedTagPicker();
+
+        if (foot) {
+            if (isEdit) {
+                const isBill = item.clearedAt != null;
+                foot.innerHTML =
+                    `<button type="button" class="saved-btn danger" id="saved-delete-btn">Delete</button>` +
+                    `<button type="button" class="saved-btn green" id="saved-toggle-btn">${isBill ? 'Move to Saved' : 'Bill Clear'}</button>` +
+                    `<button type="button" class="saved-btn primary" id="saved-update-btn">Update</button>`;
+                const delBtn = savedEl('saved-delete-btn');
+                const toggleBtn = savedEl('saved-toggle-btn');
+                const updateBtn = savedEl('saved-update-btn');
+                if (delBtn) delBtn.onclick = () => confirmDeleteSaved(item);
+                if (toggleBtn) toggleBtn.onclick = () => commitSavedSheet(true);
+                if (updateBtn) updateBtn.onclick = () => commitSavedSheet(false);
+                updateSavedLiveResult();
+            } else {
+                foot.innerHTML =
+                    `<button type="button" class="saved-btn soft" id="saved-cancel-btn">Cancel</button>` +
+                    `<button type="button" class="saved-btn primary grow" id="saved-save-btn"><i class="bi bi-shield-lock-fill"></i>Save Securely</button>`;
+                const cancelBtn = savedEl('saved-cancel-btn');
+                const saveBtn = savedEl('saved-save-btn');
+                if (cancelBtn) cancelBtn.onclick = closeSavedSheet;
+                if (saveBtn) saveBtn.onclick = () => commitSavedSheet(false);
+            }
+        }
+
+        savedEl('saved-sheet-overlay')?.classList.remove('hidden');
+        if (sheetBody) sheetBody.scrollTop = 0;
+        syncSavedBodyLock();
+
+        if (isEdit) {
+            updateSavedLiveResult();
+        } else if (titleInput) {
+            setTimeout(() => {
+                if (savedEl('saved-sheet-overlay') && !savedEl('saved-sheet-overlay').classList.contains('hidden')) {
+                    titleInput.focus();
+                }
+            }, 250);
+        }
+    }
+
+    function closeSavedSheet() {
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#saved-sheet-overlay')) active.blur();
+        savedEl('saved-sheet-overlay')?.classList.add('hidden');
+        savedForm = null;
+        syncSavedBodyLock();
+    }
+
+    function updateSavedLiveResult() {
+        const input = savedEl('saved-expr-input');
+        const live = savedEl('saved-live-result');
+        const updateBtn = savedEl('saved-update-btn');
+        const toggleBtn = savedEl('saved-toggle-btn');
+        if (!input || !live) return false;
+
+        const raw = input.value.trim();
+        let ok = false;
+        if (!raw) {
+            live.classList.add('bad');
+            live.textContent = 'Enter an expression';
+        } else {
+            try {
+                const value = evaluateExpression(raw);
+                live.classList.remove('bad');
+                live.textContent = '= ' + formatNumber(value);
+                ok = true;
+            } catch (err) {
+                live.classList.add('bad');
+                live.textContent = /divide by zero/i.test(err.message)
+                    ? 'Cannot divide by zero'
+                    : 'Invalid expression';
+            }
+        }
+        if (updateBtn) updateBtn.disabled = !ok;
+        if (toggleBtn) toggleBtn.disabled = !ok;
+        return ok;
+    }
+
+    function validateSavedTitle() {
+        const field = savedEl('saved-title-field');
+        const input = savedEl('saved-title-input');
+        if (!field || !input) return false;
+        const ok = !!input.value.trim();
+        field.classList.remove('bad');
+        if (!ok) {
+            void field.offsetWidth;   // restart the shake animation
+            field.classList.add('bad');
+            input.focus();
+        }
+        return ok;
+    }
+
+    function nextSavedId() {
+        let id = Date.now();
+        while (savedItems.some(item => item.id === id)) id++;
+        return id;
+    }
+
+    async function commitSavedSheet(toggleBill) {
+        if (!savedForm) return;
+        if (vaultReadOnly) {
+            showAppToast('Saved data is locked — start fresh first');
+            return;
+        }
+        if (!validateSavedTitle()) return;
+
+        const title = savedEl('saved-title-input').value.trim();
+        const desc = savedEl('saved-desc-input').value.trim();
+        const reminder = savedEl('saved-reminder-input').value || '';
+        const tags = [...savedSelectedTags];
+
+        if (savedForm.mode === 'save') {
+            const snapshot = savedForm.snapshot || {};
+            let result = Number(snapshot.result);
+            if (!Number.isFinite(result)) {
+                try { result = evaluateExpression(snapshot.expr); } catch (e) { return; }
+            }
+            const item = normalizeSavedItem({
+                id: nextSavedId(),
+                title,
+                expr: snapshot.expr,
+                result,
+                desc,
+                reminder,
+                tags,
+                savedAt: Date.now(),
+                clearedAt: null
+            });
+            if (!item) return;
+            savedItems.push(item);
+            const saved = await persistSavedNow();
+            if (!saved) {
+                const index = savedItems.indexOf(item);
+                if (index !== -1) savedItems.splice(index, 1);
+                showAppToast('Could not save securely');
+                return;
+            }
+            closeSavedSheet();
+            renderSavedLists();
+            savedPillSuppressed = true;
+            hideSavePill();
+            showAppToast('Saved securely');
+            syncSavedNotification(item);
+            return;
+        }
+
+        const item = savedForm.item;
+        if (!item) { closeSavedSheet(); return; }
+        const expr = savedEl('saved-expr-input').value.trim();
+        let result;
+        try {
+            result = evaluateExpression(expr);
+        } catch (e) {
+            updateSavedLiveResult();
+            return;
+        }
+
+        const before = {
+            title: item.title,
+            expr: item.expr,
+            result: item.result,
+            desc: item.desc,
+            reminder: item.reminder,
+            tags: (item.tags || []).slice(),
+            clearedAt: item.clearedAt
+        };
+        Object.assign(item, { title, expr, result, desc, reminder, tags });
+        if (toggleBill) {
+            item.clearedAt = item.clearedAt == null ? Date.now() : null;
+        }
+        const saved = await persistSavedNow();
+        if (!saved) {
+            Object.assign(item, before);
+            showAppToast('Could not save securely');
+            return;
+        }
+        closeSavedSheet();
+        renderSavedLists();
+        if (toggleBill) {
+            showAppToast(item.clearedAt != null ? 'Moved to Bill Clear' : 'Moved to Saved Calculations');
+        } else {
+            showAppToast('Updated');
+        }
+        syncSavedNotification(item);
+    }
+
+    function confirmDeleteSaved(item) {
+        showConfirmModal('Delete this calculation? You can undo right after deleting.').then((confirmed) => {
+            if (!confirmed) return;
+            const index = savedItems.indexOf(item);
+            if (index === -1) return;
+            savedItems.splice(index, 1);
+            if (savedForm && savedForm.item === item) closeSavedSheet();
+            cancelSavedNotification(item);
+            scheduleSavedPersist();
+            renderSavedLists();
+            showAppToast('Deleted', 'Undo', () => {
+                if (savedItems.indexOf(item) !== -1) return;
+                const restoreAt = Math.min(index, savedItems.length);
+                savedItems.splice(restoreAt, 0, item);
+                scheduleSavedPersist();
+                renderSavedLists();
+                showAppToast('Restored');
+                syncSavedNotification(item);
+            });
+        });
+    }
+
+    function moveSavedBackToSaved(item) {
+        item.clearedAt = null;
+        scheduleSavedPersist();
+        renderSavedLists();
+        showAppToast('Moved back to Saved Calculations');
+        syncSavedNotification(item);
+    }
+
+    function onSavedAction(action, item) {
+        if (action === 'edit') openSavedSheet('edit', item);
+        else if (action === 'del') confirmDeleteSaved(item);
+        else if (action === 'back') moveSavedBackToSaved(item);
+        else if (action === 'share') shareSavedItem(item);
+    }
+
+    // ---------- save pill ----------
+
+    function refreshSavePill(isFinal, value) {
+        const pill = savedEl('save-calc-pill');
+        if (!pill) return;
+        const expr = (calcState.expression || '').trim();
+        const valid = isFinal && !savedPillSuppressed && expr !== '' &&
+            typeof value === 'number' && Number.isFinite(value);
+        pill.classList.toggle('show', valid);
+    }
+
+    function hideSavePill() {
+        savedEl('save-calc-pill')?.classList.remove('show');
+    }
+
+    // ---------- keyboard / native back ----------
+
+    function handleSavedEscape() {
+        const modal = savedEl('custom-modal-overlay');
+        if (modal && !modal.classList.contains('hidden')) {
+            savedEl('modal-cancel')?.click();
+            return true;
+        }
+        const sheet = savedEl('saved-sheet-overlay');
+        if (sheet && !sheet.classList.contains('hidden')) {
+            closeSavedSheet();
+            return true;
+        }
+        if (isSavedPageOpen()) {
+            closeSavedPage();
+            return true;
+        }
+        const panel = savedEl('settings-panel');
+        if (panel && !panel.classList.contains('hidden')) {
+            panel.classList.add('hidden');
+            return true;
+        }
+        return false;
+    }
+
+    function isSavedUiBlocking() {
+        const sheet = savedEl('saved-sheet-overlay');
+        const modal = savedEl('custom-modal-overlay');
+        const panel = savedEl('settings-panel');
+        return (sheet && !sheet.classList.contains('hidden')) ||
+            isSavedPageOpen() ||
+            (modal && !modal.classList.contains('hidden')) ||
+            (panel && !panel.classList.contains('hidden'));
+    }
+
+    function initSavedBackButton() {
+        const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+        if (!capApp || !capApp.addListener) return;
+        capApp.addListener('backButton', (info) => {
+            const modal = savedEl('custom-modal-overlay');
+            if (modal && !modal.classList.contains('hidden')) {
+                savedEl('modal-cancel')?.click();
+                return;
+            }
+            const sheet = savedEl('saved-sheet-overlay');
+            if (sheet && !sheet.classList.contains('hidden')) {
+                closeSavedSheet();
+                return;
+            }
+            if (isSavedPageOpen()) {
+                closeSavedPage();
+                return;
+            }
+            const panel = savedEl('settings-panel');
+            if (panel && !panel.classList.contains('hidden')) {
+                panel.classList.add('hidden');
+                return;
+            }
+            if (info && info.canGoBack) window.history.back();
+            else if (capApp.exitApp) capApp.exitApp();
+        });
+    }
+
+    // ---------- wiring ----------
+
+    function initSavedFeature() {
+        renderSavedTagPicker();
+        renderSavedFilterPanel();
+        renderSavedLists();
+
+        // Settings rows
+        savedEl('open-saved-page')?.addEventListener('click', () => {
+            playClickSound();
+            openSavedPage('saved-page');
+        });
+        savedEl('open-bill-page')?.addEventListener('click', () => {
+            playClickSound();
+            openSavedPage('bill-page');
+        });
+
+        // Page back buttons
+        document.querySelectorAll('[data-saved-close]').forEach(btn => {
+            btn.addEventListener('click', closeSavedPage);
+        });
+
+        // Search (debounced)
+        savedEl('saved-search-input')?.addEventListener('input', () => {
+            clearTimeout(savedSearchTimer);
+            savedSearchTimer = setTimeout(renderSavedLists, 150);
+        });
+
+        // Tag filter panel
+        savedEl('saved-filter-toggle')?.addEventListener('click', () => {
+            const panel = savedEl('saved-filter-panel');
+            if (!panel) return;
+            const open = panel.classList.toggle('hidden') === false;
+            savedEl('saved-filter-toggle')?.classList.toggle('active', open);
+            savedEl('saved-filter-toggle')?.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+        savedEl('saved-filter-panel')?.addEventListener('click', (e) => {
+            const chip = e.target.closest('[data-saved-filter]');
+            if (!chip) return;
+            const tag = chip.dataset.savedFilter;
+            if (savedFilterTags.has(tag)) {
+                savedFilterTags.delete(tag);
+                chip.classList.remove('on');
+            } else {
+                savedFilterTags.add(tag);
+                chip.classList.add('on');
+            }
+            renderSavedLists();
+        });
+
+        // Saved / bill list actions (event delegation)
+        ['saved-list', 'bill-list'].forEach(listId => {
+            savedEl(listId)?.addEventListener('click', (e) => {
+                const btn = e.target.closest('[data-sact]');
+                if (!btn) return;
+                const card = btn.closest('.saved-item');
+                if (!card) return;
+                const id = Number(card.dataset.id);
+                const item = savedItems.find(entry => entry.id === id);
+                if (item) onSavedAction(btn.dataset.sact, item);
+            });
+        });
+
+        // Sheet close
+        savedEl('saved-sheet-close')?.addEventListener('click', closeSavedSheet);
+        savedEl('saved-sheet-overlay')?.addEventListener('click', (e) => {
+            if (e.target === savedEl('saved-sheet-overlay')) closeSavedSheet();
+        });
+
+        // Title error clears as soon as the user types
+        savedEl('saved-title-input')?.addEventListener('input', () => {
+            savedEl('saved-title-field')?.classList.remove('bad');
+        });
+
+        // Expression: keep only the characters the evaluator understands
+        savedEl('saved-expr-input')?.addEventListener('input', (e) => {
+            const input = e.target;
+            const clean = input.value.replace(/[^0-9+\-×÷*/().\s]/g, '');
+            if (clean !== input.value) input.value = clean;
+            updateSavedLiveResult();
+        });
+
+        // Quick-insert operator bar
+        document.querySelectorAll('[data-saved-ins]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const input = savedEl('saved-expr-input');
+                if (!input) return;
+                const token = btn.dataset.savedIns;
+                const pad = '+-×÷'.includes(token) ? ` ${token} ` : token;
+                const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+                const end = input.selectionEnd == null ? start : input.selectionEnd;
+                input.setRangeText(pad, start, end, 'end');
+                input.focus();
+                updateSavedLiveResult();
+            });
+        });
+
+        // Tag chips in the sheet
+        savedEl('saved-tag-picker')?.addEventListener('click', (e) => {
+            const chip = e.target.closest('[data-saved-tag]');
+            if (!chip) return;
+            const tag = chip.dataset.savedTag;
+            if (savedSelectedTags.has(tag)) {
+                savedSelectedTags.delete(tag);
+                chip.classList.remove('on');
+            } else {
+                savedSelectedTags.add(tag);
+                chip.classList.add('on');
+            }
+        });
+
+        // Save pill
+        savedEl('save-calc-pill')?.addEventListener('click', () => {
+            const expr = (calcState.expression || '').trim();
+            if (!expr) return;
+            let result;
+            try {
+                result = evaluateExpression(calcState.expression);
+            } catch (e) {
+                hideSavePill();
+                return;
+            }
+            playClickSound();
+            vibrate(10);
+            openSavedSheet('save', { expr: calcState.expression, result });
+        });
+
+        // Escape (works on every tab, unlike the calculator hotkeys)
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            if (handleSavedEscape()) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        });
+
+        // Flush encrypted writes when the app is backgrounded
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) flushSavedPersist();
+        });
+        window.addEventListener('pagehide', flushSavedPersist);
+
+        initSavedBackButton();
+        loadSavedItems();
+    }
+
+    initSecurityFeatures();
+    initSavedFeature();
+    cleanupLegacyMirrors();
+    sweepExportCache();
 
     // ============================================================
     // Guilloche Background, drawn on canvas (from premium UI)

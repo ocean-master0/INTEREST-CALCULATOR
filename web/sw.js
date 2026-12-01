@@ -7,7 +7,7 @@
 // Configuration
 // ============================================================
 
-const CACHE_NAME = 'interest-calc-apk-v1';
+const CACHE_NAME = 'interest-calc-apk-v4';
 
 const ASSETS_TO_CACHE = [
     './',
@@ -42,7 +42,6 @@ self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME)
             .then(cache => {
-                console.log('Caching app assets');
                 return cache.addAll(ASSETS_TO_CACHE);
             })
     );
