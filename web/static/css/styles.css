@@ -4649,9 +4649,40 @@ button, .tab-item, .calc-btn, .freq-chip { touch-action: manipulation; }
 }
 
 .saved-searchbar .icon-btn {
+    position: relative;
     width: 48px;
     height: 48px;
     flex-shrink: 0;
+}
+
+.saved-filter-badge {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    border-radius: 99px;
+    color: #fff8ee;
+    background: linear-gradient(165deg, var(--copper-l), var(--copper) 55%, var(--copper-d));
+    box-shadow: 0 2px 7px rgba(58,36,21,0.35);
+    font: 700 10.5px/19px var(--sans);
+    text-align: center;
+}
+
+.saved-filter-badge[hidden] {
+    display: none;
+}
+
+.saved-filter-status {
+    flex-shrink: 0;
+    padding: 0 18px 8px;
+    color: var(--copper-d);
+    font: 600 12.5px var(--sans);
+}
+
+.saved-filter-status[hidden] {
+    display: none;
 }
 
 .saved-searchbar .icon-btn.active {
@@ -4805,6 +4836,24 @@ button, .tab-item, .calc-btn, .freq-chip { touch-action: manipulation; }
     text-align: center;
     color: var(--muted);
     font: 600 20px var(--serif);
+}
+
+.saved-clear-filters {
+    display: block;
+    min-height: 44px;
+    margin: 14px auto 0;
+    padding: 0 20px;
+    border-radius: 99px;
+    border: 1px solid var(--copper);
+    background: rgba(255,252,246,0.82);
+    color: var(--copper-d);
+    font: 700 13px var(--sans);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.saved-clear-filters:active {
+    transform: scale(0.97);
 }
 
 /* ---------- Save / edit bottom sheet ---------- */
@@ -5037,6 +5086,12 @@ button, .tab-item, .calc-btn, .freq-chip { touch-action: manipulation; }
     color: #fff8ee;
     border-color: transparent;
     background: linear-gradient(165deg, var(--copper-l), var(--copper) 55%, var(--copper-d));
+}
+
+.saved-tag.saved-tag-clear {
+    color: var(--rose);
+    border-color: rgba(180,80,59,0.45);
+    background: rgba(180,80,59,0.08);
 }
 
 .saved-note {

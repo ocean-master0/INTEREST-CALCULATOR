@@ -5011,6 +5011,7 @@ document.addEventListener('DOMContentLoaded', () => {
   let savedForm = null;
   let savedSelectedTags = new Set();
   let savedFilterTags = new Set();
+  let savedFilterQuery = '';
   let savedSearchTimer = null;
   let savedToastTimer = null;
   let savedPillSuppressed = false;
@@ -5259,30 +5260,91 @@ document.addEventListener('DOMContentLoaded', () => {
             <small>Saved: ${escapeHtml(savedFormatDateTime(item.savedAt))}</small>
         </article>`;
   }
+
+  // ---------- search / filter ----------
+
+  function savedSearchInputs() {
+    return ['saved-search-input', 'bill-search-input'].map(id => savedEl(id)).filter(Boolean);
+  }
+  function syncSavedSearchInputs(except) {
+    savedSearchInputs().forEach(input => {
+      if (input !== except && input.value !== savedFilterQuery) {
+        input.value = savedFilterQuery;
+      }
+    });
+  }
+  function savedQueryTokens() {
+    return savedFilterQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  }
+  function savedFiltersActive() {
+    return savedFilterTags.size > 0 || savedFilterQuery.trim() !== '';
+  }
+  function savedItemHaystack(item) {
+    const parts = [item.title, item.expr, formatExpression(item.expr), item.desc, (item.tags || []).join(' '), String(item.result), formatNumber(item.result)];
+    if (item.reminder) parts.push(savedFormatDateTime(item.reminder));
+    if (item.clearedAt != null) parts.push(savedFormatDate(item.clearedAt));
+    return parts.join(' ').toLowerCase();
+  }
+  function savedMatchesFilters(item, tokens) {
+    if (tokens.length) {
+      const haystack = savedItemHaystack(item);
+      // Every word must match somewhere, so "shop bill" also finds
+      // an item whose title and description use the words separately.
+      if (!tokens.every(token => haystack.indexOf(token) !== -1)) return false;
+    }
+    if (savedFilterTags.size && !(item.tags || []).some(tag => savedFilterTags.has(tag))) {
+      return false;
+    }
+    return true;
+  }
+  function savedEmptyHtml(isBill, total) {
+    if (!total) {
+      return `<div class="saved-empty">${isBill ? 'No cleared bills' : 'Nothing saved yet'}</div>`;
+    }
+    if (savedFiltersActive()) {
+      return `<div class="saved-empty">No matches<button type="button" class="saved-clear-filters" data-saved-filter-clear>Clear filters</button></div>`;
+    }
+    return '<div class="saved-empty">No matches</div>';
+  }
+  function clearSavedFilters() {
+    clearTimeout(savedSearchTimer);
+    savedFilterQuery = '';
+    savedFilterTags.clear();
+    savedSearchInputs().forEach(input => {
+      input.value = '';
+    });
+    renderSavedFilterPanels();
+    renderSavedLists();
+  }
   function renderSavedLists() {
     if (appLocked) return;
     updateSavedCounts();
     if (!savedLoaded) return;
+    syncSavedSearchInputs(null);
+    const tokens = savedQueryTokens();
+    const active = savedFiltersActive();
     const saved = savedSavedItems().sort((a, b) => b.savedAt - a.savedAt);
     const bill = savedBillItems().sort((a, b) => b.clearedAt - a.clearedAt);
-    const searchInput = savedEl('saved-search-input');
-    const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
-    const filtered = saved.filter(item => {
-      if (query) {
-        const haystack = `${item.title} ${item.expr} ${item.desc}`.toLowerCase();
-        if (haystack.indexOf(query) === -1) return false;
-      }
-      if (savedFilterTags.size && !item.tags.some(t => savedFilterTags.has(t))) return false;
-      return true;
-    });
+    const filteredSaved = saved.filter(item => savedMatchesFilters(item, tokens));
+    const filteredBill = bill.filter(item => savedMatchesFilters(item, tokens));
     const recovery = savedRecoveryHtml();
     const savedList = savedEl('saved-list');
     if (savedList) {
-      savedList.innerHTML = recovery + (filtered.length ? filtered.map(item => savedCardHtml(item, false)).join('') : `<div class="saved-empty">${saved.length ? 'No matches' : 'Nothing saved yet'}</div>`);
+      savedList.innerHTML = recovery + (filteredSaved.length ? filteredSaved.map(item => savedCardHtml(item, false)).join('') : savedEmptyHtml(false, saved.length));
     }
     const billList = savedEl('bill-list');
     if (billList) {
-      billList.innerHTML = recovery + (bill.length ? bill.map(item => savedCardHtml(item, true)).join('') : '<div class="saved-empty">No cleared bills</div>');
+      billList.innerHTML = recovery + (filteredBill.length ? filteredBill.map(item => savedCardHtml(item, true)).join('') : savedEmptyHtml(true, bill.length));
+    }
+    const savedStatus = savedEl('saved-filter-status');
+    if (savedStatus) {
+      savedStatus.hidden = !active || saved.length === 0;
+      savedStatus.textContent = active ? `${filteredSaved.length} of ${saved.length} saved calculation${saved.length === 1 ? '' : 's'}` : '';
+    }
+    const billStatus = savedEl('bill-filter-status');
+    if (billStatus) {
+      billStatus.hidden = !active || bill.length === 0;
+      billStatus.textContent = active ? `${filteredBill.length} of ${bill.length} paid bill${bill.length === 1 ? '' : 's'}` : '';
     }
   }
 
@@ -5649,10 +5711,29 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!picker) return;
     picker.innerHTML = SAVED_TAGS.map(([name, icon]) => `<button type="button" class="saved-tag${savedSelectedTags.has(name) ? ' on' : ''}" data-saved-tag="${escapeHtml(name)}"><i class="bi ${icon}"></i>${escapeHtml(name)}</button>`).join('');
   }
-  function renderSavedFilterPanel() {
-    const panel = savedEl('saved-filter-panel');
-    if (!panel) return;
-    panel.innerHTML = SAVED_TAGS.map(([name, icon]) => `<button type="button" class="saved-tag${savedFilterTags.has(name) ? ' on' : ''}" data-saved-filter="${escapeHtml(name)}"><i class="bi ${icon}"></i>${escapeHtml(name)}</button>`).join('');
+  function renderSavedFilterPanels() {
+    const clearChip = savedFilterTags.size ? '<button type="button" class="saved-tag saved-tag-clear" data-saved-filter-clear aria-label="Clear all filters"><i class="bi bi-x-circle"></i>Clear</button>' : '';
+    const html = clearChip + SAVED_TAGS.map(([name, icon]) => {
+      const on = savedFilterTags.has(name);
+      return `<button type="button" class="saved-tag${on ? ' on' : ''}" data-saved-filter="${escapeHtml(name)}" aria-pressed="${on ? 'true' : 'false'}"><i class="bi ${icon}"></i>${escapeHtml(name)}</button>`;
+    }).join('');
+    ['saved-filter-panel', 'bill-filter-panel'].forEach(id => {
+      const panel = savedEl(id);
+      if (panel) panel.innerHTML = html;
+    });
+    const count = savedFilterTags.size;
+    ['saved-filter-badge', 'bill-filter-badge'].forEach(id => {
+      const badge = savedEl(id);
+      if (!badge) return;
+      badge.textContent = String(count);
+      badge.hidden = count === 0;
+    });
+    ['saved-filter-toggle', 'bill-filter-toggle'].forEach(id => {
+      const btn = savedEl(id);
+      if (!btn) return;
+      const baseLabel = id === 'bill-filter-toggle' ? 'Filter bills by tag' : 'Filter by tag';
+      btn.setAttribute('aria-label', count ? `${baseLabel} (${count} selected)` : baseLabel);
+    });
   }
 
   // ---------- pages ----------
@@ -6020,9 +6101,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // ---------- wiring ----------
 
   function initSavedFeature() {
-    var _savedEl17, _savedEl18, _savedEl19, _savedEl20, _savedEl23, _savedEl25, _savedEl26, _savedEl27, _savedEl29, _savedEl30, _savedEl31;
+    var _savedEl17, _savedEl18, _savedEl20, _savedEl21, _savedEl22, _savedEl24, _savedEl25, _savedEl26;
     renderSavedTagPicker();
-    renderSavedFilterPanel();
+    renderSavedFilterPanels();
     renderSavedLists();
 
     // Settings rows
@@ -6040,39 +6121,57 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.addEventListener('click', closeSavedPage);
     });
 
-    // Search (debounced)
-    (_savedEl19 = savedEl('saved-search-input')) === null || _savedEl19 === void 0 || _savedEl19.addEventListener('input', () => {
-      clearTimeout(savedSearchTimer);
-      savedSearchTimer = setTimeout(renderSavedLists, 150);
+    // Search is shared by Saved and Bill Clear so the same query keeps
+    // applying when the user switches between the two lists.
+    savedSearchInputs().forEach(input => {
+      input.addEventListener('input', () => {
+        savedFilterQuery = input.value;
+        syncSavedSearchInputs(input);
+        clearTimeout(savedSearchTimer);
+        savedSearchTimer = setTimeout(renderSavedLists, 150);
+      });
+      input.addEventListener('search', () => {
+        savedFilterQuery = input.value;
+        syncSavedSearchInputs(input);
+        clearTimeout(savedSearchTimer);
+        renderSavedLists();
+      });
     });
 
-    // Tag filter panel
-    (_savedEl20 = savedEl('saved-filter-toggle')) === null || _savedEl20 === void 0 || _savedEl20.addEventListener('click', () => {
-      var _savedEl21, _savedEl22;
-      const panel = savedEl('saved-filter-panel');
-      if (!panel) return;
-      const open = panel.classList.toggle('hidden') === false;
-      (_savedEl21 = savedEl('saved-filter-toggle')) === null || _savedEl21 === void 0 || _savedEl21.classList.toggle('active', open);
-      (_savedEl22 = savedEl('saved-filter-toggle')) === null || _savedEl22 === void 0 || _savedEl22.setAttribute('aria-expanded', open ? 'true' : 'false');
-    });
-    (_savedEl23 = savedEl('saved-filter-panel')) === null || _savedEl23 === void 0 || _savedEl23.addEventListener('click', e => {
-      const chip = e.target.closest('[data-saved-filter]');
-      if (!chip) return;
-      const tag = chip.dataset.savedFilter;
-      if (savedFilterTags.has(tag)) {
-        savedFilterTags.delete(tag);
-        chip.classList.remove('on');
-      } else {
-        savedFilterTags.add(tag);
-        chip.classList.add('on');
+    // Tag filter panels (Saved + Bill Clear)
+    [['saved-filter-toggle', 'saved-filter-panel'], ['bill-filter-toggle', 'bill-filter-panel']].forEach(pair => {
+      const toggle = savedEl(pair[0]);
+      const panel = savedEl(pair[1]);
+      if (toggle && panel) {
+        toggle.addEventListener('click', () => {
+          const open = panel.classList.toggle('hidden') === false;
+          toggle.classList.toggle('active', open);
+          toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
       }
-      renderSavedLists();
+      if (!panel) return;
+      panel.addEventListener('click', e => {
+        if (e.target.closest('[data-saved-filter-clear]')) {
+          clearSavedFilters();
+          return;
+        }
+        const chip = e.target.closest('[data-saved-filter]');
+        if (!chip) return;
+        const tag = chip.dataset.savedFilter;
+        if (savedFilterTags.has(tag)) savedFilterTags.delete(tag);else savedFilterTags.add(tag);
+        renderSavedFilterPanels();
+        renderSavedLists();
+      });
     });
 
     // Saved / bill list actions (event delegation)
     ['saved-list', 'bill-list'].forEach(listId => {
-      var _savedEl24;
-      (_savedEl24 = savedEl(listId)) === null || _savedEl24 === void 0 || _savedEl24.addEventListener('click', e => {
+      var _savedEl19;
+      (_savedEl19 = savedEl(listId)) === null || _savedEl19 === void 0 || _savedEl19.addEventListener('click', e => {
+        if (e.target.closest('[data-saved-filter-clear]')) {
+          clearSavedFilters();
+          return;
+        }
         const btn = e.target.closest('[data-sact]');
         if (!btn) return;
         const card = btn.closest('.saved-item');
@@ -6084,19 +6183,19 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Sheet close
-    (_savedEl25 = savedEl('saved-sheet-close')) === null || _savedEl25 === void 0 || _savedEl25.addEventListener('click', closeSavedSheet);
-    (_savedEl26 = savedEl('saved-sheet-overlay')) === null || _savedEl26 === void 0 || _savedEl26.addEventListener('click', e => {
+    (_savedEl20 = savedEl('saved-sheet-close')) === null || _savedEl20 === void 0 || _savedEl20.addEventListener('click', closeSavedSheet);
+    (_savedEl21 = savedEl('saved-sheet-overlay')) === null || _savedEl21 === void 0 || _savedEl21.addEventListener('click', e => {
       if (e.target === savedEl('saved-sheet-overlay')) closeSavedSheet();
     });
 
     // Title error clears as soon as the user types
-    (_savedEl27 = savedEl('saved-title-input')) === null || _savedEl27 === void 0 || _savedEl27.addEventListener('input', () => {
-      var _savedEl28;
-      (_savedEl28 = savedEl('saved-title-field')) === null || _savedEl28 === void 0 || _savedEl28.classList.remove('bad');
+    (_savedEl22 = savedEl('saved-title-input')) === null || _savedEl22 === void 0 || _savedEl22.addEventListener('input', () => {
+      var _savedEl23;
+      (_savedEl23 = savedEl('saved-title-field')) === null || _savedEl23 === void 0 || _savedEl23.classList.remove('bad');
     });
 
     // Expression: keep only the characters the evaluator understands
-    (_savedEl29 = savedEl('saved-expr-input')) === null || _savedEl29 === void 0 || _savedEl29.addEventListener('input', e => {
+    (_savedEl24 = savedEl('saved-expr-input')) === null || _savedEl24 === void 0 || _savedEl24.addEventListener('input', e => {
       const input = e.target;
       const clean = input.value.replace(/[^0-9+\-×÷*/().\s]/g, '');
       if (clean !== input.value) input.value = clean;
@@ -6119,7 +6218,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Tag chips in the sheet
-    (_savedEl30 = savedEl('saved-tag-picker')) === null || _savedEl30 === void 0 || _savedEl30.addEventListener('click', e => {
+    (_savedEl25 = savedEl('saved-tag-picker')) === null || _savedEl25 === void 0 || _savedEl25.addEventListener('click', e => {
       const chip = e.target.closest('[data-saved-tag]');
       if (!chip) return;
       const tag = chip.dataset.savedTag;
@@ -6133,7 +6232,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Save pill
-    (_savedEl31 = savedEl('save-calc-pill')) === null || _savedEl31 === void 0 || _savedEl31.addEventListener('click', () => {
+    (_savedEl26 = savedEl('save-calc-pill')) === null || _savedEl26 === void 0 || _savedEl26.addEventListener('click', () => {
       const expr = (calcState.expression || '').trim();
       if (!expr) return;
       let result;

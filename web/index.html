@@ -957,9 +957,11 @@
             <button type="button" class="icon-btn" id="saved-filter-toggle"
                     aria-label="Filter by tag" aria-expanded="false">
                 <i class="bi bi-funnel-fill"></i>
+                <span class="saved-filter-badge" id="saved-filter-badge" hidden>0</span>
             </button>
         </div>
         <div class="saved-fpanel hidden" id="saved-filter-panel"></div>
+        <div class="saved-filter-status" id="saved-filter-status" role="status" aria-live="polite" hidden></div>
         <div class="saved-plist" id="saved-list"></div>
     </section>
 
@@ -971,6 +973,17 @@
             <h2>Bill Clear</h2>
             <span class="saved-phead-sp"><span class="saved-badge">Paid Bills</span></span>
         </div>
+        <div class="saved-searchbar">
+            <input type="search" id="bill-search-input" placeholder="Search paid bills…"
+                   aria-label="Search cleared bills" autocomplete="off">
+            <button type="button" class="icon-btn" id="bill-filter-toggle"
+                    aria-label="Filter bills by tag" aria-expanded="false">
+                <i class="bi bi-funnel-fill"></i>
+                <span class="saved-filter-badge" id="bill-filter-badge" hidden>0</span>
+            </button>
+        </div>
+        <div class="saved-fpanel hidden" id="bill-filter-panel"></div>
+        <div class="saved-filter-status" id="bill-filter-status" role="status" aria-live="polite" hidden></div>
         <div class="saved-plist" id="bill-list"></div>
     </section>
 
