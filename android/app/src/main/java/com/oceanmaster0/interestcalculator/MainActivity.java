@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
 import android.util.Log;
 import android.view.WindowManager;
 import android.webkit.WebView;
@@ -39,7 +40,13 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    public void setPrivacyScreen(boolean enabled) {
+    public void setPrivacyScreen(final boolean enabled) {
+        // Window flags may only be touched from the UI thread. Plugin calls
+        // arrive on a background handler thread, so re-post defensively.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread(() -> setPrivacyScreen(enabled));
+            return;
+        }
         if (enabled) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         } else {
