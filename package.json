@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "sync": "cap sync android"
+    "build:legacy": "babel web/static/js/scripts.js --out-file web/static/js/scripts.legacy.js --config-file ./babel.config.json",
+    "sync": "npm run build:legacy && cap sync android"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "^9.1.2",
@@ -16,6 +17,9 @@
     "@capacitor/share": "^7.0.4"
   },
   "devDependencies": {
+    "@babel/cli": "^7.29.7",
+    "@babel/core": "^7.29.16",
+    "@babel/preset-env": "^7.29.14",
     "@capacitor/assets": "^3.0.5",
     "@capacitor/cli": "^7.6.8"
   }

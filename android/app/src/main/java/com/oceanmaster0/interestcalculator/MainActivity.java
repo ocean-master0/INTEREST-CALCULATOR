@@ -1,17 +1,42 @@
 package com.oceanmaster0.interestcalculator;
 
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.WindowManager;
+import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
 
+    private static final String TAG = "InterestCalculator";
+    private static final String CRASH_FILE = "last-crash.txt";
+    private static volatile boolean crashLoggerInstalled = false;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        registerPlugin(PrivacyScreenPlugin.class);
-        super.onCreate(savedInstanceState);
-        // Default on; the web layer turns it off if the user disabled it.
-        setPrivacyScreen(true);
+        installCrashLogger();
+        try {
+            registerPlugin(PrivacyScreenPlugin.class);
+            super.onCreate(savedInstanceState);
+            // Default on; the web layer turns it off if the user disabled it.
+            setPrivacyScreen(true);
+        } catch (Throwable t) {
+            // Never let a startup failure close the app silently. Show the
+            // trace so it can be shared/screenshotted from an affected phone.
+            reportStartupFailure(t);
+        }
     }
 
     public void setPrivacyScreen(boolean enabled) {
@@ -25,5 +50,99 @@ public class MainActivity extends BridgeActivity {
     public boolean isPrivacyScreenEnabled() {
         return (getWindow().getAttributes().flags &
             WindowManager.LayoutParams.FLAG_SECURE) != 0;
+    }
+
+    private void installCrashLogger() {
+        if (crashLoggerInstalled) {
+            return;
+        }
+        crashLoggerInstalled = true;
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            writeCrashLog(buildCrashText(throwable));
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable);
+            }
+        });
+    }
+
+    private void reportStartupFailure(Throwable t) {
+        final String trace = buildCrashText(t);
+        writeCrashLog(trace);
+        try {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("App could not start")
+                .setMessage(shortTrace(trace))
+                .setPositiveButton("Share details", (dialog, which) -> shareTrace(trace))
+                .setNegativeButton("Close", (dialog, which) -> finish())
+                .setCancelable(false)
+                .show();
+        } catch (Throwable dialogError) {
+            Log.e(TAG, "Could not show startup error dialog", dialogError);
+            finish();
+        }
+    }
+
+    private void shareTrace(String trace) {
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_SUBJECT, "Interest Calculator startup error");
+            send.putExtra(Intent.EXTRA_TEXT, trace);
+            startActivity(Intent.createChooser(send, "Share crash details"));
+        } catch (Throwable ignored) {
+            // Sharing is best-effort; the trace is also saved to last-crash.txt.
+        }
+    }
+
+    private String buildCrashText(Throwable t) {
+        StringWriter sw = new StringWriter();
+        PrintWriter pw = new PrintWriter(sw);
+        t.printStackTrace(pw);
+        pw.flush();
+
+        String webView = "unknown";
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PackageInfo info = WebView.getCurrentWebViewPackage();
+                webView = info == null
+                    ? "null (no WebView provider)"
+                    : info.packageName + " " + info.versionName;
+            }
+        } catch (Throwable ignored) {
+            webView = "unavailable";
+        }
+
+        String time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        return "Time: " + time + "\n" +
+            "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n" +
+            "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n" +
+            "WebView: " + webView + "\n\n" +
+            sw.toString();
+    }
+
+    private String shortTrace(String trace) {
+        if (trace.length() <= 3500) {
+            return trace;
+        }
+        return trace.substring(0, 3500) +
+            "\n\n... (full report saved to Android/data/" +
+            getPackageName() + "/files/" + CRASH_FILE + ")";
+    }
+
+    private void writeCrashLog(String text) {
+        Log.e(TAG, text);
+        try {
+            File dir = getExternalFilesDir(null);
+            if (dir == null) {
+                dir = getFilesDir();
+            }
+            File file = new File(dir, CRASH_FILE);
+            try (FileOutputStream out = new FileOutputStream(file, false)) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) {
+            // Logging must never crash the app.
+        }
     }
 }

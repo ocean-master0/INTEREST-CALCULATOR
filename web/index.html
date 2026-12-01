@@ -1121,7 +1121,18 @@
         <source src="data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2teleAkAJpPg67teleAkAJo=" type="audio/wav">
     </audio>
 
-    <!-- Scripts -->
-    <script src="static/js/scripts.js"></script>
+    <!-- Scripts: Android 8 WebViews (Chrome < 80) cannot parse optional
+         chaining or nullish coalescing, so they get a Babel-transpiled build. -->
+    <script>
+        (function () {
+            var src = 'static/js/scripts.js';
+            try {
+                new Function('var o = {}; return o?.x ?? 1;');
+            } catch (e) {
+                src = 'static/js/scripts.legacy.js';
+            }
+            document.write('<script src="' + src + '"><\/script>');
+        })();
+    </script>
 </body>
 </html>

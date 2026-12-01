@@ -31,6 +31,9 @@ jobs:
           java-version: '21'
           cache: gradle
 
+      - name: Build legacy JS for old Android WebViews
+        run: npm run build:legacy
+
       - name: Sync Capacitor
         run: npx cap sync android
 
