@@ -3,8 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "test": "node --test tests",
     "build:legacy": "babel web/static/js/scripts.js --out-file web/static/js/scripts.legacy.js --config-file ./babel.config.json",
-    "sync": "npm run build:legacy && cap sync android"
+    "sync": "npm test && npm run build:legacy && cap sync android"
   },
   "dependencies": {
     "@aparajita/capacitor-biometric-auth": "^9.1.2",

@@ -11,8 +11,7 @@
     <link rel="apple-touch-icon" href="static/images/icon-192x192.png">
     <link rel="icon" href="static/favicon.ico" type="image/x-icon">
     
-    <!-- Fonts: Cormorant Garamond + Manrope & Libre Baskerville + IBM Plex Mono -->
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Fonts are vendored locally so the app never contacts Google Fonts. -->
     <link href="static/vendor/fonts/google-fonts.css" rel="stylesheet">
 
     <!-- Bootstrap Icons (vendored locally) -->
@@ -96,6 +95,11 @@
                         <span class="settings-link-text"><b>Export Data</b><small>CSV for Excel &amp; Sheets</small></span>
                         <span class="settings-link-count" id="export-count-badge">0</span>
                     </button>
+                    <button type="button" class="settings-link" id="open-backup-page">
+                        <span class="settings-link-icon"><i class="bi bi-cloud-arrow-up-fill"></i></span>
+                        <span class="settings-link-text"><b>Backup &amp; Restore</b><small id="backup-settings-status">Never backed up</small></span>
+                        <span class="settings-link-count"><i class="bi bi-chevron-right"></i></span>
+                    </button>
                     <button type="button" class="settings-link settings-link-danger" id="open-erase-data">
                         <span class="settings-link-icon"><i class="bi bi-trash3-fill"></i></span>
                         <span class="settings-link-text"><b>Erase all saved data</b><small>Saved, bills, history &amp; key</small></span>
@@ -112,6 +116,16 @@
                     <span class="settings-link-text"><b>App Lock</b><small>Biometric or device PIN on start</small></span>
                     <span class="switch" aria-hidden="true"><span></span></span>
                 </button>
+                <label class="settings-link settings-select-row" id="auto-lock-row" for="auto-lock-select">
+                    <span class="settings-link-icon"><i class="bi bi-clock-history"></i></span>
+                    <span class="settings-link-text"><b>Auto-lock after</b><small id="auto-lock-hint">When App Lock is on</small></span>
+                    <select id="auto-lock-select" aria-label="Auto-lock timeout">
+                        <option value="0">Immediately</option>
+                        <option value="30000">30 seconds</option>
+                        <option value="60000">1 minute</option>
+                        <option value="300000">5 minutes</option>
+                    </select>
+                </label>
                 <h3><i class="bi bi-fonts"></i> Text Size</h3>
                 <div class="font-option active" data-size="medium">
                     <div class="fo-dot"></div>
@@ -955,13 +969,31 @@
             <input type="search" id="saved-search-input" placeholder="Search title, expression…"
                    aria-label="Search saved calculations" autocomplete="off">
             <button type="button" class="icon-btn" id="saved-filter-toggle"
-                    aria-label="Filter by tag" aria-expanded="false">
+                    aria-label="Filter by tag or folder" aria-expanded="false">
                 <i class="bi bi-funnel-fill"></i>
                 <span class="saved-filter-badge" id="saved-filter-badge" hidden>0</span>
             </button>
         </div>
+        <div class="saved-toolbar">
+            <label class="saved-sort" for="saved-sort">
+                <i class="bi bi-sort-down"></i>
+                <select id="saved-sort" aria-label="Sort saved calculations">
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="title">Title A–Z</option>
+                    <option value="amount">Amount high–low</option>
+                </select>
+            </label>
+            <button type="button" class="saved-select-btn" id="saved-select-toggle" aria-pressed="false">Select</button>
+        </div>
         <div class="saved-fpanel hidden" id="saved-filter-panel"></div>
         <div class="saved-filter-status" id="saved-filter-status" role="status" aria-live="polite" hidden></div>
+        <div class="backup-reminder hidden" data-backup-reminder>
+            <i class="bi bi-cloud-arrow-up-fill"></i>
+            <div><b>Back up your data</b><small>Only on this phone. One encrypted file is enough.</small></div>
+            <button type="button" class="backup-reminder-go" data-open-backup>Back up</button>
+            <button type="button" class="backup-reminder-x" data-backup-snooze aria-label="Dismiss backup reminder"><i class="bi bi-x-lg"></i></button>
+        </div>
         <div class="saved-plist" id="saved-list"></div>
     </section>
 
@@ -977,13 +1009,31 @@
             <input type="search" id="bill-search-input" placeholder="Search paid bills…"
                    aria-label="Search cleared bills" autocomplete="off">
             <button type="button" class="icon-btn" id="bill-filter-toggle"
-                    aria-label="Filter bills by tag" aria-expanded="false">
+                    aria-label="Filter bills by tag or folder" aria-expanded="false">
                 <i class="bi bi-funnel-fill"></i>
                 <span class="saved-filter-badge" id="bill-filter-badge" hidden>0</span>
             </button>
         </div>
+        <div class="saved-toolbar">
+            <label class="saved-sort" for="bill-sort">
+                <i class="bi bi-sort-down"></i>
+                <select id="bill-sort" aria-label="Sort cleared bills">
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="title">Title A–Z</option>
+                    <option value="amount">Amount high–low</option>
+                </select>
+            </label>
+            <button type="button" class="saved-select-btn" id="bill-select-toggle" aria-pressed="false">Select</button>
+        </div>
         <div class="saved-fpanel hidden" id="bill-filter-panel"></div>
         <div class="saved-filter-status" id="bill-filter-status" role="status" aria-live="polite" hidden></div>
+        <div class="backup-reminder hidden" data-backup-reminder>
+            <i class="bi bi-cloud-arrow-up-fill"></i>
+            <div><b>Back up your data</b><small>Only on this phone. One encrypted file is enough.</small></div>
+            <button type="button" class="backup-reminder-go" data-open-backup>Back up</button>
+            <button type="button" class="backup-reminder-x" data-backup-snooze aria-label="Dismiss backup reminder"><i class="bi bi-x-lg"></i></button>
+        </div>
         <div class="saved-plist" id="bill-list"></div>
     </section>
 
@@ -1020,6 +1070,94 @@
             </p>
         </div>
     </section>
+
+    <section id="backup-page" class="saved-page hidden" aria-label="Backup and Restore">
+        <div class="saved-phead">
+            <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+            <h2>Backup &amp; Restore</h2>
+            <span class="saved-phead-sp"></span>
+        </div>
+        <div class="saved-plist">
+            <div class="backup-hero">
+                <span class="backup-hero-icon"><i class="bi bi-file-earmark-lock2-fill"></i></span>
+                <div>
+                    <b>Password-protected backup</b>
+                    <small>Saved calculations, bills, history and settings are encrypted on this phone before the file leaves. The password is the only key — nobody can recover it for you.</small>
+                </div>
+            </div>
+
+            <div class="backup-status" id="backup-status" role="status" aria-live="polite"></div>
+
+            <h3 class="backup-h"><i class="bi bi-shield-lock-fill"></i> Create backup</h3>
+            <div class="saved-field">
+                <label class="saved-label" for="backup-password">Password</label>
+                <input type="password" id="backup-password" minlength="8" autocomplete="new-password"
+                       placeholder="At least 8 characters">
+                <div class="backup-hint">Use a password you will remember. It cannot be reset.</div>
+            </div>
+            <div class="saved-field">
+                <label class="saved-label" for="backup-password-confirm">Confirm password</label>
+                <input type="password" id="backup-password-confirm" minlength="8" autocomplete="new-password"
+                       placeholder="Type it again">
+            </div>
+            <button type="button" class="saved-btn primary backup-action" id="backup-create-btn">
+                <i class="bi bi-shield-lock-fill"></i> Create encrypted backup
+            </button>
+            <p class="backup-note">
+                <i class="bi bi-share-fill"></i>
+                Opens the Android share sheet. Choose Files or Google Drive to save the
+                <b>.icbackup</b> file. The temporary cache copy is deleted right after.
+            </p>
+
+            <h3 class="backup-h"><i class="bi bi-arrow-counterclockwise"></i> Restore backup</h3>
+            <input type="file" id="backup-file-input" accept=".icbackup,application/json,application/octet-stream,text/plain" hidden>
+            <button type="button" class="export-card backup-pick" id="backup-pick-btn">
+                <span class="export-icon"><i class="bi bi-file-earmark-lock2-fill"></i></span>
+                <span class="export-text"><b>Choose .icbackup file</b><small id="backup-file-label">From Files or Google Drive</small></span>
+                <i class="bi bi-folder2-open"></i>
+            </button>
+            <div class="saved-field">
+                <label class="saved-label" for="restore-password">Backup password</label>
+                <input type="password" id="restore-password" autocomplete="current-password"
+                       placeholder="Password used when creating the backup">
+            </div>
+            <div class="saved-field">
+                <span class="saved-label">Restore mode</span>
+                <div class="backup-modes">
+                    <label class="backup-mode">
+                        <input type="radio" name="restore-mode" value="merge" checked>
+                        <span><b>Merge</b><small>Keep this phone's data and add missing items.</small></span>
+                    </label>
+                    <label class="backup-mode">
+                        <input type="radio" name="restore-mode" value="replace">
+                        <span><b>Replace</b><small>Delete current data and use the backup.</small></span>
+                    </label>
+                </div>
+            </div>
+            <button type="button" class="saved-btn green backup-action" id="backup-restore-btn" disabled>
+                <i class="bi bi-arrow-counterclockwise"></i> Restore backup
+            </button>
+            <p class="backup-note">
+                <i class="bi bi-info-circle-fill"></i>
+                Wrong password, a damaged file and a tampered file all fail safely.
+                Nothing is changed until the backup decrypts successfully.
+            </p>
+        </div>
+    </section>
+
+    <!-- Bulk selection bar (Saved / Bill Clear) -->
+    <div id="saved-bulkbar" class="saved-bulkbar hidden" role="region" aria-label="Bulk actions">
+        <div class="saved-bulk-top">
+            <span id="saved-bulk-count">0 selected</span>
+            <button type="button" id="saved-bulk-all">Select all</button>
+            <button type="button" class="saved-bulk-x" id="saved-bulk-close" aria-label="Exit selection mode">
+                <i class="bi bi-x-lg"></i>
+            </button>
+        </div>
+        <div id="saved-bulk-actions" class="saved-bulk-actions"></div>
+    </div>
 
     <!-- ============================================================
          Save / Edit Calculation bottom sheet
@@ -1064,6 +1202,17 @@
                 <div class="saved-field">
                     <label class="saved-label" for="saved-reminder-input">Reminder <span>(optional)</span></label>
                     <input id="saved-reminder-input" type="datetime-local">
+                </div>
+                <div class="saved-field">
+                    <label class="saved-label" for="saved-folder-input">Folder <span>(optional)</span></label>
+                    <input id="saved-folder-input" list="saved-folder-list" maxlength="40"
+                           placeholder="e.g., Home, Office, Shop" autocomplete="off">
+                    <datalist id="saved-folder-list"></datalist>
+                </div>
+                <div class="saved-field">
+                    <label class="saved-label" for="saved-party-input">Party / Person <span>(optional)</span></label>
+                    <input id="saved-party-input" maxlength="80"
+                           placeholder="e.g., Sharma ji, ABC Traders" autocomplete="off">
                 </div>
                 <div class="saved-field">
                     <label class="saved-label">Tags <span>(optional)</span></label>
@@ -1133,6 +1282,11 @@
     <audio id="click-sound" preload="auto">
         <source src="data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2teleAkAJpPg67teleAkAJo=" type="audio/wav">
     </audio>
+
+    <!-- Pure calculation + backup crypto modules are ES2017-safe and are
+         shared by the app and the Node test suite. -->
+    <script src="static/js/calc-core.js"></script>
+    <script src="static/js/backup-crypto.js"></script>
 
     <!-- Scripts: Android 8 WebViews (Chrome < 80) cannot parse optional
          chaining or nullish coalescing, so they get a Babel-transpiled build. -->

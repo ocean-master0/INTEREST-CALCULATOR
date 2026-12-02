@@ -798,6 +798,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 currentSplitResult: appState.currentSplitResult ? { ...appState.currentSplitResult, text: undefined } : null,
                 currentDiscountResult: appState.currentDiscountResult ? { ...appState.currentDiscountResult, text: undefined } : null,
             };
+            vaultResults = data;
             vaultSet('results', data);
         } catch (e) {}
     }
@@ -1254,22 +1255,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // validation order, error strings and result formatting.
     // ============================================================
 
-    const TIME_CONVERSIONS = {
-        "Years": 1,
-        "Months": 1 / 12,
-        "Days": 1 / 365,
-        "Minutes": 1 / 525600,
-        "Seconds": 1 / 31536000
-    };
-
-    const COMPOUND_FREQUENCIES = {
-        "Annually": 1,
-        "Semi-Annually": 2,
-        "Quarterly": 4,
-        "Monthly": 12
-    };
-
-    const MAX_TIME_YEARS = 1000;
+    // Pure math lives in calc-core.js so it can be tested in Node.
+    const IC_CALC = window.ICCalcCore;
 
     function parseNumberLocal(value, fieldName) {
         if (value === null || value === undefined) {
@@ -1283,10 +1270,6 @@ document.addEventListener('DOMContentLoaded', () => {
             throw new Error(`Please enter a valid ${fieldName}`);
         }
         return parsed;
-    }
-
-    function isFiniteNumber(value) {
-        return typeof value === 'number' && Number.isFinite(value);
     }
 
     // Plain 2-decimal number, Indian grouping (renamed from formatINR, which a second
@@ -1307,56 +1290,20 @@ document.addEventListener('DOMContentLoaded', () => {
             const interestType = formData.get('interest_type') || '';
             const frequency = formData.get('frequency') || 'Annually';
 
-            if (!timeUnit) {
-                return { error: 'Please select a time unit.' };
-            }
-            if (!interestType) {
-                return { error: 'Please select an interest type.' };
-            }
-            if (!(timeUnit in TIME_CONVERSIONS)) {
-                return { error: 'Please select a valid time unit.' };
-            }
-            if (interestType === "compound" && !(frequency in COMPOUND_FREQUENCIES)) {
-                return { error: 'Please select a valid compounding frequency.' };
-            }
-
-            if (principal < 0 || rate < 0 || timeInput < 0) {
-                return { error: 'Negative values are not allowed.' };
-            }
-            if (!(isFiniteNumber(principal) && isFiniteNumber(rate) && isFiniteNumber(timeInput))) {
-                return { error: 'Please enter valid, finite numbers.' };
-            }
-
-            const timeInYears = timeInput * TIME_CONVERSIONS[timeUnit];
-            if (timeInYears > MAX_TIME_YEARS) {
-                return { error: `Time period is too long (max ${MAX_TIME_YEARS} years).` };
-            }
-
-            let interest;
-            let total;
-            if (interestType === "simple") {
-                interest = (principal * rate * timeInYears) / 100;
-                total = principal + interest;
-            } else if (interestType === "compound") {
-                const n = COMPOUND_FREQUENCIES[frequency];
-                const amount = principal * Math.pow(1 + (rate / (100 * n)), n * timeInYears);
-                if (!Number.isFinite(amount)) {
-                    return { error: 'Result too large to calculate.' };
-                }
-                interest = amount - principal;
-                total = amount;
-            } else {
-                return { error: 'Please select an interest type.' };
-            }
-
-            if (!(isFiniteNumber(interest) && isFiniteNumber(total))) {
-                return { error: 'Result too large to calculate.' };
-            }
+            const calc = IC_CALC.calculateInterest({
+                principal,
+                rate,
+                time: timeInput,
+                timeUnit,
+                type: interestType,
+                frequency
+            });
+            if (calc.error) return { error: calc.error };
 
             const label = interestType === "simple" ? "Simple Interest" : "Compound Interest";
             return {
-                result: `${label}: ₹${formatPlain(interest)}<br>Total Amount: ₹${formatPlain(total)}`,
-                interest, total, frequency
+                result: `${label}: ₹${formatPlain(calc.interest)}<br>Total Amount: ₹${formatPlain(calc.total)}`,
+                interest: calc.interest, total: calc.total, frequency
             };
         } catch (e) {
             return { error: e.message };
@@ -2284,20 +2231,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             
-            // EMI Calculation: EMI = P × r × (1 + r)^n / ((1 + r)^n - 1)
-            // A 0% loan has no interest component: EMI is just principal / months.
-            const monthlyRate = rate / 12 / 100;
-            const emi = monthlyRate > 0
-                ? principal * monthlyRate * Math.pow(1 + monthlyRate, tenure) / (Math.pow(1 + monthlyRate, tenure) - 1)
-                : principal / tenure;
-            const totalPayment = emi * tenure;
-            const totalInterest = Math.max(0, totalPayment - principal);
-
-            if (!Number.isFinite(emi) || !Number.isFinite(totalPayment) || !Number.isFinite(totalInterest)) {
-                elements.emiResult.innerHTML = '<p class="error">Values are too large to calculate</p>';
+            const calc = IC_CALC.emi(principal, rate, tenure);
+            if (calc.error) {
+                elements.emiResult.innerHTML = `<p class="error">${escapeHtml(calc.error)}</p>`;
                 elements.emiActions?.classList.add('hidden');
                 return;
             }
+            const emi = calc.emi;
+            const totalPayment = calc.totalPayment;
+            const totalInterest = calc.totalInterest;
             
             elements.emiResult.innerHTML = `<p>Monthly EMI: <strong>₹${emi.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</strong></p>`;
             
@@ -2483,104 +2425,44 @@ document.addEventListener('DOMContentLoaded', () => {
         const roundOff = splitState.roundOff;
         const proportional = splitState.proportionalTax;
 
-        const subtotal = total - discount;
-        const taxAmount = subtotal * taxPct / 100;
-        const tipAmount = subtotal * tipPct / 100;
-        const grandTotal = subtotal + taxAmount + tipAmount;
-
-        let shares = [];
-        let personValues = null;
-
-        if (splitState.mode === 'equal') {
-            const perPerson = grandTotal / count;
-            for (let i = 0; i < count; i++) {
-                shares.push(roundOff ? Math.round(perPerson) : perPerson);
-            }
-        } else if (splitState.mode === 'custom') {
-            let customTotal = 0;
-            const customValues = [];
+        let values = null;
+        let itemShares = null;
+        if (splitState.mode === 'custom' || splitState.mode === 'percent' || splitState.mode === 'ratio') {
+            values = [];
             for (let i = 0; i < count; i++) {
                 const input = document.querySelector(`.person-value-input[data-index="${i}"]`);
-                const val = Math.max(0, parseFloat(input?.value.replace(/,/g, '') || '0') || 0);
-                customValues.push(val);
-                customTotal += val || 0;
-            }
-            if (customTotal <= 0) { hideSplitResults(); return; }
-            personValues = customValues;
-            const factor = grandTotal / customTotal;
-            for (let i = 0; i < count; i++) {
-                const share = customValues[i] * factor;
-                shares.push(roundOff ? Math.round(share) : share);
-            }
-        } else if (splitState.mode === 'percent') {
-            let pctTotal = 0;
-            const pcts = [];
-            for (let i = 0; i < count; i++) {
-                const input = document.querySelector(`.person-value-input[data-index="${i}"]`);
-                const val = Math.max(0, parseFloat(input?.value.replace(/,/g, '') || '0') || 0);
-                pcts.push(val);
-                pctTotal += val || 0;
-            }
-            if (pctTotal <= 0) { hideSplitResults(); return; }
-            personValues = pcts;
-            const factor = 100 / pctTotal;
-            for (let i = 0; i < count; i++) {
-                const share = grandTotal * (pcts[i] * factor) / 100;
-                shares.push(roundOff ? Math.round(share) : share);
-            }
-        } else if (splitState.mode === 'ratio') {
-            let ratioTotal = 0;
-            const ratios = [];
-            for (let i = 0; i < count; i++) {
-                const input = document.querySelector(`.person-value-input[data-index="${i}"]`);
-                const val = Math.max(0, parseFloat(input?.value.replace(/,/g, '') || '0') || 0);
-                ratios.push(val);
-                ratioTotal += val || 0;
-            }
-            if (ratioTotal <= 0) { hideSplitResults(); return; }
-            personValues = ratios;
-            for (let i = 0; i < count; i++) {
-                const share = grandTotal * (ratios[i] / ratioTotal);
-                shares.push(roundOff ? Math.round(share) : share);
+                values.push(Math.max(0, parseFloat(input?.value.replace(/,/g, '') || '0') || 0));
             }
         } else if (splitState.mode === 'items') {
             // Assign items by person index, not by name — two people can share a
             // name and renaming a person must never move/drop their items.
-            const itemShares = new Array(count).fill(0);
+            itemShares = new Array(count).fill(0);
             for (const item of splitState.items) {
                 const amt = Math.max(0, parseFloat(item.amount) || 0);
                 let assignee = parseInt(item.assignee, 10);
                 if (!Number.isInteger(assignee) || assignee < 0 || assignee >= count) assignee = 0;
                 itemShares[assignee] += amt;
             }
-            const itemTotal = itemShares.reduce((a, b) => a + b, 0);
-            if (itemTotal <= 0) { hideSplitResults(); return; }
-            if (proportional) {
-                const factor = grandTotal / itemTotal;
-                for (let i = 0; i < count; i++) {
-                    shares.push(roundOff ? Math.round(itemShares[i] * factor) : itemShares[i] * factor);
-                }
-            } else {
-                // Items define the pre-tax base. Scale them down by the discount so
-                // the shares add up to the displayed grand total (tax/tip are split
-                // equally in this mode).
-                const itemFactor = itemTotal > 0 ? subtotal / itemTotal : 0;
-                const taxTipPerPerson = (taxAmount + tipAmount) / count;
-                for (let i = 0; i < count; i++) {
-                    const share = itemShares[i] * itemFactor + taxTipPerPerson;
-                    shares.push(roundOff ? Math.round(share) : share);
-                }
-            }
         }
 
-        // Adjust rounding differences
-        if (roundOff) {
-            const sumRounded = shares.reduce((a, b) => a + b, 0);
-            const diff = Math.round(grandTotal) - sumRounded;
-            if (diff !== 0 && shares.length > 0) shares[0] += diff;
-        }
+        const calc = IC_CALC.splitBill({
+            total,
+            taxPct,
+            tipPct,
+            discount,
+            count,
+            mode: splitState.mode,
+            roundOff,
+            proportional,
+            values,
+            itemShares
+        });
+        if (calc.error) { hideSplitResults(); return; }
 
-        displaySplitResults(shares, subtotal, taxAmount, tipAmount, discount, grandTotal, personValues);
+        displaySplitResults(
+            calc.shares, calc.subtotal, calc.taxAmount, calc.tipAmount,
+            calc.discount, calc.grandTotal, calc.personValues
+        );
     }
 
     function displaySplitResults(shares, subtotal, taxAmt, tipAmt, discount, grandTotal, personValues) {
@@ -3234,9 +3116,16 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        const deducted = charges;
-        const available = collect - deducted;
-        const percent = collect > 0 ? (deducted / collect) * 100 : 0;
+        const calc = IC_CALC.settlementForward(collect, charges, settle);
+        if (calc.error) {
+            elements.settlementSummary?.classList.add('hidden');
+            elements.settlementActions?.classList.add('hidden');
+            appState.currentSettlementResult = null;
+            return;
+        }
+        const deducted = calc.deducted;
+        const available = calc.available;
+        const percent = calc.percent;
 
         if (elements.sDisplayCollection) animateINR(elements.sDisplayCollection, collect);
         if (elements.sDisplayCharges) animateINR(elements.sDisplayCharges, charges);
@@ -3297,8 +3186,15 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        const deducted = collect - available;
-        const percent = collect > 0 ? (deducted / collect) * 100 : 0;
+        const calc = IC_CALC.settlementReverse(collect, available);
+        if (calc.error) {
+            elements.reverseSummary?.classList.add('hidden');
+            elements.revSettlementActions?.classList.add('hidden');
+            appState.currentRevSettlementResult = null;
+            return;
+        }
+        const deducted = calc.deducted;
+        const percent = calc.percent;
 
         if (elements.rDisplayCollection) animateINR(elements.rDisplayCollection, collect);
         if (elements.rDisplayAvailable) animateINR(elements.rDisplayAvailable, available);
@@ -3518,11 +3414,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (navigator.share) {
             navigator.share(shareData).catch(() => {});
         } else {
-            navigator.clipboard.writeText(shareText).then(() => {
-                alert('Settlement summary copied to clipboard!');
-            }).catch(() => {
-                alert('Could not copy to clipboard');
-            });
+            copyTextSecurely(shareText, 'Settlement summary copied');
         }
     }
 
@@ -3851,12 +3743,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // User dismissed the share sheet — nothing to do.
             }
         } else {
-            try {
-                await navigator.clipboard.writeText(text);
-                alert('Copied to clipboard!');
-            } catch (err) {
-                alert('Could not copy to clipboard');
-            }
+            await copyTextSecurely(text, 'Copied to clipboard');
         }
     }
 
@@ -4611,12 +4498,20 @@ document.addEventListener('DOMContentLoaded', () => {
     let savedForm = null;
     let savedSelectedTags = new Set();
     let savedFilterTags = new Set();
+    let savedFilterFolders = new Set();
     let savedFilterQuery = '';
+    let savedSortMode = localStorage.getItem('ic_saved_sort') || 'newest';
     let savedSearchTimer = null;
     let savedToastTimer = null;
     let savedPillSuppressed = false;
     let savedNotifWarned = false;
     let savedPageStack = [];
+    let savedSelectMode = false;
+    let savedSelection = new Set();
+    let savedLastFiltered = { saved: [], bill: [] };
+
+    const SAVED_SORT_OPTIONS = ['newest', 'oldest', 'title', 'amount'];
+    if (SAVED_SORT_OPTIONS.indexOf(savedSortMode) === -1) savedSortMode = 'newest';
 
     function savedEl(id) {
         return document.getElementById(id);
@@ -4654,18 +4549,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function normalizeSavedItem(raw) {
         if (!raw || typeof raw !== 'object') return null;
-        const id = Number(raw.id);
+        const id = Math.floor(Number(raw.id));
         if (!Number.isFinite(id)) return null;
         const result = Number(raw.result);
+        const savedAt = Number(raw.savedAt) || Date.now();
         return {
             id,
-            title: String(raw.title || ''),
-            expr: String(raw.expr || ''),
+            title: String(raw.title || '').slice(0, 80),
+            expr: String(raw.expr || '').slice(0, 500),
             result: Number.isFinite(result) ? result : 0,
-            desc: String(raw.desc || ''),
-            reminder: String(raw.reminder || ''),
-            tags: Array.isArray(raw.tags) ? raw.tags.filter(t => typeof t === 'string') : [],
-            savedAt: Number(raw.savedAt) || Date.now(),
+            desc: String(raw.desc || '').slice(0, 300),
+            reminder: String(raw.reminder || '').slice(0, 40),
+            tags: Array.isArray(raw.tags)
+                ? raw.tags.filter(t => typeof t === 'string').slice(0, 20).map(t => t.slice(0, 24))
+                : [],
+            folder: String(raw.folder || '').trim().slice(0, 40),
+            party: String(raw.party || '').trim().slice(0, 80),
+            pinned: raw.pinned === true,
+            savedAt,
+            updatedAt: Number(raw.updatedAt) || savedAt,
             clearedAt: raw.clearedAt == null ? null : (Number(raw.clearedAt) || Date.now())
         };
     }
@@ -4774,11 +4676,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 await navigator.share({ title: item.title, text });
                 return;
             }
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(text);
-                showAppToast('Copied to clipboard');
-                return;
-            }
+            if (await copyTextSecurely(text, 'Copied to clipboard')) return;
             throw new Error('share unavailable');
         } catch (e) {
             const msg = String((e && e.message) || '');
@@ -4846,8 +4744,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const reminderTime = item.reminder ? new Date(item.reminder).getTime() : NaN;
         const hasReminder = Number.isFinite(reminderTime);
         const late = hasReminder && !isBill && reminderTime < Date.now();
+        const pinned = !isBill && item.pinned === true;
+        const selected = savedSelectMode && savedSelection.has(Number(item.id));
         const reminderChip = hasReminder
             ? `<span class="saved-chip${late ? ' late' : ''}"><i class="bi bi-bell-fill"></i>${escapeHtml(savedFormatDateTime(item.reminder))}</span>`
+            : '';
+        const folderChip = item.folder
+            ? `<span class="saved-chip folder"><i class="bi bi-folder-fill"></i>${escapeHtml(item.folder)}</span>`
+            : '';
+        const partyChip = item.party
+            ? `<span class="saved-chip party"><i class="bi bi-person-fill"></i>${escapeHtml(item.party)}</span>`
+            : '';
+        const pinChip = pinned
+            ? `<span class="saved-chip pin"><i class="bi bi-pin-angle-fill"></i>Pinned</span>`
             : '';
         const tagChips = (item.tags || []).map(t =>
             `<span class="saved-chip"><i class="bi ${savedTagIcon(t)}"></i>${escapeHtml(t)}</span>`
@@ -4856,18 +4765,23 @@ document.addEventListener('DOMContentLoaded', () => {
             ? savedActionButton('edit', 'Edit', 'bi-pencil-fill') +
               savedActionButton('back', 'Move back to Saved', 'bi-arrow-counterclockwise') +
               savedActionButton('del', 'Delete', 'bi-trash3-fill')
-            : savedActionButton('share', 'Share', 'bi-share-fill') +
+            : savedActionButton('pin', pinned ? 'Unpin' : 'Pin', pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle') +
+              savedActionButton('share', 'Share', 'bi-share-fill') +
               savedActionButton('edit', 'Edit', 'bi-pencil-fill') +
               savedActionButton('del', 'Delete', 'bi-trash3-fill');
+        const check = savedSelectMode
+            ? `<span class="saved-check${selected ? ' on' : ''}" aria-hidden="true"><i class="bi bi-check-lg"></i></span>`
+            : '';
 
-        return `<article class="saved-item${isBill ? ' bill' : ''}" data-id="${Number(item.id)}">
+        return `<article class="saved-item${isBill ? ' bill' : ''}${pinned ? ' pinned' : ''}${selected ? ' selected' : ''}${savedSelectMode ? ' selectable' : ''}" data-id="${Number(item.id)}">
             <div class="saved-acts">${actions}</div>
+            ${check}
             ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>Cleared · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
             <h3>${escapeHtml(item.title)}</h3>
             <p class="saved-expr">${escapeHtml(formatExpression(item.expr))}</p>
             <div class="saved-result">= ${escapeHtml(formatNumber(item.result))}</div>
             ${item.desc ? `<p class="saved-desc">${escapeHtml(item.desc)}</p>` : ''}
-            <div>${tagChips}${reminderChip}</div>
+            <div>${pinChip}${folderChip}${partyChip}${tagChips}${reminderChip}</div>
             <small>Saved: ${escapeHtml(savedFormatDateTime(item.savedAt))}</small>
         </article>`;
     }
@@ -4893,7 +4807,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function savedFiltersActive() {
-        return savedFilterTags.size > 0 || savedFilterQuery.trim() !== '';
+        return savedFilterTags.size > 0 || savedFilterFolders.size > 0 ||
+            savedFilterQuery.trim() !== '';
     }
 
     function savedItemHaystack(item) {
@@ -4902,10 +4817,13 @@ document.addEventListener('DOMContentLoaded', () => {
             item.expr,
             formatExpression(item.expr),
             item.desc,
+            item.folder,
+            item.party,
             (item.tags || []).join(' '),
             String(item.result),
             formatNumber(item.result)
         ];
+        if (item.pinned) parts.push('pinned');
         if (item.reminder) parts.push(savedFormatDateTime(item.reminder));
         if (item.clearedAt != null) parts.push(savedFormatDate(item.clearedAt));
         return parts.join(' ').toLowerCase();
@@ -4921,7 +4839,72 @@ document.addEventListener('DOMContentLoaded', () => {
         if (savedFilterTags.size && !(item.tags || []).some(tag => savedFilterTags.has(tag))) {
             return false;
         }
+        if (savedFilterFolders.size && !savedFilterFolders.has(item.folder || '')) {
+            return false;
+        }
         return true;
+    }
+
+    function savedKnownFolders() {
+        const seen = new Set();
+        savedItems.forEach((item) => {
+            const folder = String(item.folder || '').trim();
+            if (folder) seen.add(folder);
+        });
+        return [...seen].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+    }
+
+    function savedSortSelects() {
+        return ['saved-sort', 'bill-sort'].map(savedEl).filter(Boolean);
+    }
+
+    function syncSavedSortSelects() {
+        savedSortSelects().forEach((select) => {
+            if (select.value !== savedSortMode) select.value = savedSortMode;
+        });
+    }
+
+    function savedSortTime(item, isBill) {
+        return isBill ? (item.clearedAt || 0) : (item.savedAt || 0);
+    }
+
+    function sortSavedList(list, isBill) {
+        return list.slice().sort((a, b) => {
+            if (!isBill && (a.pinned === true) !== (b.pinned === true)) {
+                return a.pinned === true ? -1 : 1;
+            }
+            if (savedSortMode === 'oldest') {
+                return savedSortTime(a, isBill) - savedSortTime(b, isBill);
+            }
+            if (savedSortMode === 'title') {
+                const byTitle = String(a.title || '').localeCompare(
+                    String(b.title || ''), 'en', { sensitivity: 'base' }
+                );
+                if (byTitle !== 0) return byTitle;
+                return savedSortTime(b, isBill) - savedSortTime(a, isBill);
+            }
+            if (savedSortMode === 'amount') {
+                const byAmount = (Number(b.result) || 0) - (Number(a.result) || 0);
+                if (byAmount !== 0) return byAmount;
+                return savedSortTime(b, isBill) - savedSortTime(a, isBill);
+            }
+            return savedSortTime(b, isBill) - savedSortTime(a, isBill);
+        });
+    }
+
+    function savedFilteredItems(isBill) {
+        const tokens = savedQueryTokens();
+        return (isBill ? savedBillItems() : savedSavedItems())
+            .filter(item => savedMatchesFilters(item, tokens));
+    }
+
+    function activeSavedPageId() {
+        const ids = ['saved-page', 'bill-page'];
+        for (const id of ids) {
+            const page = savedEl(id);
+            if (page && !page.classList.contains('hidden')) return id;
+        }
+        return null;
     }
 
     function savedEmptyHtml(isBill, total) {
@@ -4938,6 +4921,8 @@ document.addEventListener('DOMContentLoaded', () => {
         clearTimeout(savedSearchTimer);
         savedFilterQuery = '';
         savedFilterTags.clear();
+        savedFilterFolders.clear();
+        savedSelection.clear();
         savedSearchInputs().forEach(input => { input.value = ''; });
         renderSavedFilterPanels();
         renderSavedLists();
@@ -4949,13 +4934,23 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!savedLoaded) return;
 
         syncSavedSearchInputs(null);
+        syncSavedSortSelects();
+        renderSavedFilterPanels();
+        renderSavedFolderOptions();
+        updateBackupReminder();
 
-        const tokens = savedQueryTokens();
         const active = savedFiltersActive();
-        const saved = savedSavedItems().sort((a, b) => b.savedAt - a.savedAt);
-        const bill = savedBillItems().sort((a, b) => b.clearedAt - a.clearedAt);
-        const filteredSaved = saved.filter(item => savedMatchesFilters(item, tokens));
-        const filteredBill = bill.filter(item => savedMatchesFilters(item, tokens));
+        const saved = savedSavedItems();
+        const bill = savedBillItems();
+        const filteredSaved = sortSavedList(savedFilteredItems(false), false);
+        const filteredBill = sortSavedList(savedFilteredItems(true), true);
+        savedLastFiltered = { saved: filteredSaved, bill: filteredBill };
+
+        // Drop selections for items that no longer exist.
+        const existingIds = new Set(savedItems.map(item => Number(item.id)));
+        savedSelection.forEach((id) => {
+            if (!existingIds.has(Number(id))) savedSelection.delete(id);
+        });
 
         const recovery = savedRecoveryHtml();
         const savedList = savedEl('saved-list');
@@ -4987,11 +4982,177 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `${filteredBill.length} of ${bill.length} paid bill${bill.length === 1 ? '' : 's'}`
                 : '';
         }
+
+        renderSavedBulkBar();
+    }
+
+    // ---------- bulk selection ----------
+
+    function savedSelectedItems() {
+        return savedItems.filter(item => savedSelection.has(Number(item.id)));
+    }
+
+    function renderSavedBulkBar() {
+        const bar = savedEl('saved-bulkbar');
+        const page = activeSavedPageId();
+        const active = savedSelectMode && (page === 'saved-page' || page === 'bill-page');
+        document.body.classList.toggle('saved-selecting', active);
+        ['saved-select-toggle', 'bill-select-toggle'].forEach((id) => {
+            const btn = savedEl(id);
+            if (!btn) return;
+            btn.textContent = savedSelectMode ? 'Done' : 'Select';
+            btn.setAttribute('aria-pressed', savedSelectMode ? 'true' : 'false');
+        });
+        if (!bar) return;
+        bar.classList.toggle('hidden', !active);
+        if (!active) return;
+
+        const isBill = page === 'bill-page';
+        const count = savedSelection.size;
+        const countEl = savedEl('saved-bulk-count');
+        if (countEl) countEl.textContent = `${count} selected`;
+
+        const allPinned = count > 0 &&
+            savedSelectedItems().every(item => item.pinned === true);
+        const actions = isBill
+            ? [
+                ['restore', 'Move to Saved', 'bi-arrow-counterclockwise'],
+                ['delete', 'Delete', 'bi-trash3-fill']
+            ]
+            : [
+                ['clear', 'Bill Clear', 'bi-check2-circle'],
+                ['pin', allPinned ? 'Unpin' : 'Pin', allPinned ? 'bi-pin-angle' : 'bi-pin-angle-fill'],
+                ['delete', 'Delete', 'bi-trash3-fill']
+            ];
+        const actionsEl = savedEl('saved-bulk-actions');
+        if (actionsEl) {
+            actionsEl.innerHTML = actions.map(([act, label, icon]) =>
+                `<button type="button" data-bulk="${act}"${count ? '' : ' disabled'}><i class="bi ${icon}"></i>${label}</button>`
+            ).join('');
+        }
+
+        const allBtn = savedEl('saved-bulk-all');
+        const visible = isBill ? savedLastFiltered.bill : savedLastFiltered.saved;
+        const allSelected = visible.length > 0 && visible.every(item => savedSelection.has(Number(item.id)));
+        if (allBtn) {
+            allBtn.textContent = allSelected ? 'Clear all' : 'Select all';
+            allBtn.disabled = visible.length === 0;
+        }
+    }
+
+    function toggleSavedSelectMode(force) {
+        savedSelectMode = typeof force === 'boolean' ? force : !savedSelectMode;
+        if (!savedSelectMode) savedSelection.clear();
+        renderSavedLists();
+    }
+
+    function toggleSavedSelection(id) {
+        id = Number(id);
+        if (!Number.isFinite(id)) return;
+        if (savedSelection.has(id)) savedSelection.delete(id);
+        else savedSelection.add(id);
+        renderSavedLists();
+    }
+
+    function selectAllVisibleSaved() {
+        const page = activeSavedPageId();
+        if (!page) return;
+        const visible = page === 'bill-page' ? savedLastFiltered.bill : savedLastFiltered.saved;
+        if (!visible.length) return;
+        const allSelected = visible.every(item => savedSelection.has(Number(item.id)));
+        visible.forEach((item) => {
+            if (allSelected) savedSelection.delete(Number(item.id));
+            else savedSelection.add(Number(item.id));
+        });
+        renderSavedLists();
+    }
+
+    async function runSavedBulkAction(action) {
+        const selected = savedSelectedItems();
+        if (!selected.length) return;
+
+        if (action === 'delete') {
+            const ok = await showConfirmModal(
+                `Delete ${selected.length} selected calculation${selected.length === 1 ? '' : 's'}? You can undo right after deleting.`,
+                'Delete'
+            );
+            if (!ok) return;
+            const before = savedItems.slice();
+            const removed = new Set(selected.map(item => item));
+            savedItems = savedItems.filter(item => !removed.has(item));
+            if (savedForm && removed.has(savedForm.item)) closeSavedSheet();
+            selected.forEach(cancelSavedNotification);
+            const saved = await persistSavedNow();
+            if (!saved) {
+                savedItems = before;
+                showAppToast('Could not save securely');
+                return;
+            }
+            savedSelection.clear();
+            savedSelectMode = false;
+            renderSavedLists();
+            showAppToast(`Deleted ${selected.length}`, 'Undo', async () => {
+                savedItems = before;
+                await persistSavedNow();
+                renderSavedLists();
+                showAppToast('Restored');
+            });
+            return;
+        }
+
+        const snapshot = selected.map(item => ({
+            item,
+            clearedAt: item.clearedAt,
+            pinned: item.pinned
+        }));
+
+        if (action === 'clear') {
+            const now = Date.now();
+            selected.forEach((item) => {
+                item.clearedAt = now;
+                cancelSavedNotification(item);
+            });
+        } else if (action === 'restore') {
+            selected.forEach((item) => {
+                item.clearedAt = null;
+                syncSavedNotification(item);
+            });
+        } else if (action === 'pin') {
+            const pin = selected.some(item => item.pinned !== true);
+            selected.forEach((item) => { item.pinned = pin; });
+        }
+
+        const saved = await persistSavedNow();
+        if (!saved) {
+            snapshot.forEach(({ item, clearedAt, pinned }) => {
+                item.clearedAt = clearedAt;
+                item.pinned = pinned;
+            });
+            showAppToast('Could not save securely');
+            return;
+        }
+        savedSelection.clear();
+        savedSelectMode = false;
+        renderSavedLists();
+        const label = action === 'clear' ? 'Moved to Bill Clear'
+            : action === 'restore' ? 'Moved back to Saved'
+                : 'Pin updated';
+        showAppToast(label, 'Undo', async () => {
+            snapshot.forEach(({ item, clearedAt, pinned }) => {
+                item.clearedAt = clearedAt;
+                item.pinned = pinned;
+                if (clearedAt == null) syncSavedNotification(item);
+                else cancelSavedNotification(item);
+            });
+            await persistSavedNow();
+            renderSavedLists();
+            showAppToast('Undone');
+        });
     }
 
     // ---------- CSV export ----------
 
-    const CSV_SAVED_COLUMNS = ['id', 'title', 'expression', 'result', 'description', 'tags', 'reminder', 'saved_at'];
+    const CSV_SAVED_COLUMNS = ['id', 'title', 'expression', 'result', 'description', 'tags', 'reminder', 'saved_at', 'folder', 'party', 'pinned'];
     const CSV_BILL_COLUMNS = CSV_SAVED_COLUMNS.concat('cleared_at');
     const CSV_NUMERIC_COLUMNS = new Set(['id', 'result']);
 
@@ -5058,7 +5219,10 @@ document.addEventListener('DOMContentLoaded', () => {
             description: item.desc || '',
             tags: (item.tags || []).join('; '),
             reminder: csvIsoDate(item.reminder),
-            saved_at: csvIsoDate(item.savedAt)
+            saved_at: csvIsoDate(item.savedAt),
+            folder: item.folder || '',
+            party: item.party || '',
+            pinned: item.pinned ? 'yes' : ''
         };
         if (isBill) row.cleared_at = csvIsoDate(item.clearedAt);
         return row;
@@ -5080,8 +5244,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (lockNote) lockNote.classList.toggle('hidden', !vaultReadOnly);
     }
 
-    // Only remove CSVs this app created; never touch unrelated cache files.
-    const EXPORT_CSV_RE = /^(saved-calculations|bill-clear)_.*\.csv$/i;
+    // Only remove export/backup files this app created; never touch
+    // unrelated cache files.
+    const EXPORT_CACHE_RE = /^(?:(?:saved-calculations|bill-clear)_.*\.csv|interest-calculator-backup_.*\.icbackup)$/i;
 
     async function sweepExportCache() {
         const cap = window.Capacitor;
@@ -5092,7 +5257,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const files = (listing && listing.files) || [];
             for (const file of files) {
                 const name = typeof file === 'string' ? file : file.name;
-                if (name && EXPORT_CSV_RE.test(name)) {
+                if (name && EXPORT_CACHE_RE.test(name)) {
                     try { await fs.deleteFile({ path: name, directory: 'CACHE' }); } catch (e) {}
                 }
             }
@@ -5180,8 +5345,95 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const APP_LOCK_KEY = 'ic_app_lock';
     const PRIVACY_KEY = 'ic_privacy_screen';
+    const AUTO_LOCK_KEY = 'ic_auto_lock_ms';
+    const AUTO_LOCK_DEFAULT = 30000;
+    const AUTO_LOCK_VALUES = [0, 30000, 60000, 300000];
+    const CLIPBOARD_CLEAR_MS = 60000;
     let appLockEnabled = false;
     let appHiddenAt = 0;
+    let appScreenOff = false;
+    let appLockGraceUntil = 0;
+    let copiedClipboardText = '';
+    let copiedClipboardTimer = null;
+
+    function getAutoLockMs() {
+        const raw = localStorage.getItem(AUTO_LOCK_KEY);
+        if (raw == null) return AUTO_LOCK_DEFAULT;
+        const value = Number(raw);
+        return AUTO_LOCK_VALUES.indexOf(value) === -1 ? AUTO_LOCK_DEFAULT : value;
+    }
+
+    function updateAutoLockUi() {
+        const select = savedEl('auto-lock-select');
+        const row = savedEl('auto-lock-row');
+        const hint = savedEl('auto-lock-hint');
+        if (select) {
+            select.value = String(getAutoLockMs());
+            select.disabled = !appLockEnabled;
+        }
+        if (row) row.classList.toggle('disabled', !appLockEnabled);
+        if (hint) {
+            hint.textContent = appLockEnabled
+                ? 'Also locks when the screen turns off'
+                : 'Turn on App Lock first';
+        }
+    }
+
+    function clipboardPlugin() {
+        const cap = window.Capacitor;
+        if (!cap || !cap.Plugins) return null;
+        const native = typeof cap.isNativePlatform === 'function'
+            ? cap.isNativePlatform()
+            : (cap.platform && cap.platform !== 'web');
+        return native ? (cap.Plugins.Clipboard || null) : null;
+    }
+
+    async function copyTextSecurely(text, successMessage) {
+        if (!text) return false;
+        copiedClipboardText = text;
+        clearTimeout(copiedClipboardTimer);
+        copiedClipboardTimer = setTimeout(() => { clearCopiedClipboard(); }, CLIPBOARD_CLEAR_MS);
+        const plugin = clipboardPlugin();
+        try {
+            if (plugin && plugin.write) {
+                await plugin.write({ text });
+            } else if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                throw new Error('Clipboard unavailable');
+            }
+            showAppToast(successMessage || 'Copied to clipboard');
+            return true;
+        } catch (e) {
+            copiedClipboardText = '';
+            clearTimeout(copiedClipboardTimer);
+            copiedClipboardTimer = null;
+            showAppToast('Could not copy to clipboard');
+            return false;
+        }
+    }
+
+    async function clearCopiedClipboard() {
+        clearTimeout(copiedClipboardTimer);
+        copiedClipboardTimer = null;
+        const text = copiedClipboardText;
+        copiedClipboardText = '';
+        if (!text) return;
+        const plugin = clipboardPlugin();
+        try {
+            if (plugin && plugin.clearIfMatches) {
+                await plugin.clearIfMatches({ text });
+                return;
+            }
+            if (navigator.clipboard && navigator.clipboard.readText && navigator.clipboard.writeText) {
+                const current = await navigator.clipboard.readText();
+                if (current === text) await navigator.clipboard.writeText('');
+            }
+        } catch (e) {
+            // Clipboard reads are blocked on some Android versions. Never
+            // wipe a value that may belong to another app.
+        }
+    }
 
     function appLockPlugin() {
         const cap = window.Capacitor;
@@ -5235,6 +5487,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (savedList) savedList.innerHTML = '';
         if (billList) billList.innerHTML = '';
         if (elements.historyList) elements.historyList.innerHTML = '';
+        clearCopiedClipboard();
         requestAppUnlock();
     }
 
@@ -5242,9 +5495,16 @@ document.addEventListener('DOMContentLoaded', () => {
         appLocked = false;
         document.body.classList.remove('app-locked');
         savedEl('app-lock')?.classList.add('hidden');
+        // A biometric prompt can briefly hide the WebView. Without this
+        // grace period, "lock immediately" would re-lock right after a
+        // successful unlock.
+        appHiddenAt = 0;
+        appScreenOff = false;
+        appLockGraceUntil = Date.now() + 1500;
         renderSavedLists();
         renderHistory();
         if (vaultResults) restoreResultsFromStorage(vaultResults);
+        maybeShowBackupReminder();
     }
 
     async function requestAppUnlock() {
@@ -5288,6 +5548,7 @@ document.addEventListener('DOMContentLoaded', () => {
             appLockEnabled = false;
             try { localStorage.setItem(APP_LOCK_KEY, '0'); } catch (e) {}
             setToggleRow('app-lock-row', false);
+            updateAutoLockUi();
             showAppToast('App Lock off');
             return;
         }
@@ -5304,6 +5565,7 @@ document.addEventListener('DOMContentLoaded', () => {
         appLockEnabled = true;
         try { localStorage.setItem(APP_LOCK_KEY, '1'); } catch (e) {}
         setToggleRow('app-lock-row', true);
+        updateAutoLockUi();
         showAppToast('App Lock on');
     }
 
@@ -5327,8 +5589,18 @@ document.addEventListener('DOMContentLoaded', () => {
             appLockEnabled = false;
             try { localStorage.setItem(APP_LOCK_KEY, '0'); } catch (e) {}
             setToggleRow('app-lock-row', false);
+            updateAutoLockUi();
             unlockApp();
             showAppToast('App Lock off');
+        });
+        updateAutoLockUi();
+        savedEl('auto-lock-select')?.addEventListener('change', (e) => {
+            const value = Number(e.target.value);
+            if (AUTO_LOCK_VALUES.indexOf(value) === -1) return;
+            try { localStorage.setItem(AUTO_LOCK_KEY, String(value)); } catch (err) {}
+            showAppToast(value === 0
+                ? 'App will lock immediately when hidden'
+                : `Auto-lock after ${value === 30000 ? '30 seconds' : value === 60000 ? '1 minute' : '5 minutes'}`);
         });
 
         savedEl('open-export-page')?.addEventListener('click', () => {
@@ -5346,17 +5618,38 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         });
 
+        // The native layer remembers ACTION_SCREEN_OFF and sends this event
+        // when the activity resumes, so the lock appears even if the WebView
+        // was paused and missed visibilitychange.
+        window.addEventListener('ic-screen-off', () => {
+            appScreenOff = true;
+            if (!document.hidden && appLockEnabled && !appLocked) {
+                appScreenOff = false;
+                appHiddenAt = 0;
+                lockApp();
+            }
+        });
+
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) {
-                appHiddenAt = Date.now();
+                // While the lock screen is already showing, a hidden event
+                // usually comes from the biometric prompt itself. Recording
+                // it would make an "immediately" timeout lock again as soon
+                // as the user unlocks.
+                if (!appLocked && !appHiddenAt) appHiddenAt = Date.now();
                 return;
             }
-            if (appLockEnabled && !appLocked && appHiddenAt &&
-                Date.now() - appHiddenAt >= 30000) {
+            const elapsed = appHiddenAt ? Date.now() - appHiddenAt : 0;
+            const timeout = getAutoLockMs();
+            if (appLockEnabled && !appLocked && Date.now() >= appLockGraceUntil &&
+                (appScreenOff || (appHiddenAt && elapsed >= timeout))) {
                 lockApp();
             }
             appHiddenAt = 0;
+            appScreenOff = false;
         });
+
+        window.addEventListener('pagehide', clearCopiedClipboard);
 
         if (appLockEnabled) lockApp();
     }
@@ -5371,33 +5664,49 @@ document.addEventListener('DOMContentLoaded', () => {
         ).join('');
     }
 
+    function renderSavedFolderOptions() {
+        const list = savedEl('saved-folder-list');
+        if (!list) return;
+        list.innerHTML = savedKnownFolders()
+            .map(folder => `<option value="${escapeHtml(folder)}"></option>`)
+            .join('');
+    }
+
     function renderSavedFilterPanels() {
-        const clearChip = savedFilterTags.size
+        const activeCount = savedFilterTags.size + savedFilterFolders.size;
+        const clearChip = activeCount
             ? '<button type="button" class="saved-tag saved-tag-clear" data-saved-filter-clear aria-label="Clear all filters"><i class="bi bi-x-circle"></i>Clear</button>'
             : '';
-        const html = clearChip + SAVED_TAGS.map(([name, icon]) => {
+        const tagHtml = SAVED_TAGS.map(([name, icon]) => {
             const on = savedFilterTags.has(name);
             return `<button type="button" class="saved-tag${on ? ' on' : ''}" data-saved-filter="${escapeHtml(name)}" aria-pressed="${on ? 'true' : 'false'}"><i class="bi ${icon}"></i>${escapeHtml(name)}</button>`;
         }).join('');
+        const folders = savedKnownFolders();
+        const folderHtml = folders.length
+            ? '<span class="saved-fpanel-label">Folders</span>' + folders.map((folder) => {
+                const on = savedFilterFolders.has(folder);
+                return `<button type="button" class="saved-tag${on ? ' on' : ''}" data-saved-folder-filter="${escapeHtml(folder)}" aria-pressed="${on ? 'true' : 'false'}"><i class="bi bi-folder-fill"></i>${escapeHtml(folder)}</button>`;
+            }).join('')
+            : '';
+        const html = clearChip + '<span class="saved-fpanel-label">Tags</span>' + tagHtml + folderHtml;
 
         ['saved-filter-panel', 'bill-filter-panel'].forEach(id => {
             const panel = savedEl(id);
             if (panel) panel.innerHTML = html;
         });
 
-        const count = savedFilterTags.size;
         ['saved-filter-badge', 'bill-filter-badge'].forEach(id => {
             const badge = savedEl(id);
             if (!badge) return;
-            badge.textContent = String(count);
-            badge.hidden = count === 0;
+            badge.textContent = String(activeCount);
+            badge.hidden = activeCount === 0;
         });
 
         ['saved-filter-toggle', 'bill-filter-toggle'].forEach(id => {
             const btn = savedEl(id);
             if (!btn) return;
-            const baseLabel = id === 'bill-filter-toggle' ? 'Filter bills by tag' : 'Filter by tag';
-            btn.setAttribute('aria-label', count ? `${baseLabel} (${count} selected)` : baseLabel);
+            const baseLabel = id === 'bill-filter-toggle' ? 'Filter bills by tag or folder' : 'Filter by tag or folder';
+            btn.setAttribute('aria-label', activeCount ? `${baseLabel} (${activeCount} selected)` : baseLabel);
         });
     }
 
@@ -5413,18 +5722,39 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function openSavedPage(pageId) {
+        const previous = activeSavedPageId();
+        if (previous && previous !== pageId && savedSelectMode) {
+            savedSelectMode = false;
+            savedSelection.clear();
+        }
         if (savedPageStack[savedPageStack.length - 1] !== pageId) savedPageStack.push(pageId);
         document.querySelectorAll('.saved-page').forEach(p => p.classList.add('hidden'));
         const page = savedEl(pageId);
         if (page) page.classList.remove('hidden');
         savedEl('settings-panel')?.classList.add('hidden');
         renderSavedLists();
+        if (pageId === 'backup-page') updateBackupPage();
         syncSavedBodyLock();
     }
 
     function closeSavedPage() {
         const active = document.activeElement;
         if (active && active.closest && active.closest('.saved-page')) active.blur();
+        // Never leave a typed backup password sitting in the DOM after the
+        // user leaves the page.
+        const backupPage = savedEl('backup-page');
+        if (backupPage && !backupPage.classList.contains('hidden')) {
+            ['backup-password', 'backup-password-confirm', 'restore-password'].forEach((id) => {
+                const input = savedEl(id);
+                if (input) input.value = '';
+            });
+            updateBackupPage();
+        }
+        if (savedSelectMode) {
+            savedSelectMode = false;
+            savedSelection.clear();
+            renderSavedLists();
+        }
         savedPageStack.pop();
         document.querySelectorAll('.saved-page').forEach(p => p.classList.add('hidden'));
         const prev = savedPageStack[savedPageStack.length - 1];
@@ -5454,6 +5784,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const exprInput = savedEl('saved-expr-input');
         const descInput = savedEl('saved-desc-input');
         const reminderInput = savedEl('saved-reminder-input');
+        const folderInput = savedEl('saved-folder-input');
+        const partyInput = savedEl('saved-party-input');
         const titleField = savedEl('saved-title-field');
         const foot = savedEl('saved-sheet-foot');
 
@@ -5467,6 +5799,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (exprInput) exprInput.value = isEdit ? (item.expr || '') : (savedForm.snapshot.expr || '');
         if (descInput) descInput.value = isEdit ? (item.desc || '') : '';
         if (reminderInput) reminderInput.value = isEdit ? (item.reminder || '') : '';
+        if (folderInput) {
+            folderInput.value = isEdit
+                ? (item.folder || '')
+                : (savedFilterFolders.size === 1 ? [...savedFilterFolders][0] : '');
+        }
+        if (partyInput) partyInput.value = isEdit ? (item.party || '') : '';
+        renderSavedFolderOptions();
 
         if (!isEdit) {
             const previewExpr = savedEl('saved-preview-expr');
@@ -5482,12 +5821,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 const isBill = item.clearedAt != null;
                 foot.innerHTML =
                     `<button type="button" class="saved-btn danger" id="saved-delete-btn">Delete</button>` +
+                    `<button type="button" class="saved-btn soft saved-icon-btn" id="saved-dup-btn" aria-label="Duplicate" title="Duplicate"><i class="bi bi-files"></i></button>` +
                     `<button type="button" class="saved-btn green" id="saved-toggle-btn">${isBill ? 'Move to Saved' : 'Bill Clear'}</button>` +
                     `<button type="button" class="saved-btn primary" id="saved-update-btn">Update</button>`;
                 const delBtn = savedEl('saved-delete-btn');
+                const dupBtn = savedEl('saved-dup-btn');
                 const toggleBtn = savedEl('saved-toggle-btn');
                 const updateBtn = savedEl('saved-update-btn');
                 if (delBtn) delBtn.onclick = () => confirmDeleteSaved(item);
+                if (dupBtn) dupBtn.onclick = () => duplicateSavedItem(item);
                 if (toggleBtn) toggleBtn.onclick = () => commitSavedSheet(true);
                 if (updateBtn) updateBtn.onclick = () => commitSavedSheet(false);
                 updateSavedLiveResult();
@@ -5587,6 +5929,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const desc = savedEl('saved-desc-input').value.trim();
         const reminder = savedEl('saved-reminder-input').value || '';
         const tags = [...savedSelectedTags];
+        const folder = (savedEl('saved-folder-input')?.value || '').trim();
+        const party = (savedEl('saved-party-input')?.value || '').trim();
 
         if (savedForm.mode === 'save') {
             const snapshot = savedForm.snapshot || {};
@@ -5594,6 +5938,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!Number.isFinite(result)) {
                 try { result = evaluateExpression(snapshot.expr); } catch (e) { return; }
             }
+            const now = Date.now();
             const item = normalizeSavedItem({
                 id: nextSavedId(),
                 title,
@@ -5602,7 +5947,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 desc,
                 reminder,
                 tags,
-                savedAt: Date.now(),
+                folder,
+                party,
+                savedAt: now,
+                updatedAt: now,
                 clearedAt: null
             });
             if (!item) return;
@@ -5641,9 +5989,15 @@ document.addEventListener('DOMContentLoaded', () => {
             desc: item.desc,
             reminder: item.reminder,
             tags: (item.tags || []).slice(),
+            folder: item.folder,
+            party: item.party,
+            updatedAt: item.updatedAt,
             clearedAt: item.clearedAt
         };
-        Object.assign(item, { title, expr, result, desc, reminder, tags });
+        Object.assign(item, {
+            title, expr, result, desc, reminder, tags, folder, party,
+            updatedAt: Date.now()
+        });
         if (toggleBill) {
             item.clearedAt = item.clearedAt == null ? Date.now() : null;
         }
@@ -5687,10 +6041,66 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function moveSavedBackToSaved(item) {
         item.clearedAt = null;
+        item.updatedAt = Date.now();
         scheduleSavedPersist();
         renderSavedLists();
         showAppToast('Moved back to Saved Calculations');
         syncSavedNotification(item);
+    }
+
+    async function toggleSavedPin(item) {
+        const next = item.pinned !== true;
+        item.pinned = next;
+        item.updatedAt = Date.now();
+        const saved = await persistSavedNow();
+        if (!saved) {
+            item.pinned = !next;
+            showAppToast('Could not save securely');
+            return;
+        }
+        renderSavedLists();
+        showAppToast(next ? 'Pinned to top' : 'Unpinned');
+    }
+
+    async function duplicateSavedItem(item) {
+        if (vaultReadOnly) {
+            showAppToast('Saved data is locked — start fresh first');
+            return;
+        }
+        const copy = normalizeSavedItem({
+            id: nextSavedId(),
+            title: `${item.title || 'Calculation'} (copy)`.slice(0, 80),
+            expr: item.expr,
+            result: item.result,
+            desc: item.desc,
+            reminder: '',
+            tags: (item.tags || []).slice(),
+            folder: item.folder,
+            party: item.party,
+            pinned: false,
+            savedAt: Date.now(),
+            updatedAt: Date.now(),
+            clearedAt: null
+        });
+        if (!copy) return;
+        savedItems.push(copy);
+        const saved = await persistSavedNow();
+        if (!saved) {
+            const index = savedItems.indexOf(copy);
+            if (index !== -1) savedItems.splice(index, 1);
+            showAppToast('Could not save securely');
+            return;
+        }
+        closeSavedSheet();
+        renderSavedLists();
+        showAppToast('Duplicated', 'Undo', async () => {
+            const index = savedItems.indexOf(copy);
+            if (index === -1) return;
+            savedItems.splice(index, 1);
+            await persistSavedNow();
+            renderSavedLists();
+            showAppToast('Undone');
+        });
     }
 
     function onSavedAction(action, item) {
@@ -5698,6 +6108,8 @@ document.addEventListener('DOMContentLoaded', () => {
         else if (action === 'del') confirmDeleteSaved(item);
         else if (action === 'back') moveSavedBackToSaved(item);
         else if (action === 'share') shareSavedItem(item);
+        else if (action === 'pin') toggleSavedPin(item);
+        else if (action === 'dup') duplicateSavedItem(item);
     }
 
     // ---------- save pill ----------
@@ -5817,7 +6229,33 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         });
 
-        // Tag filter panels (Saved + Bill Clear)
+        // Sort is shared too; the choice is remembered on this device.
+        savedSortSelects().forEach(select => {
+            select.addEventListener('change', () => {
+                const value = select.value;
+                if (SAVED_SORT_OPTIONS.indexOf(value) === -1) return;
+                savedSortMode = value;
+                try { localStorage.setItem('ic_saved_sort', value); } catch (e) {}
+                renderSavedLists();
+            });
+        });
+
+        // Bulk selection
+        ['saved-select-toggle', 'bill-select-toggle'].forEach(id => {
+            savedEl(id)?.addEventListener('click', () => {
+                playClickSound();
+                toggleSavedSelectMode();
+            });
+        });
+        savedEl('saved-bulk-all')?.addEventListener('click', selectAllVisibleSaved);
+        savedEl('saved-bulk-close')?.addEventListener('click', () => toggleSavedSelectMode(false));
+        savedEl('saved-bulk-actions')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-bulk]');
+            if (!btn || btn.disabled) return;
+            runSavedBulkAction(btn.dataset.bulk);
+        });
+
+        // Tag / folder filter panels (Saved + Bill Clear)
         [['saved-filter-toggle', 'saved-filter-panel'],
          ['bill-filter-toggle', 'bill-filter-panel']].forEach(pair => {
             const toggle = savedEl(pair[0]);
@@ -5836,12 +6274,22 @@ document.addEventListener('DOMContentLoaded', () => {
                     return;
                 }
                 const chip = e.target.closest('[data-saved-filter]');
-                if (!chip) return;
-                const tag = chip.dataset.savedFilter;
-                if (savedFilterTags.has(tag)) savedFilterTags.delete(tag);
-                else savedFilterTags.add(tag);
-                renderSavedFilterPanels();
-                renderSavedLists();
+                if (chip) {
+                    const tag = chip.dataset.savedFilter;
+                    if (savedFilterTags.has(tag)) savedFilterTags.delete(tag);
+                    else savedFilterTags.add(tag);
+                    renderSavedFilterPanels();
+                    renderSavedLists();
+                    return;
+                }
+                const folderChip = e.target.closest('[data-saved-folder-filter]');
+                if (folderChip) {
+                    const folder = folderChip.dataset.savedFolderFilter;
+                    if (savedFilterFolders.has(folder)) savedFilterFolders.delete(folder);
+                    else savedFilterFolders.add(folder);
+                    renderSavedFilterPanels();
+                    renderSavedLists();
+                }
             });
         });
 
@@ -5852,10 +6300,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     clearSavedFilters();
                     return;
                 }
+                const card = e.target.closest('.saved-item');
+                if (!card) return;
+                if (savedSelectMode) {
+                    toggleSavedSelection(card.dataset.id);
+                    return;
+                }
                 const btn = e.target.closest('[data-sact]');
                 if (!btn) return;
-                const card = btn.closest('.saved-item');
-                if (!card) return;
                 const id = Number(card.dataset.id);
                 const item = savedItems.find(entry => entry.id === id);
                 if (item) onSavedAction(btn.dataset.sact, item);
@@ -5942,11 +6394,634 @@ document.addEventListener('DOMContentLoaded', () => {
         window.addEventListener('pagehide', flushSavedPersist);
 
         initSavedBackButton();
-        loadSavedItems();
+        loadSavedItems().then(() => {
+            maybeShowBackupReminder();
+        });
+    }
+
+    // ============================================================
+    // Encrypted backup / restore (.icbackup)
+    // The portable format lives in backup-crypto.js; this section only
+    // builds the payload, validates it and swaps it into the vault.
+    // ============================================================
+
+    const BACKUP_LAST_KEY = 'ic_last_backup_at';
+    const BACKUP_SNOOZE_KEY = 'ic_backup_snooze_until';
+    const BACKUP_REMINDER_MS = 7 * 24 * 60 * 60 * 1000;
+    const BACKUP_MAX_FILE_BYTES = 25 * 1024 * 1024;
+    const BACKUP_MAX_SAVED = 20000;
+    const BACKUP_MAX_HISTORY = 500;
+    const BACKUP_MAX_HISTORY_KEPT = 50;
+    const BACKUP_RESULT_KEYS = [
+        'currentResult',
+        'currentEmiResult',
+        'currentSettlementResult',
+        'currentRevSettlementResult',
+        'currentSplitResult',
+        'currentDiscountResult'
+    ];
+
+    let backupRestoreText = '';
+    let backupRestoreName = '';
+    let backupBusy = false;
+    let backupReminderShown = false;
+
+    function backupCrypto() {
+        return window.ICBackupCrypto || null;
+    }
+
+    function backupLastAt() {
+        const value = Number(localStorage.getItem(BACKUP_LAST_KEY));
+        return Number.isFinite(value) && value > 0 ? value : 0;
+    }
+
+    function backupSnoozed() {
+        const value = Number(localStorage.getItem(BACKUP_SNOOZE_KEY));
+        return Number.isFinite(value) && value > Date.now();
+    }
+
+    function backupHasData() {
+        return savedItems.length > 0 || (appState.history && appState.history.length > 0);
+    }
+
+    function backupDue() {
+        if (!backupHasData() || vaultReadOnly) return false;
+        if (backupSnoozed()) return false;
+        const last = backupLastAt();
+        return !last || (Date.now() - last) >= BACKUP_REMINDER_MS;
+    }
+
+    function backupStatusLabel() {
+        const last = backupLastAt();
+        return last ? `Last backup: ${savedFormatDateTime(last)}` : 'Never backed up';
+    }
+
+    function updateBackupReminder() {
+        const due = backupDue();
+        document.querySelectorAll('[data-backup-reminder]').forEach((el) => {
+            el.classList.toggle('hidden', !due);
+        });
+
+        const settings = savedEl('backup-settings-status');
+        if (settings) settings.textContent = backupStatusLabel();
+
+        const status = savedEl('backup-status');
+        if (status) {
+            if (vaultReadOnly) {
+                status.classList.add('warn');
+                status.innerHTML = `<i class="bi bi-shield-exclamation"></i>` +
+                    `<div><b>Saved data is locked</b>` +
+                    `<small>Start fresh, then restore your encrypted backup.</small></div>` +
+                    `<button type="button" class="backup-status-reset" data-vault-reset>Start fresh</button>`;
+            } else {
+                const last = backupLastAt();
+                const total = savedItems.length;
+                status.classList.toggle('warn', !last);
+                status.innerHTML = `<i class="bi ${last ? 'bi-shield-check' : 'bi-shield-exclamation'}"></i>` +
+                    `<div><b>${last ? escapeHtml(backupStatusLabel()) : 'No backup yet'}</b>` +
+                    `<small>${total
+                        ? `${total} item${total === 1 ? '' : 's'} stored only on this phone`
+                        : 'Nothing saved yet'}</small></div>`;
+            }
+        }
+    }
+
+    function updateBackupPage() {
+        updateBackupReminder();
+        const createBtn = savedEl('backup-create-btn');
+        const restoreBtn = savedEl('backup-restore-btn');
+        const label = savedEl('backup-file-label');
+        const password = savedEl('restore-password');
+        if (createBtn) createBtn.disabled = backupBusy || vaultReadOnly;
+        if (restoreBtn) {
+            restoreBtn.disabled = backupBusy || vaultReadOnly ||
+                !backupRestoreText || !password || password.value.length === 0;
+        }
+        if (label) {
+            label.textContent = backupRestoreName
+                ? backupRestoreName
+                : (backupRestoreText ? 'Backup file ready' : 'From Files or Google Drive');
+        }
+    }
+
+    function setBackupBusy(busy, action) {
+        backupBusy = busy;
+        const createBtn = savedEl('backup-create-btn');
+        const restoreBtn = savedEl('backup-restore-btn');
+        if (createBtn) {
+            createBtn.innerHTML = busy && action === 'create'
+                ? '<i class="bi bi-hourglass-split"></i> Encrypting…'
+                : '<i class="bi bi-shield-lock-fill"></i> Create encrypted backup';
+        }
+        if (restoreBtn) {
+            restoreBtn.innerHTML = busy && action === 'restore'
+                ? '<i class="bi bi-hourglass-split"></i> Decrypting…'
+                : '<i class="bi bi-arrow-counterclockwise"></i> Restore backup';
+        }
+        updateBackupPage();
+    }
+
+    function buildBackupPayload() {
+        return {
+            app: 'interest-calculator',
+            formatVersion: 1,
+            exportedAt: new Date().toISOString(),
+            data: {
+                saved: savedItems.map(item => ({ ...item })),
+                history: (appState.history || []).map(entry => ({ ...entry })),
+                results: vaultResults ? JSON.parse(JSON.stringify(vaultResults)) : null,
+                settings: {
+                    fontSize: localStorage.getItem('fontSize') || 'medium',
+                    soundEnabled: appState.soundEnabled !== false,
+                    autoLockMs: getAutoLockMs(),
+                    savedSortMode
+                }
+            }
+        };
+    }
+
+    function backupFileName() {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `interest-calculator-backup_${d.getFullYear()}-${pad(d.getMonth() + 1)}-` +
+            `${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.icbackup`;
+    }
+
+    function markBackupDone() {
+        try {
+            localStorage.setItem(BACKUP_LAST_KEY, String(Date.now()));
+            localStorage.removeItem(BACKUP_SNOOZE_KEY);
+        } catch (e) {}
+        updateBackupReminder();
+    }
+
+    function showBackupError(error) {
+        const code = error && error.code;
+        if (code === 'UNSUPPORTED_VERSION') {
+            showAppToast('This backup needs a newer app version');
+        } else if (code === 'INVALID_FORMAT' || code === 'INVALID_PAYLOAD') {
+            showAppToast('Not a valid .icbackup file');
+        } else if (code === 'WRONG_PASSWORD_OR_CORRUPT') {
+            showAppToast('Wrong password or damaged backup');
+        } else {
+            showAppToast((error && error.message) || 'Could not read backup');
+        }
+    }
+
+    async function createBackup() {
+        if (backupBusy) return;
+        if (vaultReadOnly) {
+            showAppToast('Saved data is locked — start fresh first');
+            return;
+        }
+        const crypto = backupCrypto();
+        if (!crypto) {
+            showAppToast('Encryption is not available on this device');
+            return;
+        }
+        if (!backupHasData()) {
+            showAppToast('Nothing to back up yet');
+            return;
+        }
+
+        const passwordEl = savedEl('backup-password');
+        const confirmEl = savedEl('backup-password-confirm');
+        const password = passwordEl ? passwordEl.value : '';
+        const confirm = confirmEl ? confirmEl.value : '';
+        if (password.length < crypto.MIN_PASSWORD_LENGTH) {
+            showAppToast(`Use at least ${crypto.MIN_PASSWORD_LENGTH} characters`);
+            passwordEl?.focus();
+            return;
+        }
+        if (password !== confirm) {
+            showAppToast('Passwords do not match');
+            confirmEl?.focus();
+            return;
+        }
+
+        setBackupBusy(true, 'create');
+        let written = false;
+        let filename = '';
+        try {
+            const fileText = await crypto.encryptBackup(buildBackupPayload(), password);
+            if (fileText.length > BACKUP_MAX_FILE_BYTES) {
+                throw Object.assign(new Error('Backup is too large to save'), {
+                    code: 'BACKUP_TOO_LARGE'
+                });
+            }
+            filename = backupFileName();
+            const cap = window.Capacitor;
+            const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+            const share = cap && cap.Plugins && cap.Plugins.Share;
+
+            if (fs && fs.writeFile && share && share.share) {
+                const result = await fs.writeFile({
+                    path: filename,
+                    data: fileText,
+                    directory: 'CACHE',
+                    encoding: 'utf8'
+                });
+                written = true;
+                await share.share({ title: 'Interest Calculator backup', files: [result.uri] });
+            } else {
+                const blob = new Blob([fileText], { type: 'application/octet-stream' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1500);
+            }
+
+            markBackupDone();
+            if (passwordEl) passwordEl.value = '';
+            if (confirmEl) confirmEl.value = '';
+            updateBackupPage();
+            showAppToast('Encrypted backup created');
+        } catch (e) {
+            const msg = String((e && e.message) || '');
+            if (!/abort|cancel/i.test(msg)) {
+                showAppToast(e && e.code === 'NO_CRYPTO'
+                    ? 'Encryption is not available on this device'
+                    : e && e.code === 'BACKUP_TOO_LARGE'
+                        ? 'Too much data for one backup file'
+                        : 'Could not create backup');
+            }
+        } finally {
+            if (written && filename) {
+                const cap = window.Capacitor;
+                const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+                if (fs && fs.deleteFile) {
+                    try { await fs.deleteFile({ path: filename, directory: 'CACHE' }); } catch (e) {}
+                }
+            }
+            setBackupBusy(false);
+        }
+    }
+
+    function readBackupFile(file) {
+        if (!file) return;
+        const crypto = backupCrypto();
+        if (!crypto) {
+            showAppToast('Encryption is not available on this device');
+            return;
+        }
+        if (file.size > BACKUP_MAX_FILE_BYTES) {
+            showAppToast('Backup file is too large');
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            const text = String(reader.result || '');
+            try {
+                crypto.parseEnvelope(text);
+            } catch (e) {
+                backupRestoreText = '';
+                backupRestoreName = '';
+                updateBackupPage();
+                showBackupError(e);
+                return;
+            }
+            backupRestoreText = text;
+            backupRestoreName = file.name || 'backup.icbackup';
+            updateBackupPage();
+            showAppToast('Backup file ready');
+            savedEl('restore-password')?.focus();
+        };
+        reader.onerror = () => showAppToast('Could not read backup file');
+        reader.readAsText(file);
+    }
+
+    function backupFingerprint(item) {
+        return [item.title, item.expr, item.result, item.savedAt, item.clearedAt].join('|');
+    }
+
+    function backupUniqueSaved(list) {
+        const used = new Set();
+        const seen = new Set();
+        const out = [];
+        let bump = 0;
+        for (const raw of list) {
+            const item = normalizeSavedItem(raw);
+            if (!item) continue;
+            const fingerprint = backupFingerprint(item);
+            if (seen.has(fingerprint)) continue;
+            seen.add(fingerprint);
+            let id = Number(item.id);
+            while (used.has(id)) {
+                bump += 1;
+                id = Date.now() + bump;
+            }
+            used.add(id);
+            item.id = id;
+            out.push(item);
+        }
+        return out;
+    }
+
+    function backupMergeSaved(existing, imported) {
+        const out = existing.slice();
+        const used = new Set(out.map(item => Number(item.id)));
+        const seen = new Set(out.map(backupFingerprint));
+        let bump = 0;
+        imported.forEach((raw) => {
+            const item = normalizeSavedItem(raw);
+            if (!item) return;
+            const fingerprint = backupFingerprint(item);
+            if (seen.has(fingerprint)) return;
+            seen.add(fingerprint);
+            let id = Number(item.id);
+            while (used.has(id)) {
+                bump += 1;
+                id = Date.now() + bump;
+            }
+            used.add(id);
+            item.id = id;
+            out.push(item);
+        });
+        return out;
+    }
+
+    function backupHistory(raw) {
+        if (!Array.isArray(raw)) return [];
+        const seen = new Set();
+        const out = [];
+        for (const entry of raw.slice(0, BACKUP_MAX_HISTORY)) {
+            if (!entry || typeof entry !== 'object') continue;
+            const t = Number(entry.t) || Number(entry.id) || 0;
+            const id = Number(entry.id) || t || Date.now();
+            const type = String(entry.type || 'Calculation').slice(0, 40);
+            const key = `${id}|${type}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({
+                id,
+                type,
+                data: entry.data && typeof entry.data === 'object' ? entry.data : {},
+                t: t || id,
+                date: String(entry.date || '').slice(0, 40)
+            });
+        }
+        return out.sort((a, b) => b.t - a.t).slice(0, BACKUP_MAX_HISTORY_KEPT);
+    }
+
+    function backupResults(raw) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        const out = {};
+        BACKUP_RESULT_KEYS.forEach((key) => {
+            if (raw[key] && typeof raw[key] === 'object') out[key] = raw[key];
+        });
+        return Object.keys(out).length ? out : null;
+    }
+
+    function backupMergeResults(existing, imported) {
+        const base = existing && typeof existing === 'object' ? { ...existing } : {};
+        const add = backupResults(imported);
+        if (add) {
+            Object.keys(add).forEach((key) => {
+                if (!base[key]) base[key] = add[key];
+            });
+        }
+        return Object.keys(base).length ? base : null;
+    }
+
+    function applyBackupSettings(raw) {
+        if (!raw || typeof raw !== 'object') return;
+        if (['small', 'medium', 'large'].indexOf(raw.fontSize) !== -1) {
+            try { applyFontSize(raw.fontSize); } catch (e) {}
+        }
+        if (typeof raw.soundEnabled === 'boolean') {
+            appState.soundEnabled = raw.soundEnabled;
+            try { localStorage.setItem('soundEnabled', String(raw.soundEnabled)); } catch (e) {}
+            try { fsMirror('soundEnabled'); } catch (e) {}
+            updateSoundIcon();
+        }
+        if (typeof raw.autoLockMs === 'number' && AUTO_LOCK_VALUES.indexOf(raw.autoLockMs) !== -1) {
+            try { localStorage.setItem(AUTO_LOCK_KEY, String(raw.autoLockMs)); } catch (e) {}
+            updateAutoLockUi();
+        }
+        if (SAVED_SORT_OPTIONS.indexOf(raw.savedSortMode) !== -1) {
+            savedSortMode = raw.savedSortMode;
+            try { localStorage.setItem('ic_saved_sort', savedSortMode); } catch (e) {}
+            syncSavedSortSelects();
+        }
+    }
+
+    async function restoreBackup() {
+        if (backupBusy) return;
+        if (!backupRestoreText) {
+            showAppToast('Choose a backup file first');
+            return;
+        }
+        if (vaultReadOnly) {
+            showAppToast('Saved data is locked — start fresh first');
+            return;
+        }
+        const crypto = backupCrypto();
+        if (!crypto) {
+            showAppToast('Encryption is not available on this device');
+            return;
+        }
+        const passwordEl = savedEl('restore-password');
+        const password = passwordEl ? passwordEl.value : '';
+        if (!password) {
+            showAppToast('Enter the backup password');
+            passwordEl?.focus();
+            return;
+        }
+        const modeEl = document.querySelector('input[name="restore-mode"]:checked');
+        const mode = modeEl ? modeEl.value : 'merge';
+
+        setBackupBusy(true, 'restore');
+        let payload;
+        try {
+            payload = await crypto.decryptBackup(backupRestoreText, password);
+        } catch (e) {
+            setBackupBusy(false);
+            showBackupError(e);
+            if (e && e.code === 'WRONG_PASSWORD_OR_CORRUPT' && passwordEl) {
+                passwordEl.focus();
+                passwordEl.select();
+            }
+            return;
+        }
+
+        let beforeSaved = null;
+        let beforeHistory = null;
+        let beforeResults = null;
+        try {
+            if (!payload || payload.app !== 'interest-calculator' ||
+                !payload.data || typeof payload.data !== 'object') {
+                throw Object.assign(new Error('Backup content is invalid'), { code: 'INVALID_PAYLOAD' });
+            }
+
+            const rawSaved = Array.isArray(payload.data.saved)
+                ? payload.data.saved.slice(0, BACKUP_MAX_SAVED)
+                : [];
+            const imported = backupUniqueSaved(rawSaved);
+            const importedHistory = backupHistory(payload.data.history);
+            const importedResults = backupResults(payload.data.results);
+            const savedCount = imported.filter(item => item.clearedAt == null).length;
+            const billCount = imported.length - savedCount;
+            const historyCount = importedHistory.length;
+
+            if (!imported.length && !importedHistory.length) {
+                showAppToast('This backup has no saved calculations or history');
+                setBackupBusy(false);
+                return;
+            }
+
+            const parts = [];
+            if (savedCount) parts.push(`${savedCount} saved calculation${savedCount === 1 ? '' : 's'}`);
+            if (billCount) parts.push(`${billCount} cleared bill${billCount === 1 ? '' : 's'}`);
+            if (historyCount) parts.push(`${historyCount} history entr${historyCount === 1 ? 'y' : 'ies'}`);
+            const message = mode === 'replace'
+                ? `Replace all data on this phone with ${parts.join(', ')}? This cannot be undone.`
+                : `Add ${parts.join(', ')} to this phone? Existing items are kept.`;
+            const confirmed = await showConfirmModal(message, mode === 'replace' ? 'Replace' : 'Merge');
+            if (!confirmed) {
+                setBackupBusy(false);
+                return;
+            }
+
+            beforeSaved = savedItems.slice();
+            beforeHistory = appState.history.slice();
+            beforeResults = vaultResults ? JSON.parse(JSON.stringify(vaultResults)) : null;
+
+            let nextSaved;
+            let nextHistory;
+            let nextResults;
+            if (mode === 'replace') {
+                nextSaved = imported;
+                nextHistory = importedHistory;
+                nextResults = importedResults;
+            } else {
+                nextSaved = backupMergeSaved(beforeSaved, imported);
+                nextHistory = backupHistory(beforeHistory.concat(importedHistory));
+                nextResults = backupMergeResults(beforeResults, importedResults);
+            }
+
+            savedItems = nextSaved;
+            appState.history = nextHistory;
+            vaultResults = nextResults;
+            const writes = await Promise.all([
+                vaultSetNow('saved', savedItems),
+                vaultSetNow('history', appState.history),
+                vaultSetNow('results', vaultResults || {})
+            ]);
+            if (writes.some(ok => !ok)) throw new Error('Could not write restored data');
+
+            try { applyBackupSettings(payload.data.settings); } catch (e) {}
+
+            savedSelectMode = false;
+            savedSelection.clear();
+            savedFilterTags.clear();
+            savedFilterFolders.clear();
+            savedFilterQuery = '';
+            savedSearchInputs().forEach(input => { input.value = ''; });
+            backupRestoreText = '';
+            backupRestoreName = '';
+            if (passwordEl) passwordEl.value = '';
+            const fileInput = savedEl('backup-file-input');
+            if (fileInput) fileInput.value = '';
+
+            renderSavedLists();
+            renderHistory();
+            if (vaultResults) restoreResultsFromStorage(vaultResults);
+
+            // Replace removes the old items, so cancel their pending alarms.
+            // Merge keeps existing objects as-is; only newly added objects
+            // need their reminder scheduled again.
+            const existingBefore = new Set(beforeSaved || []);
+            if (mode === 'replace') {
+                (beforeSaved || []).forEach(item => {
+                    if (item.reminder) cancelSavedNotification(item);
+                });
+            }
+            nextSaved.forEach(item => {
+                if (item.reminder && !existingBefore.has(item)) syncSavedNotification(item);
+            });
+
+            updateBackupPage();
+            showAppToast(`Restored ${nextSaved.length} item${nextSaved.length === 1 ? '' : 's'}`);
+        } catch (e) {
+            if (beforeSaved) {
+                savedItems = beforeSaved;
+                appState.history = beforeHistory;
+                vaultResults = beforeResults;
+                try {
+                    await Promise.all([
+                        vaultSetNow('saved', savedItems),
+                        vaultSetNow('history', appState.history),
+                        vaultSetNow('results', vaultResults || {})
+                    ]);
+                } catch (ignored) {}
+                renderSavedLists();
+                renderHistory();
+                if (vaultResults) restoreResultsFromStorage(vaultResults);
+            }
+            showAppToast((e && e.message) || 'Could not restore backup');
+        } finally {
+            setBackupBusy(false);
+        }
+    }
+
+    function maybeShowBackupReminder() {
+        if (backupReminderShown || appLocked || !backupDue()) return;
+        backupReminderShown = true;
+        showAppToast('Your data is only on this phone — back it up', 'Back up', () => {
+            openSavedPage('backup-page');
+        });
+    }
+
+    function initBackupFeature() {
+        savedEl('open-backup-page')?.addEventListener('click', () => {
+            playClickSound();
+            updateBackupPage();
+            openSavedPage('backup-page');
+        });
+        savedEl('backup-create-btn')?.addEventListener('click', createBackup);
+        savedEl('backup-pick-btn')?.addEventListener('click', () => {
+            savedEl('backup-file-input')?.click();
+        });
+        savedEl('backup-file-input')?.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            e.target.value = '';
+            readBackupFile(file);
+        });
+        savedEl('backup-password')?.addEventListener('input', updateBackupPage);
+        savedEl('backup-password-confirm')?.addEventListener('input', updateBackupPage);
+        savedEl('restore-password')?.addEventListener('input', updateBackupPage);
+        savedEl('backup-restore-btn')?.addEventListener('click', restoreBackup);
+        document.querySelectorAll('input[name="restore-mode"]').forEach((radio) => {
+            radio.addEventListener('change', updateBackupPage);
+        });
+
+        document.addEventListener('click', (e) => {
+            if (e.target.closest('[data-open-backup]')) {
+                e.preventDefault();
+                updateBackupPage();
+                openSavedPage('backup-page');
+                return;
+            }
+            if (e.target.closest('[data-backup-snooze]')) {
+                e.preventDefault();
+                try {
+                    localStorage.setItem(BACKUP_SNOOZE_KEY, String(Date.now() + BACKUP_REMINDER_MS));
+                } catch (err) {}
+                updateBackupReminder();
+                showAppToast('Backup reminder paused for 7 days');
+            }
+        });
+
+        updateBackupPage();
     }
 
     initSecurityFeatures();
     initSavedFeature();
+    initBackupFeature();
     cleanupLegacyMirrors();
     sweepExportCache();
 

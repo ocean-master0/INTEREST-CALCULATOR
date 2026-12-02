@@ -1,7 +1,10 @@
 package com.oceanmaster0.interestcalculator;
 
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,18 +28,104 @@ public class MainActivity extends BridgeActivity {
     private static final String CRASH_FILE = "last-crash.txt";
     private static volatile boolean crashLoggerInstalled = false;
 
+    // Screen-off is remembered natively and delivered when the activity
+    // resumes. This guarantees the lock screen is shown even if the WebView
+    // was paused while the display was off.
+    private boolean screenOffPending = false;
+    private boolean screenReceiverRegistered = false;
+    private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                screenOffPending = true;
+            }
+        }
+    };
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         installCrashLogger();
         try {
             registerPlugin(PrivacyScreenPlugin.class);
+            registerPlugin(ClipboardPlugin.class);
             super.onCreate(savedInstanceState);
+            registerScreenOffReceiver();
             // Default on; the web layer turns it off if the user disabled it.
             setPrivacyScreen(true);
         } catch (Throwable t) {
             // Never let a startup failure close the app silently. Show the
             // trace so it can be shared/screenshotted from an affected phone.
             reportStartupFailure(t);
+        }
+    }
+
+    /*
+     * Registered for the lifetime of the activity, not just while it is
+     * started: pressing the power button pauses/stops the activity, and
+     * unregistering in onStop could miss ACTION_SCREEN_OFF entirely.
+     */
+    private void registerScreenOffReceiver() {
+        if (screenReceiverRegistered) return;
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // ACTION_SCREEN_OFF is a protected system broadcast, so an
+                // exported receiver is safe here and is reliably delivered
+                // by the system on Android 13+.
+                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(screenOffReceiver, filter);
+            }
+            screenReceiverRegistered = true;
+        } catch (Throwable first) {
+            // Some vendor ROMs reject the flags overload. Fall back to the
+            // legacy registration rather than losing screen-off locking.
+            try {
+                registerReceiver(screenOffReceiver, filter);
+                screenReceiverRegistered = true;
+            } catch (Throwable ignored) {
+                Log.w(TAG, "Screen-off receiver could not be registered", ignored);
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenOffReceiver);
+            } catch (Throwable ignored) {
+                // Already unregistered by the system.
+            }
+            screenReceiverRegistered = false;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (screenOffPending) {
+            screenOffPending = false;
+            dispatchScreenOff();
+        }
+    }
+
+    private void dispatchScreenOff() {
+        try {
+            if (getBridge() == null) return;
+            final WebView webView = getBridge().getWebView();
+            if (webView == null) return;
+            webView.post(() -> {
+                try {
+                    webView.evaluateJavascript(
+                        "window.dispatchEvent(new Event('ic-screen-off'));", null);
+                } catch (Throwable ignored) {
+                    // The JS lock layer also has visibility/timeout fallbacks.
+                }
+            });
+        } catch (Throwable ignored) {
+            // Never let a lifecycle callback crash the app.
         }
     }
 
