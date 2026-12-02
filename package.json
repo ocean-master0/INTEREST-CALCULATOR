@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "test": "node --test tests",
+    "test": "node --test tests/calc-core.test.js tests/backup-crypto.test.js",
     "build:legacy": "babel web/static/js/scripts.js --out-file web/static/js/scripts.legacy.js --config-file ./babel.config.json",
     "sync": "npm test && npm run build:legacy && cap sync android"
   },
