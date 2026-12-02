@@ -90,7 +90,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         if (screenReceiverRegistered) {
             try {
                 unregisterReceiver(screenOffReceiver);
@@ -103,7 +103,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         if (screenOffPending) {
             screenOffPending = false;
