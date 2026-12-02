@@ -46,17 +46,43 @@
         </div>
     </div>
     <!-- History Sidebar -->
-    <aside id="history-sidebar" class="history-sidebar">
+    <aside id="history-sidebar" class="history-sidebar" aria-label="Calculation history">
         <div class="history-header">
-            <h2><i class="bi bi-clock-history"></i> History</h2>
-            <button id="close-history" class="icon-btn" aria-label="Close history">
+            <div class="history-title">
+                <span class="history-title-icon"><i class="bi bi-clock-history"></i></span>
+                <div class="history-title-copy">
+                    <h2>History</h2>
+                    <p id="history-count">No calculations yet</p>
+                </div>
+            </div>
+            <button id="close-history" class="icon-btn history-close" aria-label="Close history">
                 <i class="bi bi-x-lg"></i>
             </button>
         </div>
-        <div id="history-list" class="history-list">
-            <p class="history-empty">No calculations yet</p>
+        <div class="history-tools">
+            <div class="history-search">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input id="history-search-input" type="search" placeholder="Search history"
+                       autocomplete="off" enterkeyhint="search" aria-label="Search history">
+                <button id="history-search-clear" type="button" class="history-search-clear hidden"
+                        aria-label="Clear history search">
+                    <i class="bi bi-x-circle-fill"></i>
+                </button>
+            </div>
         </div>
-        <button id="clear-history" class="clear-history-btn"><i class="bi bi-trash3-fill"></i> Clear All History</button>
+        <div id="history-list" class="history-list">
+            <div class="history-empty">
+                <span class="history-empty-icon"><i class="bi bi-clock-history"></i></span>
+                <strong>Nothing here yet</strong>
+                <p>Your calculations will appear here. Tap any entry to reuse it.</p>
+            </div>
+        </div>
+        <div class="history-footer">
+            <p class="history-hint"><i class="bi bi-hand-index-thumb"></i> Tap an entry to reuse it</p>
+            <button id="clear-history" class="clear-history-btn" disabled>
+                <i class="bi bi-trash3-fill"></i> Clear all history
+            </button>
+        </div>
     </aside>
     
     <!-- History Overlay -->

@@ -12,7 +12,7 @@ function _toPrimitive(t, e) { if ("object" != typeof t || !t) return t; var r; i
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  var _document$getElementB, _elements$soundToggle, _elements$dateModeTog2, _elements$startDateIn2, _elements$endDateInpu2, _document$getElementB7, _document$getElementB8, _elements$openHistory, _elements$closeHistor, _elements$historyOver4, _elements$clearHistor, _elements$sliderTrack, _elements$interestFor, _elements$emiForm, _elements$clearEmi, _elements$peopleMinus, _elements$peoplePlus, _elements$splitPeople, _elements$splitPeople2, _elements$splitModeCh, _elements$addItemBtn, _elements$roundToggle3, _elements$splitTaxTog3, _elements$splitTotal0, _elements$splitTax2, _elements$splitTip2, _elements$splitDiscou2, _elements$splitForm, _elements$clearSplit, _elements$splitShare, _elements$splitWhatsa, _elements$discountPri2, _elements$discountPct2, _elements$discountPre, _elements$discountFor, _elements$clearDiscou, _elements$discountSha, _elements$discountWha, _elements$settlementM, _elements$collectionA3, _elements$totalCharge3, _elements$settlenowCh3, _elements$revCollecti3, _elements$revAvailabl3, _elements$settlementP, _elements$settlementS4, _elements$revSettleme4, _elements$revSettleme5, _elements$compareForm, _elements$clearCompar, _elements$shareButton, _elements$whatsappBut, _elements$emiWhatsapp, _elements$pdfButton, _elements$emiPdf, _elements$clearButton;
+  var _document$getElementB, _elements$soundToggle, _elements$dateModeTog2, _elements$startDateIn2, _elements$endDateInpu2, _document$getElementB7, _document$getElementB8, _elements$historySear2, _elements$historySear3, _elements$openHistory, _elements$closeHistor, _elements$historyOver3, _elements$clearHistor, _elements$sliderTrack, _elements$interestFor, _elements$emiForm, _elements$clearEmi, _elements$peopleMinus, _elements$peoplePlus, _elements$splitPeople, _elements$splitPeople2, _elements$splitModeCh, _elements$addItemBtn, _elements$roundToggle3, _elements$splitTaxTog3, _elements$splitTotal0, _elements$splitTax2, _elements$splitTip2, _elements$splitDiscou2, _elements$splitForm, _elements$clearSplit, _elements$splitShare, _elements$splitWhatsa, _elements$discountPri2, _elements$discountPct2, _elements$discountPre, _elements$discountFor, _elements$clearDiscou, _elements$discountSha, _elements$discountWha, _elements$settlementM, _elements$collectionA3, _elements$totalCharge3, _elements$settlenowCh3, _elements$revCollecti3, _elements$revAvailabl3, _elements$settlementP, _elements$settlementS4, _elements$revSettleme4, _elements$revSettleme5, _elements$compareForm, _elements$clearCompar, _elements$shareButton, _elements$whatsappBut, _elements$emiWhatsapp, _elements$pdfButton, _elements$emiPdf, _elements$clearButton;
   // ============================================================
   // HTML-escaping helper — always use this when interpolating
   // user-supplied text (e.g. bill-split person/item names) into
@@ -158,6 +158,9 @@ document.addEventListener('DOMContentLoaded', () => {
     historySidebar: document.getElementById('history-sidebar'),
     historyOverlay: document.getElementById('history-overlay'),
     historyList: document.getElementById('history-list'),
+    historyCount: document.getElementById('history-count'),
+    historySearchInput: document.getElementById('history-search-input'),
+    historySearchClear: document.getElementById('history-search-clear'),
     openHistory: document.getElementById('open-history'),
     closeHistory: document.getElementById('close-history'),
     clearHistory: document.getElementById('clear-history'),
@@ -1886,66 +1889,289 @@ document.addEventListener('DOMContentLoaded', () => {
     persistHistory();
     if ((_elements$historySide = elements.historySidebar) !== null && _elements$historySide !== void 0 && _elements$historySide.classList.contains('open')) renderHistory();
   }
+  let historyQuery = '';
   function renderHistory() {
+    var _elements$historySear;
     if (appLocked) return;
     if (!elements.historyList) return;
-    if (appState.history.length === 0) {
-      elements.historyList.innerHTML = '<p class="history-empty">No calculations yet</p>';
+    const total = appState.history.length;
+    const query = historyQuery.trim().toLowerCase();
+    const rows = [];
+    appState.history.forEach(item => {
+      const display = historyDisplay(item);
+      const haystack = [item.type, item.date, display.value, display.detail, item.data && item.data.summary].join(' ').toLowerCase();
+      if (query && haystack.indexOf(query) === -1) return;
+      rows.push({
+        item,
+        display,
+        ts: historyTimestamp(item)
+      });
+    });
+    rows.sort((a, b) => b.ts - a.ts);
+    if (elements.historyCount) {
+      if (!total) elements.historyCount.textContent = 'No calculations yet';else if (query) elements.historyCount.textContent = `${rows.length} of ${total} shown`;else elements.historyCount.textContent = `${total} calculation${total === 1 ? '' : 's'}`;
+    }
+    if (elements.clearHistory) elements.clearHistory.disabled = total === 0;
+    (_elements$historySear = elements.historySearchClear) === null || _elements$historySear === void 0 || _elements$historySear.classList.toggle('hidden', !query);
+    if (!total) {
+      elements.historyList.innerHTML = historyEmptyMarkup(false);
       return;
     }
-    elements.historyList.innerHTML = appState.history.map(item => `
-            <div class="history-item" data-id="${item.id}">
-                <button class="history-item-delete" data-id="${item.id}">✕</button>
-                <div class="history-item-type">${escapeHtml(item.type)}</div>
-                <div class="history-item-value">${escapeHtml(item.data.summary || '')}</div>
-                <div class="history-item-date">${escapeHtml(item.date)}</div>
+    if (!rows.length) {
+      var _elements$historyList;
+      elements.historyList.innerHTML = historyEmptyMarkup(true);
+      (_elements$historyList = elements.historyList.querySelector('[data-hist-clear]')) === null || _elements$historyList === void 0 || _elements$historyList.addEventListener('click', clearHistorySearch);
+      return;
+    }
+    const groups = [];
+    const groupIndex = {};
+    rows.forEach(row => {
+      const key = row.ts ? historyDayStart(row.ts) : 0;
+      if (groupIndex[key] == null) {
+        groupIndex[key] = groups.length;
+        groups.push({
+          key,
+          ts: row.ts,
+          items: []
+        });
+      }
+      groups[groupIndex[key]].items.push(row);
+    });
+    elements.historyList.innerHTML = groups.map(group => `
+            <div class="history-day">
+                <span>${escapeHtml(historyDayLabel(group.ts))}</span>
+                <span class="history-day-count">${group.items.length}</span>
             </div>
+            ${group.items.map(({
+      item,
+      display,
+      ts
+    }) => {
+      const meta = historyTypeMeta(item.type);
+      return `
+                    <div class="history-item" data-id="${escapeHtml(String(item.id))}"
+                         data-type="${historyTypeKey(item.type)}" role="button" tabindex="0"
+                         aria-label="Reuse ${escapeHtml(meta.label)} calculation">
+                        <span class="history-item-icon"><i class="bi ${meta.icon}"></i></span>
+                        <span class="history-item-body">
+                            <span class="history-item-top">
+                                <span class="history-item-type">${escapeHtml(meta.label)}</span>
+                                <span class="history-item-time">${escapeHtml(historyTimeLabel(ts))}</span>
+                            </span>
+                            <span class="history-item-value">${escapeHtml(display.value)}</span>
+                            ${display.detail ? `<span class="history-item-sub">${escapeHtml(display.detail)}</span>` : ''}
+                        </span>
+                        <button type="button" class="history-item-delete" data-id="${escapeHtml(String(item.id))}"
+                                aria-label="Delete ${escapeHtml(meta.label)} calculation">
+                            <i class="bi bi-trash3"></i>
+                        </button>
+                    </div>
+                `;
+    }).join('')}
         `).join('');
-
-    // Add delete handlers
     elements.historyList.querySelectorAll('.history-item-delete').forEach(btn => {
       btn.addEventListener('click', e => {
         e.stopPropagation();
-        const id = parseInt(btn.dataset.id);
-        appState.history = appState.history.filter(h => h.id !== id);
+        const id = Number(btn.dataset.id);
+        appState.history = appState.history.filter(h => Number(h.id) !== id);
         persistHistory();
         renderHistory();
+        vibrate(8);
       });
     });
-
-    // Click on history item to restore (Issue 6)
-    elements.historyList.querySelectorAll('.history-item').forEach(item => {
-      item.addEventListener('click', e => {
+    elements.historyList.querySelectorAll('.history-item').forEach(itemEl => {
+      const activate = () => {
+        const entry = appState.history.find(h => Number(h.id) === Number(itemEl.dataset.id));
+        if (!entry) return;
+        restoreHistoryItem(entry);
+        closeHistory();
+        vibrate(10);
+      };
+      itemEl.addEventListener('click', e => {
         if (e.target.closest('.history-item-delete')) return;
-        const id = parseInt(item.dataset.id);
-        const entry = appState.history.find(h => h.id === id);
-        if (entry) {
-          var _elements$historySide2, _elements$historyOver;
-          restoreHistoryItem(entry);
-          (_elements$historySide2 = elements.historySidebar) === null || _elements$historySide2 === void 0 || _elements$historySide2.classList.remove('open');
-          (_elements$historyOver = elements.historyOverlay) === null || _elements$historyOver === void 0 || _elements$historyOver.classList.remove('open');
-          vibrate(10);
-        }
+        activate();
+      });
+      itemEl.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        if (e.target.closest('.history-item-delete')) return;
+        e.preventDefault();
+        activate();
       });
     });
   }
+  const HISTORY_TYPE_META = {
+    Interest: {
+      icon: 'bi-percent',
+      label: 'Interest'
+    },
+    EMI: {
+      icon: 'bi-bank',
+      label: 'EMI'
+    },
+    Settlement: {
+      icon: 'bi-wallet2',
+      label: 'Settlement'
+    },
+    'Bill Split': {
+      icon: 'bi-people-fill',
+      label: 'Bill Split'
+    },
+    Discount: {
+      icon: 'bi-tags-fill',
+      label: 'Discount'
+    },
+    Comparison: {
+      icon: 'bi-bar-chart-line',
+      label: 'Comparison'
+    },
+    Calculator: {
+      icon: 'bi-grid-3x3-gap-fill',
+      label: 'Calculator'
+    }
+  };
+  function historyTypeMeta(type) {
+    return HISTORY_TYPE_META[type] || {
+      icon: 'bi-clock-history',
+      label: type || 'Calculation'
+    };
+  }
+  function historyTypeKey(type) {
+    return String(type || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  }
+  function historyInr(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? '₹' + n.toLocaleString('en-IN', {
+      maximumFractionDigits: 0
+    }) : '';
+  }
+  function historyTimestamp(item) {
+    const t = Number(item && item.t);
+    if (Number.isFinite(t) && t > 0) return t;
+    const asId = Number(item && item.id);
+    if (Number.isFinite(asId) && asId > 100000000000) return asId;
+    const parsed = Date.parse(item && item.date);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  function historyDisplay(item) {
+    const d = item.data || {};
+    const type = item.type || 'Calculation';
+    let value = String(d.summary || type);
+    let detail = '';
+    if (type === 'Interest') {
+      if (d.total != null) value = historyInr(d.total);
+      const bits = [];
+      if (d.principal != null) bits.push(historyInr(d.principal));
+      if (d.rate != null) bits.push(`${d.rate}% p.a.`);
+      if (d.time != null) bits.push(`${d.time} ${d.timeUnit || ''}`.trim());
+      detail = bits.join(' · ');
+    } else if (type === 'EMI') {
+      const bits = [];
+      if (d.principal != null) bits.push(historyInr(d.principal));
+      if (d.rate != null) bits.push(`${d.rate}% p.a.`);
+      if (d.tenure != null) bits.push(`${d.tenure} ${d.tenureUnit === 'Years' ? 'years' : 'months'}`);
+      detail = bits.join(' · ');
+    } else if (type === 'Comparison') {
+      const bits = [];
+      if (d.principal != null) bits.push(historyInr(d.principal));
+      if (d.rate != null) bits.push(`${d.rate}% p.a.`);
+      if (d.time != null) bits.push(`${d.time} years`);
+      detail = bits.join(' · ');
+    } else if (type === 'Settlement') {
+      detail = `${d.mode === 'reverse' ? 'Reverse' : 'Forward'} · Collection ${historyInr(d.collection)}`;
+    } else if (type === 'Bill Split') {
+      if (Array.isArray(d.names) && d.names.length) {
+        detail = d.names.slice(0, 3).join(', ') + (d.names.length > 3 ? '…' : '');
+      }
+    } else if (type === 'Discount') {
+      if (d.discountAmt != null) detail = `You save ${historyInr(d.discountAmt)}`;
+    } else if (type === 'Calculator') {
+      const summary = String(d.summary || '');
+      const eq = summary.lastIndexOf(' = ');
+      if (eq > 0) {
+        detail = summary.slice(0, eq);
+        value = summary.slice(eq + 3);
+      }
+    }
+    return {
+      value: value || type,
+      detail: detail || ''
+    };
+  }
+  function historyDayStart(ts) {
+    const d = new Date(ts);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+  function historyDayLabel(ts) {
+    if (!ts) return 'Earlier';
+    const day = historyDayStart(ts);
+    const today = historyDayStart(Date.now());
+    const diff = Math.round((today - day) / 86400000);
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Yesterday';
+    const d = new Date(day);
+    const options = {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short'
+    };
+    if (d.getFullYear() !== new Date(today).getFullYear()) options.year = 'numeric';
+    return d.toLocaleDateString('en-IN', options);
+  }
+  function historyTimeLabel(ts) {
+    if (!ts) return '';
+    try {
+      return new Date(ts).toLocaleTimeString('en-IN', {
+        hour: 'numeric',
+        minute: '2-digit'
+      });
+    } catch (e) {
+      return '';
+    }
+  }
+  function historyEmptyMarkup(isSearch) {
+    if (isSearch) {
+      return `
+                <div class="history-empty">
+                    <span class="history-empty-icon"><i class="bi bi-search"></i></span>
+                    <strong>No matches</strong>
+                    <p>Try a different name, amount or date.</p>
+                    <button type="button" class="history-empty-btn" data-hist-clear>Clear search</button>
+                </div>`;
+    }
+    return `
+            <div class="history-empty">
+                <span class="history-empty-icon"><i class="bi bi-clock-history"></i></span>
+                <strong>Nothing here yet</strong>
+                <p>Your calculations will appear here. Tap any entry to reuse it.</p>
+            </div>`;
+  }
+  function clearHistorySearch() {
+    historyQuery = '';
+    if (elements.historySearchInput) elements.historySearchInput.value = '';
+    renderHistory();
+  }
+  function closeHistory() {
+    var _elements$historySide2, _elements$historyOver;
+    (_elements$historySide2 = elements.historySidebar) === null || _elements$historySide2 === void 0 || _elements$historySide2.classList.remove('open');
+    (_elements$historyOver = elements.historyOverlay) === null || _elements$historyOver === void 0 || _elements$historyOver.classList.remove('open');
+  }
+  (_elements$historySear2 = elements.historySearchInput) === null || _elements$historySear2 === void 0 || _elements$historySear2.addEventListener('input', e => {
+    historyQuery = e.target.value || '';
+    renderHistory();
+  });
+  (_elements$historySear3 = elements.historySearchClear) === null || _elements$historySear3 === void 0 || _elements$historySear3.addEventListener('click', clearHistorySearch);
   (_elements$openHistory = elements.openHistory) === null || _elements$openHistory === void 0 || _elements$openHistory.addEventListener('click', () => {
     var _elements$historySide3, _elements$historyOver2;
+    historyQuery = '';
+    if (elements.historySearchInput) elements.historySearchInput.value = '';
     renderHistory();
     (_elements$historySide3 = elements.historySidebar) === null || _elements$historySide3 === void 0 || _elements$historySide3.classList.add('open');
     (_elements$historyOver2 = elements.historyOverlay) === null || _elements$historyOver2 === void 0 || _elements$historyOver2.classList.add('open');
     playClickSound();
   });
-  (_elements$closeHistor = elements.closeHistory) === null || _elements$closeHistor === void 0 || _elements$closeHistor.addEventListener('click', () => {
-    var _elements$historySide4, _elements$historyOver3;
-    (_elements$historySide4 = elements.historySidebar) === null || _elements$historySide4 === void 0 || _elements$historySide4.classList.remove('open');
-    (_elements$historyOver3 = elements.historyOverlay) === null || _elements$historyOver3 === void 0 || _elements$historyOver3.classList.remove('open');
-  });
-  (_elements$historyOver4 = elements.historyOverlay) === null || _elements$historyOver4 === void 0 || _elements$historyOver4.addEventListener('click', () => {
-    var _elements$historySide5, _elements$historyOver5;
-    (_elements$historySide5 = elements.historySidebar) === null || _elements$historySide5 === void 0 || _elements$historySide5.classList.remove('open');
-    (_elements$historyOver5 = elements.historyOverlay) === null || _elements$historyOver5 === void 0 || _elements$historyOver5.classList.remove('open');
-  });
+  (_elements$closeHistor = elements.closeHistory) === null || _elements$closeHistor === void 0 || _elements$closeHistor.addEventListener('click', closeHistory);
+  (_elements$historyOver3 = elements.historyOverlay) === null || _elements$historyOver3 === void 0 || _elements$historyOver3.addEventListener('click', closeHistory);
   function showConfirmModal(message, confirmLabel) {
     return new Promise(resolve => {
       const overlay = document.getElementById('custom-modal-overlay');
@@ -1986,7 +2212,7 @@ document.addEventListener('DOMContentLoaded', () => {
       _histTimer = null;
       writeHistory();
       flushVault();
-      renderHistory();
+      clearHistorySearch();
     }
   });
 
@@ -4634,10 +4860,12 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       var _elements$calcDisplay2;
       (_elements$calcDisplay2 = elements.calcDisplay) === null || _elements$calcDisplay2 === void 0 || _elements$calcDisplay2.classList.add('typing-mode');
-      // Always show interim result unhighlighted below expression
+      // Always show interim result unhighlighted below expression.
+      // Let the small typing-mode CSS size apply instead of the
+      // large final-result fit so both lines always have room.
       const displayValue = value !== '' ? formatNumber(value) : '';
       elements.resultSpan.textContent = displayValue;
-      applyResultFontSize(displayValue);
+      elements.resultSpan.style.fontSize = '';
     }
 
     // Auto-scroll result to end
@@ -4649,23 +4877,30 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshSavePill(isFinal, value);
   }
   function applyResultFontSize(text) {
-    var _elements$resultSpan$;
+    var _el$parentElement;
     if (!elements.resultSpan) return;
-    if (!text || text === 'Error' || text === '') return;
-
-    // Count visible digits only
-    const digitCount = text.replace(/[^0-9]/g, '').length;
-    let size;
-    if (digitCount <= 10) size = 44;else if (digitCount <= 14) size = 40;else if (digitCount <= 18) size = 36;else if (digitCount <= 24) size = 32;else if (digitCount <= 30) size = 28;else if (digitCount <= 36) size = 26;else size = 22;
-
-    // Clamp between min and max
-    const maxWidth = ((_elements$resultSpan$ = elements.resultSpan.parentElement) === null || _elements$resultSpan$ === void 0 ? void 0 : _elements$resultSpan$.clientWidth) || 300;
-    // Use intrinsic measurement — if text still wider, shrink further
-    elements.resultSpan.style.fontSize = size + 'px';
-    const sw = elements.resultSpan.scrollWidth; // single measurement (old loop forced a reflow per step)
-    if (sw > maxWidth + 2) {
-      elements.resultSpan.style.fontSize = Math.max(12, Math.floor(size * maxWidth / sw) - 1) + 'px';
+    const el = elements.resultSpan;
+    if (!text || text === 'Error') {
+      el.style.fontSize = '';
+      return;
     }
+
+    // Match the CSS breakpoint size first, then shrink only if this
+    // particular number is still wider than the display.
+    const base = window.innerWidth <= 350 ? 30 : window.innerWidth <= 400 ? 34 : window.innerWidth <= 540 ? 38 : 48;
+    const maxWidth = ((_el$parentElement = el.parentElement) === null || _el$parentElement === void 0 ? void 0 : _el$parentElement.clientWidth) || 300;
+    const prevTransition = el.style.transition;
+
+    // Measure without the font-size transition fighting the layout.
+    el.style.transition = 'none';
+    let size = base;
+    el.style.fontSize = size + 'px';
+    for (let i = 0; i < 3 && el.scrollWidth > maxWidth + 2 && size > 12; i++) {
+      size = Math.max(12, Math.floor(size * maxWidth / el.scrollWidth) - 1);
+      el.style.fontSize = size + 'px';
+    }
+    void el.offsetWidth;
+    el.style.transition = prevTransition;
   }
 
   // ============================================================
