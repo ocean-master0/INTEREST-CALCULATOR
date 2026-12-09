@@ -7,7 +7,7 @@
 // Configuration
 // ============================================================
 
-const CACHE_NAME = 'interest-calc-apk-v7';
+const CACHE_NAME = 'interest-calc-apk-v8';
 
 const ASSETS_TO_CACHE = [
     './',
@@ -16,6 +16,7 @@ const ASSETS_TO_CACHE = [
     './static/js/scripts.js',
     './static/js/scripts.legacy.js',
     './static/js/ledger-core.js',
+    './static/js/nav-core.js',
     './static/images/icon-192x192.png',
     './static/images/icon-512x512.png',
     './static/vendor/chart.umd.min.js',

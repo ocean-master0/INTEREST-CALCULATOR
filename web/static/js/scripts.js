@@ -1107,9 +1107,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function switchToTab(tabId) {
-        const btn = document.querySelector(`.tab-item[data-tab="${tabId}"]`);
-        if (btn) btn.click();
-        scrollToTop();
+        // Menu-only calculators no longer have a permanent dock button, so
+        // activate the panel directly instead of clicking a tab.
+        if (!activateTab(tabId, true)) scrollToTop();
     }
 
     // ============================================================
@@ -1773,14 +1773,178 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // ============================================================
-    // Bottom Tab Bar Navigation
+    // Adaptive bottom navigation (five quick tabs + all-calculator menu)
     // ============================================================
-    
-    document.querySelectorAll('.tab-item').forEach(btn => {
-        btn.addEventListener('click', () => {
-            playClickSound();
 
-            const currentTab = document.querySelector('.tab-content.active')?.id;
+    const NAV_USAGE_KEY = 'ic_nav_usage_v1';
+
+    function navCore() {
+        return window.ICNavCore || null;
+    }
+
+    function readNavState() {
+        const core = navCore();
+        if (!core) return null;
+        try {
+            const raw = localStorage.getItem(NAV_USAGE_KEY);
+            return raw ? core.normalizeState(JSON.parse(raw)) : core.defaultState();
+        } catch (e) {
+            return core.defaultState();
+        }
+    }
+
+    function saveNavState() {
+        if (!navState) return;
+        try { localStorage.setItem(NAV_USAGE_KEY, JSON.stringify(navState)); } catch (e) {}
+    }
+
+    let navState = readNavState();
+    let activeNavTab = (document.querySelector('.tab-content.active') || {}).id || 'interest';
+
+    function navQuickKeys() {
+        const core = navCore();
+        return core && navState ? core.quickTabs(navState) : [];
+    }
+
+    function updateNavMenuBadge(btn) {
+        if (!btn) return;
+        const small = btn.querySelector('.nav-menu-copy small');
+        if (!small) return;
+        const key = btn.dataset.tab;
+        const quick = navQuickKeys();
+        let label = '';
+        if (key === activeNavTab) label = L('Current', 'अभी');
+        else if (quick.indexOf(key) !== -1) label = L('On bar', 'बार पर');
+        small.textContent = label;
+        small.hidden = !label;
+    }
+
+    function syncNavActiveState() {
+        const quick = navQuickKeys();
+        document.querySelectorAll('#tab-bar-bottom .tab-item[data-tab]').forEach((btn) => {
+            const on = btn.dataset.tab === activeNavTab;
+            btn.classList.toggle('active', on);
+            if (on) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
+        });
+        const menuBtn = document.getElementById('tab-menu-btn');
+        if (menuBtn) {
+            const inMenu = quick.indexOf(activeNavTab) === -1;
+            menuBtn.classList.toggle('has-current', inMenu && !!navState);
+            menuBtn.setAttribute('aria-label', inMenu
+                ? L('Menu — current calculator is here', 'मेन्यू — मौजूदा कैलकुलेटर यहाँ है')
+                : L('All calculators', 'सभी कैलकुलेटर'));
+        }
+        document.querySelectorAll('#nav-menu-grid .nav-menu-item').forEach((btn) => {
+            const on = btn.dataset.tab === activeNavTab;
+            btn.classList.toggle('active', on);
+            if (on) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
+            updateNavMenuBadge(btn);
+        });
+    }
+
+    function renderNavMenu() {
+        const grid = document.getElementById('nav-menu-grid');
+        const core = navCore();
+        if (!grid || !core || !navState) return;
+        grid.textContent = '';
+        const frag = document.createDocumentFragment();
+        core.TABS.forEach((tab) => {
+            const meta = core.tabMeta(tab.key);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'nav-menu-item';
+            btn.setAttribute('data-tab', tab.key);
+            btn.innerHTML =
+                '<span class="nav-menu-icon"><i class="bi ' + meta.icon + '" aria-hidden="true"></i></span>' +
+                '<span class="nav-menu-copy"><b></b><small hidden></small></span>';
+            btn.querySelector('.nav-menu-copy b').textContent = L(meta.en, meta.hi);
+            frag.appendChild(btn);
+        });
+        grid.appendChild(frag);
+        syncNavActiveState();
+    }
+
+    function renderBottomNav() {
+        const bar = document.getElementById('tab-bar-bottom');
+        const menuBtn = document.getElementById('tab-menu-btn');
+        const core = navCore();
+        if (!bar || !menuBtn) return;
+
+        const menuLabel = menuBtn.querySelector('span');
+        if (menuLabel) menuLabel.textContent = L('Menu', 'मेन्यू');
+
+        if (!core || !navState) return;
+        Array.prototype.slice.call(bar.querySelectorAll('.tab-item[data-tab]')).forEach((btn) => btn.remove());
+
+        const frag = document.createDocumentFragment();
+        core.quickTabs(navState).forEach((key) => {
+            const meta = core.tabMeta(key);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'tab-item';
+            btn.setAttribute('data-tab', key);
+            btn.innerHTML =
+                '<i class="bi ' + meta.icon + '" aria-hidden="true"></i><span></span>';
+            btn.querySelector('span').textContent = L(meta.en, meta.hi);
+            frag.appendChild(btn);
+        });
+        bar.insertBefore(frag, menuBtn);
+        renderNavMenu();
+        syncNavActiveState();
+    }
+
+    function openNavMenu() {
+        const overlay = savedEl('nav-menu-overlay');
+        if (!overlay) return;
+        playClickSound();
+        renderNavMenu();
+        overlay.classList.remove('hidden');
+        syncSavedBodyLock();
+    }
+
+    function closeNavMenu() {
+        const overlay = savedEl('nav-menu-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) return;
+        overlay.classList.add('hidden');
+        syncSavedBodyLock();
+    }
+
+    async function resetNavPersonalization() {
+        const core = navCore();
+        if (!core) return;
+        const ok = await showConfirmModal(
+            L('Reset the menu? The bar will start from the default five calculators.',
+                'मेन्यू रीसेट करें? बार डिफ़ॉल्ट पाँच कैलकुलेटर से शुरू होगा।'),
+            L('Reset', 'रीसेट'));
+        if (!ok) return;
+        navState = core.resetState();
+        saveNavState();
+        renderBottomNav();
+        showAppToast(L('Menu reset', 'मेन्यू रीसेट हो गया'));
+    }
+
+    function recordNavUsage(type) {
+        const core = navCore();
+        if (!core || !navState) return;
+        const key = core.historyKey(type);
+        if (!key) return;
+        const before = navState.quick.join('|');
+        navState = core.recordUsage(navState, key);
+        saveNavState();
+        if (navState.quick.join('|') !== before) renderBottomNav();
+        else syncNavActiveState();
+    }
+
+    function activateTab(tabId, silent) {
+        const target = document.getElementById(tabId);
+        if (!target || !target.classList.contains('tab-content')) return false;
+
+        if (!silent) playClickSound();
+
+        const currentTab = (document.querySelector('.tab-content.active') || {}).id;
+        if (currentTab !== tabId) {
             if (currentTab === 'interest' && appState.interestChart) {
                 appState.interestChart.destroy(); appState.interestChart = null;
             } else if (currentTab === 'emi' && appState.emiChart) {
@@ -1788,29 +1952,53 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (currentTab === 'compare' && appState.compareChart) {
                 appState.compareChart.destroy(); appState.compareChart = null;
             }
+        }
 
-            document.querySelectorAll('.tab-item').forEach(b => b.classList.remove('active'));
-            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-            btn.classList.add('active');
-            const tabId = btn.dataset.tab;
-            document.getElementById(tabId)?.classList.add('active');
+        document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
+        target.classList.add('active');
+        activeNavTab = tabId;
+        closeNavMenu();
+        syncNavActiveState();
 
-            // Scroll to top on tab change (Issue 4)
-            scrollToTop();
+        // Scroll to top on tab change (Issue 4)
+        scrollToTop();
 
-            // Rebuild chart from cached data on re-entry (Issue 7)
-            setTimeout(() => {
-                if (tabId === 'interest' && appState.interestChartData && appState.interestChartData.result) {
-                    generateBreakdownTable(appState.interestChartData.result);
-                    generateInterestChart(appState.interestChartData.result);
-                } else if (tabId === 'emi' && appState.emiChartData) {
-                    generateEmiChart(appState.emiChartData.principal, appState.emiChartData.interest);
-                } else if (tabId === 'compare' && appState.compareChartData) {
-                    generateCompareChart(appState.compareChartData.principal, appState.compareChartData.time, appState.compareChartData.rate);
-                }
-            }, 50);
-        });
+        // Rebuild chart from cached data on re-entry (Issue 7)
+        setTimeout(() => {
+            if (tabId === 'interest' && appState.interestChartData && appState.interestChartData.result) {
+                generateBreakdownTable(appState.interestChartData.result);
+                generateInterestChart(appState.interestChartData.result);
+            } else if (tabId === 'emi' && appState.emiChartData) {
+                generateEmiChart(appState.emiChartData.principal, appState.emiChartData.interest);
+            } else if (tabId === 'compare' && appState.compareChartData) {
+                generateCompareChart(appState.compareChartData.principal, appState.compareChartData.time, appState.compareChartData.rate);
+            }
+        }, 50);
+        return true;
+    }
+
+    // Delegated clicks keep working after the quick set is re-rendered.
+    document.addEventListener('click', (e) => {
+        const menuBtn = e.target.closest('[data-nav-menu]');
+        if (menuBtn) {
+            e.preventDefault();
+            openNavMenu();
+            return;
+        }
+        const tabBtn = e.target.closest('.tab-item[data-tab], .nav-menu-item[data-tab]');
+        if (!tabBtn) return;
+        e.preventDefault();
+        activateTab(tabBtn.dataset.tab);
     });
+
+    savedEl('nav-menu-close')?.addEventListener('click', closeNavMenu);
+    savedEl('nav-menu-done')?.addEventListener('click', closeNavMenu);
+    savedEl('nav-menu-reset')?.addEventListener('click', resetNavPersonalization);
+    savedEl('nav-menu-overlay')?.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) closeNavMenu();
+    });
+
+    renderBottomNav();
 
     // ============================================================
     // History Management
@@ -1838,6 +2026,9 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             appState.history.unshift(entry);
             if (appState.history.length > 50) appState.history.length = 50;
+            // Only genuinely new entries count toward the adaptive dock;
+            // coalesced live updates from Settlement / Bill Split should not.
+            recordNavUsage(type);
         }
         persistHistory();
         if (elements.historySidebar?.classList.contains('open')) renderHistory();
@@ -4930,6 +5121,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function loadSavedItems() {
         await vaultLoad();
+        // Existing reminders can be lost after an update, reboot or a change
+        // to Android's exact-alarm setting; re-arm them silently on startup.
+        resyncSavedNotifications();
     }
 
     // ---------- khata / ledger persistence ----------
@@ -5005,12 +5199,60 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ---------- reminders (native local notifications) ----------
 
+    const SAVED_NOTIF_CHANNEL = 'saved_reminders';
+    const SAVED_NOTIF_ICON = 'ic_stat_reminder';
+    const SAVED_EXACT_ASKED_KEY = 'ic_notif_exact_asked_v1';
+    let savedNotifChannelPromise = null;
+    let savedNotifResyncAt = 0;
+    let savedNotifResyncing = false;
+
     function savedNotifPlugin() {
         return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications) || null;
     }
 
     function savedNotificationId(itemId) {
         return (Math.abs(Math.floor(Number(itemId))) % 2147483646) + 1;
+    }
+
+    function savedReminderTime(item) {
+        if (!item || item.clearedAt != null || !item.reminder) return null;
+        const when = new Date(item.reminder);
+        if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) return null;
+        return when;
+    }
+
+    async function ensureSavedNotifChannel(ln) {
+        if (!savedNotifChannelPromise) {
+            savedNotifChannelPromise = (async () => {
+                try {
+                    await ln.createChannel({
+                        id: SAVED_NOTIF_CHANNEL,
+                        name: L('Saved reminders', 'सेव रिमाइंडर'),
+                        description: L('Alerts for saved calculations and bills',
+                            'सेव कैलकुलेशन और बिल के अलर्ट'),
+                        importance: 4,
+                        visibility: 1,
+                        lights: true,
+                        lightColor: '#A9703F',
+                        vibration: true
+                    });
+                } catch (e) {
+                    // Channels are Android 8+; other platforms can ignore this.
+                }
+            })();
+        }
+        return savedNotifChannelPromise;
+    }
+
+    async function savedNotifPermission() {
+        const ln = savedNotifPlugin();
+        if (!ln) return 'unavailable';
+        try {
+            const check = await ln.checkPermissions();
+            return (check && check.display) || 'denied';
+        } catch (e) {
+            return 'denied';
+        }
     }
 
     async function ensureSavedNotifPermission() {
@@ -5035,36 +5277,99 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (e) { /* nothing scheduled */ }
     }
 
+    async function scheduleSavedNotification(ln, item, when) {
+        await ensureSavedNotifChannel(ln);
+        await ln.schedule({
+            notifications: [{
+                id: savedNotificationId(item.id),
+                title: item.title || L('Saved calculation', 'सेव कैलकुलेशन'),
+                body: `${formatExpression(item.expr)} = ${formatNumber(item.result)}`,
+                channelId: SAVED_NOTIF_CHANNEL,
+                smallIcon: SAVED_NOTIF_ICON,
+                iconColor: '#A9703F',
+                schedule: { at: when, allowWhileIdle: true }
+            }]
+        });
+    }
+
+    function savedExactAlarmAsked() {
+        try {
+            return localStorage.getItem(SAVED_EXACT_ASKED_KEY) === '1';
+        } catch (e) {
+            return false;
+        }
+    }
+
+    async function offerSavedExactAlarms(ln) {
+        if (!ln.checkExactNotificationSetting || !ln.changeExactNotificationSetting) return;
+        if (savedExactAlarmAsked()) return;
+        let state = null;
+        try { state = await ln.checkExactNotificationSetting(); } catch (e) { return; }
+        if (!state || state.exact_alarm === 'granted') return;
+        try { localStorage.setItem(SAVED_EXACT_ASKED_KEY, '1'); } catch (e) { return; }
+        showAppToast(
+            L('For on-time reminders, allow Alarms & reminders for this app',
+                'समय पर रिमाइंडर के लिए इस ऐप को अलार्म और रिमाइंडर की अनुमति दें'),
+            L('Open settings', 'सेटिंग खोलें'),
+            async () => {
+                try { await ln.changeExactNotificationSetting(); } catch (e) {}
+                // The activity callback fires when the user returns, so re-arm
+                // the existing reminders immediately if they allowed it.
+                savedNotifResyncAt = 0;
+                resyncSavedNotifications();
+            }
+        );
+    }
+
     async function syncSavedNotification(item) {
         const ln = savedNotifPlugin();
         if (!ln || !item) return;
         await cancelSavedNotification(item);
 
-        // Cleared bills and empty reminders must never notify
-        if (item.clearedAt != null || !item.reminder) return;
-        const when = new Date(item.reminder);
-        if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) return;
+        // Cleared bills, past reminders and empty reminders must never notify
+        const when = savedReminderTime(item);
+        if (!when) return;
 
         const granted = await ensureSavedNotifPermission();
         if (!granted) {
             if (!savedNotifWarned) {
                 savedNotifWarned = true;
-                showAppToast(L('Notifications are off — reminder saved, but no alert will show',
-                    'नोटिफिकेशन बंद हैं — रिमाइंडर सेव है, लेकिन अलर्ट नहीं दिखेगा'));
+                showAppToast(L('Notifications are off - enable them in Android Settings > Apps > Interest Calculator',
+                    'नोटिफिकेशन बंद हैं — Android सेटिंग > ऐप > Interest Calculator में चालू करें'));
             }
             return;
         }
         try {
-            await ln.schedule({
-                notifications: [{
-                    id: savedNotificationId(item.id),
-                    title: item.title || L('Saved calculation', 'सेव कैलकुलेशन'),
-                    body: `${formatExpression(item.expr)} = ${formatNumber(item.result)}`,
-                    schedule: { at: when, allowWhileIdle: true }
-                }]
-            });
+            await scheduleSavedNotification(ln, item, when);
+            offerSavedExactAlarms(ln);
         } catch (e) {
             showAppToast(L('Could not schedule reminder', 'रिमाइंडर शेड्यूल नहीं हो सका'));
+        }
+    }
+
+    // Re-arm reminders after an app update, restore, reboot or an exact-alarm
+    // permission change. Startup/resume resync never asks for permission.
+    async function resyncSavedNotifications() {
+        const ln = savedNotifPlugin();
+        if (!ln || !savedLoaded || savedNotifResyncing) return;
+        if (Date.now() - savedNotifResyncAt < 60 * 1000) return;
+        savedNotifResyncing = true;
+        try {
+            const display = await savedNotifPermission();
+            savedNotifResyncAt = Date.now();
+            if (display !== 'granted') return;
+            await ensureSavedNotifChannel(ln);
+            for (let i = 0; i < savedItems.length; i++) {
+                const item = savedItems[i];
+                const when = savedReminderTime(item);
+                if (!when) continue;
+                try {
+                    await cancelSavedNotification(item);
+                    await scheduleSavedNotification(ln, item, when);
+                } catch (e) { /* keep re-arming the rest */ }
+            }
+        } finally {
+            savedNotifResyncing = false;
         }
     }
 
@@ -6220,7 +6525,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function syncSavedBodyLock() {
-        const sheetOpen = ['saved-sheet-overlay', 'ledger-sheet-overlay', 'help-sheet-overlay']
+        const sheetOpen = ['saved-sheet-overlay', 'ledger-sheet-overlay', 'help-sheet-overlay', 'nav-menu-overlay']
             .some((id) => {
                 const el = savedEl(id);
                 return !!(el && !el.classList.contains('hidden'));
@@ -6657,6 +6962,11 @@ document.addEventListener('DOMContentLoaded', () => {
             endTour();
             return true;
         }
+        const navMenu = savedEl('nav-menu-overlay');
+        if (navMenu && !navMenu.classList.contains('hidden')) {
+            closeNavMenu();
+            return true;
+        }
         const help = savedEl('help-sheet-overlay');
         if (help && !help.classList.contains('hidden')) {
             closeHelpSheet();
@@ -6688,12 +6998,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const sheet = savedEl('saved-sheet-overlay');
         const ledgerSheet = savedEl('ledger-sheet-overlay');
         const helpSheet = savedEl('help-sheet-overlay');
+        const navMenu = savedEl('nav-menu-overlay');
         const tour = savedEl('app-tour');
         const modal = savedEl('custom-modal-overlay');
         const panel = savedEl('settings-panel');
         return (sheet && !sheet.classList.contains('hidden')) ||
             (ledgerSheet && !ledgerSheet.classList.contains('hidden')) ||
             (helpSheet && !helpSheet.classList.contains('hidden')) ||
+            (navMenu && !navMenu.classList.contains('hidden')) ||
             (tour && !tour.classList.contains('hidden')) ||
             isSavedPageOpen() ||
             (modal && !modal.classList.contains('hidden')) ||
@@ -6712,6 +7024,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const tour = savedEl('app-tour');
             if (tour && !tour.classList.contains('hidden')) {
                 endTour();
+                return;
+            }
+            const navMenu = savedEl('nav-menu-overlay');
+            if (navMenu && !navMenu.classList.contains('hidden')) {
+                closeNavMenu();
                 return;
             }
             const help = savedEl('help-sheet-overlay');
@@ -6740,6 +7057,16 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (info && info.canGoBack) window.history.back();
             else if (capApp.exitApp) capApp.exitApp();
+        });
+    }
+
+    function initSavedNotifResync() {
+        const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+        if (!capApp || !capApp.addListener) return;
+        capApp.addListener('resume', () => {
+            // Returning from Android settings (or a long background stay) is
+            // the moment reminders are most likely to need re-arming.
+            resyncSavedNotifications();
         });
     }
 
@@ -6947,6 +7274,7 @@ document.addEventListener('DOMContentLoaded', () => {
         window.addEventListener('pagehide', flushVault);
 
         initSavedBackButton();
+        initSavedNotifResync();
         loadSavedItems().then(() => {
             maybeShowBackupReminder();
         });
@@ -6957,6 +7285,13 @@ document.addEventListener('DOMContentLoaded', () => {
     // ============================================================
 
     const UI_HI = {
+        'Menu': 'मेन्यू',
+        'Calculators': 'कैलकुलेटर',
+        'All calculators': 'सभी कैलकुलेटर',
+        'Your most used stay on the bar': 'सबसे ज़्यादा इस्तेमाल वाले बार पर रहते हैं',
+        'Close menu': 'मेन्यू बंद करें',
+        'The bar adapts to what you calculate most.': 'बार आपकी सबसे ज़्यादा इस्तेमाल होने वाली गणनाओं के हिसाब से बदलता है।',
+        'Reset menu': 'मेन्यू रीसेट करें',
         'Calculator': 'कैलकुलेटर',
         'History': 'हिस्ट्री',
         'No calculations yet': 'अभी कोई गणना नहीं',
@@ -7237,6 +7572,9 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const UI_HI_ARIA = {
+        'Calculators': 'कैलकुलेटर',
+        'All calculators': 'सभी कैलकुलेटर',
+        'Close menu': 'मेन्यू बंद करें',
         'Back to calculator': 'कैलकुलेटर पर वापस',
         'Calculation history': 'गणना हिस्ट्री',
         'Close history': 'हिस्ट्री बंद करें',
@@ -7336,6 +7674,9 @@ document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('.calc-help-btn span').forEach((span) => {
             span.textContent = L('How it works & example', 'यह कैसे काम करता है और उदाहरण');
         });
+        // Dynamic dock/menu labels are created with L(), so rebuild them in
+        // the new language instead of relying on cached text-node originals.
+        renderBottomNav();
         updateAutoLockUi();
     }
 

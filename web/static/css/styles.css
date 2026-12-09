@@ -390,6 +390,166 @@ h1 {
     transform: scale(0.93);
 }
 
+/* Menu button: a soft dot marks a current calculator that lives in the menu */
+.tab-item.tab-menu.has-current i,
+.tab-item.tab-menu.has-current span {
+    color: var(--copper-d);
+}
+
+.tab-item.tab-menu.has-current::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    width: 6px;
+    height: 6px;
+    margin-left: 9px;
+    border-radius: 50%;
+    background: var(--copper);
+    box-shadow: 0 0 0 2px rgba(255, 248, 236, 0.9);
+    pointer-events: none;
+}
+
+/* ---------- All-calculators menu ---------- */
+
+.nav-menu-sheet {
+    max-width: 440px;
+}
+
+.nav-menu-head {
+    min-width: 0;
+}
+
+.nav-menu-head p {
+    margin: 3px 0 0;
+    color: var(--muted);
+    font: 500 12.5px var(--sans);
+}
+
+.nav-menu-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 4px 0 10px;
+}
+
+.nav-menu-item {
+    min-height: 72px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 10px;
+    text-align: left;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: rgba(169, 112, 63, 0.06);
+    color: var(--ink);
+    font-family: var(--sans);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 0.16s ease, background 0.2s ease, border-color 0.2s ease;
+}
+
+.nav-menu-item:active {
+    transform: scale(0.97);
+}
+
+.nav-menu-item.quick {
+    background: rgba(169, 112, 63, 0.1);
+}
+
+.nav-menu-item.active {
+    border-color: rgba(169, 112, 63, 0.55);
+    background: linear-gradient(165deg, rgba(169, 112, 63, 0.18), rgba(255, 248, 236, 0.7));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 8px 18px -14px rgba(124, 75, 36, 0.9);
+}
+
+.nav-menu-icon {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 11px;
+    background: rgba(169, 112, 63, 0.13);
+    color: var(--copper-d);
+    font-size: 17px;
+}
+
+.nav-menu-item.active .nav-menu-icon {
+    background: var(--accent-gradient);
+    color: #fff8ee;
+    box-shadow: 0 5px 12px -8px rgba(124, 75, 36, 0.9);
+}
+
+.nav-menu-copy {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.nav-menu-copy b {
+    font: 700 13.5px/1.15 var(--sans);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nav-menu-copy small {
+    font: 600 10px/1.2 var(--sans);
+    color: var(--copper-d);
+    letter-spacing: 0.2px;
+}
+
+.nav-menu-item.active .nav-menu-copy small {
+    color: var(--copper-d);
+}
+
+.nav-menu-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin: 2px 0 8px;
+    padding: 11px 12px;
+    border-radius: var(--r-md);
+    background: rgba(47, 125, 91, 0.08);
+    border: 1px solid rgba(47, 125, 91, 0.18);
+    color: var(--muted);
+    font: 500 11.5px/1.45 var(--sans);
+}
+
+.nav-menu-note i {
+    color: var(--green);
+    font-size: 15px;
+    line-height: 1.2;
+    flex: 0 0 auto;
+}
+
+@media (max-width: 360px) {
+    .nav-menu-grid {
+        gap: 7px;
+    }
+
+    .nav-menu-item {
+        gap: 7px;
+        padding: 9px 8px;
+    }
+
+    .nav-menu-icon {
+        flex-basis: 32px;
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        font-size: 15px;
+    }
+
+    .nav-menu-copy b {
+        font-size: 12.5px;
+    }
+}
+
 /* Old tab group (fallback / repurposed) */
 .tab-group {
     display: none;

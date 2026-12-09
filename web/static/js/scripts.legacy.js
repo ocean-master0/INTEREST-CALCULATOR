@@ -12,7 +12,7 @@ function _toPrimitive(t, e) { if ("object" != typeof t || !t) return t; var r; i
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  var _document$getElementB, _elements$soundToggle, _elements$dateModeTog2, _elements$startDateIn2, _elements$endDateInpu2, _document$getElementB7, _document$getElementB8, _elements$historySear2, _elements$historySear3, _elements$openHistory, _elements$closeHistor, _elements$historyOver3, _elements$clearHistor, _elements$sliderTrack, _elements$interestFor, _elements$emiForm, _elements$clearEmi, _elements$peopleMinus, _elements$peoplePlus, _elements$splitPeople, _elements$splitPeople2, _elements$splitModeCh, _elements$addItemBtn, _elements$roundToggle3, _elements$splitTaxTog3, _elements$splitTotal0, _elements$splitTax2, _elements$splitTip2, _elements$splitDiscou2, _elements$splitForm, _elements$clearSplit, _elements$splitShare, _elements$splitWhatsa, _elements$discountPri2, _elements$discountPct2, _elements$discountPre, _elements$discountFor, _elements$clearDiscou, _elements$discountSha, _elements$discountWha, _elements$settlementM, _elements$collectionA3, _elements$totalCharge3, _elements$settlenowCh3, _elements$revCollecti3, _elements$revAvailabl3, _elements$settlementP, _elements$settlementS4, _elements$revSettleme4, _elements$revSettleme5, _elements$compareForm, _elements$clearCompar, _elements$shareButton, _elements$whatsappBut, _elements$emiWhatsapp, _elements$pdfButton, _elements$emiPdf, _elements$clearButton;
+  var _document$getElementB, _elements$soundToggle, _elements$dateModeTog2, _elements$startDateIn2, _elements$endDateInpu2, _document$getElementB7, _document$getElementB8, _savedEl, _savedEl2, _savedEl3, _savedEl4, _elements$historySear2, _elements$historySear3, _elements$openHistory, _elements$closeHistor, _elements$historyOver3, _elements$clearHistor, _elements$sliderTrack, _elements$interestFor, _elements$emiForm, _elements$clearEmi, _elements$peopleMinus, _elements$peoplePlus, _elements$splitPeople, _elements$splitPeople2, _elements$splitModeCh, _elements$addItemBtn, _elements$roundToggle3, _elements$splitTaxTog3, _elements$splitTotal0, _elements$splitTax2, _elements$splitTip2, _elements$splitDiscou2, _elements$splitForm, _elements$clearSplit, _elements$splitShare, _elements$splitWhatsa, _elements$discountPri2, _elements$discountPct2, _elements$discountPre, _elements$discountFor, _elements$clearDiscou, _elements$discountSha, _elements$discountWha, _elements$settlementM, _elements$collectionA3, _elements$totalCharge3, _elements$settlenowCh3, _elements$revCollecti3, _elements$revAvailabl3, _elements$settlementP, _elements$settlementS4, _elements$revSettleme4, _elements$revSettleme5, _elements$compareForm, _elements$clearCompar, _elements$shareButton, _elements$whatsappBut, _elements$emiWhatsapp, _elements$pdfButton, _elements$emiPdf, _elements$clearButton;
   // ============================================================
   // HTML-escaping helper — always use this when interpolating
   // user-supplied text (e.g. bill-split person/item names) into
@@ -1196,9 +1196,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   function switchToTab(tabId) {
-    const btn = document.querySelector(`.tab-item[data-tab="${tabId}"]`);
-    if (btn) btn.click();
-    scrollToTop();
+    // Menu-only calculators no longer have a permanent dock button, so
+    // activate the panel directly instead of clicking a tab.
+    if (!activateTab(tabId, true)) scrollToTop();
   }
 
   // ============================================================
@@ -1867,14 +1867,149 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // ============================================================
-  // Bottom Tab Bar Navigation
+  // Adaptive bottom navigation (five quick tabs + all-calculator menu)
   // ============================================================
 
-  document.querySelectorAll('.tab-item').forEach(btn => {
-    btn.addEventListener('click', () => {
-      var _document$querySelect3, _document$getElementB9;
-      playClickSound();
-      const currentTab = (_document$querySelect3 = document.querySelector('.tab-content.active')) === null || _document$querySelect3 === void 0 ? void 0 : _document$querySelect3.id;
+  const NAV_USAGE_KEY = 'ic_nav_usage_v1';
+  function navCore() {
+    return window.ICNavCore || null;
+  }
+  function readNavState() {
+    const core = navCore();
+    if (!core) return null;
+    try {
+      const raw = localStorage.getItem(NAV_USAGE_KEY);
+      return raw ? core.normalizeState(JSON.parse(raw)) : core.defaultState();
+    } catch (e) {
+      return core.defaultState();
+    }
+  }
+  function saveNavState() {
+    if (!navState) return;
+    try {
+      localStorage.setItem(NAV_USAGE_KEY, JSON.stringify(navState));
+    } catch (e) {}
+  }
+  let navState = readNavState();
+  let activeNavTab = (document.querySelector('.tab-content.active') || {}).id || 'interest';
+  function navQuickKeys() {
+    const core = navCore();
+    return core && navState ? core.quickTabs(navState) : [];
+  }
+  function updateNavMenuBadge(btn) {
+    if (!btn) return;
+    const small = btn.querySelector('.nav-menu-copy small');
+    if (!small) return;
+    const key = btn.dataset.tab;
+    const quick = navQuickKeys();
+    let label = '';
+    if (key === activeNavTab) label = L('Current', 'अभी');else if (quick.indexOf(key) !== -1) label = L('On bar', 'बार पर');
+    small.textContent = label;
+    small.hidden = !label;
+  }
+  function syncNavActiveState() {
+    const quick = navQuickKeys();
+    document.querySelectorAll('#tab-bar-bottom .tab-item[data-tab]').forEach(btn => {
+      const on = btn.dataset.tab === activeNavTab;
+      btn.classList.toggle('active', on);
+      if (on) btn.setAttribute('aria-current', 'page');else btn.removeAttribute('aria-current');
+    });
+    const menuBtn = document.getElementById('tab-menu-btn');
+    if (menuBtn) {
+      const inMenu = quick.indexOf(activeNavTab) === -1;
+      menuBtn.classList.toggle('has-current', inMenu && !!navState);
+      menuBtn.setAttribute('aria-label', inMenu ? L('Menu — current calculator is here', 'मेन्यू — मौजूदा कैलकुलेटर यहाँ है') : L('All calculators', 'सभी कैलकुलेटर'));
+    }
+    document.querySelectorAll('#nav-menu-grid .nav-menu-item').forEach(btn => {
+      const on = btn.dataset.tab === activeNavTab;
+      btn.classList.toggle('active', on);
+      if (on) btn.setAttribute('aria-current', 'page');else btn.removeAttribute('aria-current');
+      updateNavMenuBadge(btn);
+    });
+  }
+  function renderNavMenu() {
+    const grid = document.getElementById('nav-menu-grid');
+    const core = navCore();
+    if (!grid || !core || !navState) return;
+    grid.textContent = '';
+    const frag = document.createDocumentFragment();
+    core.TABS.forEach(tab => {
+      const meta = core.tabMeta(tab.key);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nav-menu-item';
+      btn.setAttribute('data-tab', tab.key);
+      btn.innerHTML = '<span class="nav-menu-icon"><i class="bi ' + meta.icon + '" aria-hidden="true"></i></span>' + '<span class="nav-menu-copy"><b></b><small hidden></small></span>';
+      btn.querySelector('.nav-menu-copy b').textContent = L(meta.en, meta.hi);
+      frag.appendChild(btn);
+    });
+    grid.appendChild(frag);
+    syncNavActiveState();
+  }
+  function renderBottomNav() {
+    const bar = document.getElementById('tab-bar-bottom');
+    const menuBtn = document.getElementById('tab-menu-btn');
+    const core = navCore();
+    if (!bar || !menuBtn) return;
+    const menuLabel = menuBtn.querySelector('span');
+    if (menuLabel) menuLabel.textContent = L('Menu', 'मेन्यू');
+    if (!core || !navState) return;
+    Array.prototype.slice.call(bar.querySelectorAll('.tab-item[data-tab]')).forEach(btn => btn.remove());
+    const frag = document.createDocumentFragment();
+    core.quickTabs(navState).forEach(key => {
+      const meta = core.tabMeta(key);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tab-item';
+      btn.setAttribute('data-tab', key);
+      btn.innerHTML = '<i class="bi ' + meta.icon + '" aria-hidden="true"></i><span></span>';
+      btn.querySelector('span').textContent = L(meta.en, meta.hi);
+      frag.appendChild(btn);
+    });
+    bar.insertBefore(frag, menuBtn);
+    renderNavMenu();
+    syncNavActiveState();
+  }
+  function openNavMenu() {
+    const overlay = savedEl('nav-menu-overlay');
+    if (!overlay) return;
+    playClickSound();
+    renderNavMenu();
+    overlay.classList.remove('hidden');
+    syncSavedBodyLock();
+  }
+  function closeNavMenu() {
+    const overlay = savedEl('nav-menu-overlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    overlay.classList.add('hidden');
+    syncSavedBodyLock();
+  }
+  async function resetNavPersonalization() {
+    const core = navCore();
+    if (!core) return;
+    const ok = await showConfirmModal(L('Reset the menu? The bar will start from the default five calculators.', 'मेन्यू रीसेट करें? बार डिफ़ॉल्ट पाँच कैलकुलेटर से शुरू होगा।'), L('Reset', 'रीसेट'));
+    if (!ok) return;
+    navState = core.resetState();
+    saveNavState();
+    renderBottomNav();
+    showAppToast(L('Menu reset', 'मेन्यू रीसेट हो गया'));
+  }
+  function recordNavUsage(type) {
+    const core = navCore();
+    if (!core || !navState) return;
+    const key = core.historyKey(type);
+    if (!key) return;
+    const before = navState.quick.join('|');
+    navState = core.recordUsage(navState, key);
+    saveNavState();
+    if (navState.quick.join('|') !== before) renderBottomNav();else syncNavActiveState();
+  }
+  function activateTab(tabId, silent) {
+    const target = document.getElementById(tabId);
+    if (!target || !target.classList.contains('tab-content')) return false;
+    if (!silent) playClickSound();
+    const currentTab = (document.querySelector('.tab-content.active') || {}).id;
+    if (currentTab !== tabId) {
       if (currentTab === 'interest' && appState.interestChart) {
         appState.interestChart.destroy();
         appState.interestChart = null;
@@ -1885,28 +2020,50 @@ document.addEventListener('DOMContentLoaded', () => {
         appState.compareChart.destroy();
         appState.compareChart = null;
       }
-      document.querySelectorAll('.tab-item').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-      btn.classList.add('active');
-      const tabId = btn.dataset.tab;
-      (_document$getElementB9 = document.getElementById(tabId)) === null || _document$getElementB9 === void 0 || _document$getElementB9.classList.add('active');
+    }
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    target.classList.add('active');
+    activeNavTab = tabId;
+    closeNavMenu();
+    syncNavActiveState();
 
-      // Scroll to top on tab change (Issue 4)
-      scrollToTop();
+    // Scroll to top on tab change (Issue 4)
+    scrollToTop();
 
-      // Rebuild chart from cached data on re-entry (Issue 7)
-      setTimeout(() => {
-        if (tabId === 'interest' && appState.interestChartData && appState.interestChartData.result) {
-          generateBreakdownTable(appState.interestChartData.result);
-          generateInterestChart(appState.interestChartData.result);
-        } else if (tabId === 'emi' && appState.emiChartData) {
-          generateEmiChart(appState.emiChartData.principal, appState.emiChartData.interest);
-        } else if (tabId === 'compare' && appState.compareChartData) {
-          generateCompareChart(appState.compareChartData.principal, appState.compareChartData.time, appState.compareChartData.rate);
-        }
-      }, 50);
-    });
+    // Rebuild chart from cached data on re-entry (Issue 7)
+    setTimeout(() => {
+      if (tabId === 'interest' && appState.interestChartData && appState.interestChartData.result) {
+        generateBreakdownTable(appState.interestChartData.result);
+        generateInterestChart(appState.interestChartData.result);
+      } else if (tabId === 'emi' && appState.emiChartData) {
+        generateEmiChart(appState.emiChartData.principal, appState.emiChartData.interest);
+      } else if (tabId === 'compare' && appState.compareChartData) {
+        generateCompareChart(appState.compareChartData.principal, appState.compareChartData.time, appState.compareChartData.rate);
+      }
+    }, 50);
+    return true;
+  }
+
+  // Delegated clicks keep working after the quick set is re-rendered.
+  document.addEventListener('click', e => {
+    const menuBtn = e.target.closest('[data-nav-menu]');
+    if (menuBtn) {
+      e.preventDefault();
+      openNavMenu();
+      return;
+    }
+    const tabBtn = e.target.closest('.tab-item[data-tab], .nav-menu-item[data-tab]');
+    if (!tabBtn) return;
+    e.preventDefault();
+    activateTab(tabBtn.dataset.tab);
   });
+  (_savedEl = savedEl('nav-menu-close')) === null || _savedEl === void 0 || _savedEl.addEventListener('click', closeNavMenu);
+  (_savedEl2 = savedEl('nav-menu-done')) === null || _savedEl2 === void 0 || _savedEl2.addEventListener('click', closeNavMenu);
+  (_savedEl3 = savedEl('nav-menu-reset')) === null || _savedEl3 === void 0 || _savedEl3.addEventListener('click', resetNavPersonalization);
+  (_savedEl4 = savedEl('nav-menu-overlay')) === null || _savedEl4 === void 0 || _savedEl4.addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeNavMenu();
+  });
+  renderBottomNav();
 
   // ============================================================
   // History Management
@@ -1951,6 +2108,9 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       appState.history.unshift(entry);
       if (appState.history.length > 50) appState.history.length = 50;
+      // Only genuinely new entries count toward the adaptive dock;
+      // coalesced live updates from Settlement / Bill Split should not.
+      recordNavUsage(type);
     }
     persistHistory();
     if ((_elements$historySide = elements.historySidebar) !== null && _elements$historySide !== void 0 && _elements$historySide.classList.contains('open')) renderHistory();
@@ -2513,9 +2673,9 @@ document.addEventListener('DOMContentLoaded', () => {
     Seconds: 1 / 31536000
   };
   function interestSchedule(result, maxYears) {
-    var _document$getElementB0;
+    var _document$getElementB9;
     const years = (result.time || 0) * (_TU[result.timeUnit] || 1);
-    const freq = result.frequency || ((_document$getElementB0 = document.getElementById('frequency')) === null || _document$getElementB0 === void 0 ? void 0 : _document$getElementB0.value);
+    const freq = result.frequency || ((_document$getElementB9 = document.getElementById('frequency')) === null || _document$getElementB9 === void 0 ? void 0 : _document$getElementB9.value);
     const n = {
       'Annually': 1,
       'Semi-Annually': 2,
@@ -2554,13 +2714,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // ============================================================
 
   function generateInterestChart(result) {
-    var _document$getElementB1, _elements$chartContai2;
+    var _document$getElementB0, _elements$chartContai2;
     if (!elements.chartContainer) return;
     if (typeof Chart === 'undefined') {
       loadVendor('chart').then(() => generateInterestChart(result)).catch(() => {});
       return;
     }
-    const ctx = (_document$getElementB1 = document.getElementById('interest-chart')) === null || _document$getElementB1 === void 0 ? void 0 : _document$getElementB1.getContext('2d');
+    const ctx = (_document$getElementB0 = document.getElementById('interest-chart')) === null || _document$getElementB0 === void 0 ? void 0 : _document$getElementB0.getContext('2d');
     if (!ctx) return;
 
     // Destroy previous chart
@@ -2741,7 +2901,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Convert to months
     if (tenureUnit === 'Years') tenure *= 12;
     setTimeout(() => {
-      var _elements$emiSkeleton2, _elements$emiBreakdow3, _elements$emiActions4, _document$getElementB10;
+      var _elements$emiSkeleton2, _elements$emiBreakdow3, _elements$emiActions4, _document$getElementB1;
       if (seq !== emiCalcSeq) return;
       (_elements$emiSkeleton2 = elements.emiSkeleton) === null || _elements$emiSkeleton2 === void 0 || _elements$emiSkeleton2.classList.add('hidden');
       if (isNaN(principal) || isNaN(rate) || isNaN(tenure) || !Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(tenure) || principal <= 0 || rate < 0 || tenure <= 0) {
@@ -2781,7 +2941,7 @@ document.addEventListener('DOMContentLoaded', () => {
         emi,
         totalInterest,
         totalPayment,
-        tenureUnit: ((_document$getElementB10 = document.getElementById('emi-tenure-unit')) === null || _document$getElementB10 === void 0 ? void 0 : _document$getElementB10.value) || 'Months',
+        tenureUnit: ((_document$getElementB1 = document.getElementById('emi-tenure-unit')) === null || _document$getElementB1 === void 0 ? void 0 : _document$getElementB1.value) || 'Months',
         text: `EMI Calculator Result\nLoan: ₹${principal.toLocaleString('en-IN')}\nRate: ${rate}% p.a.\nTenure: ${tenure} months\n\nMonthly EMI: ₹${emi.toLocaleString('en-IN', {
           maximumFractionDigits: 0
         })}\nTotal Interest: ₹${totalInterest.toLocaleString('en-IN', {
@@ -2808,13 +2968,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 500);
   });
   function generateEmiChart(principal, interest) {
-    var _document$getElementB11, _elements$emiChartCon2;
+    var _document$getElementB10, _elements$emiChartCon2;
     if (!elements.emiChartContainer) return;
     if (typeof Chart === 'undefined') {
       loadVendor('chart').then(() => generateEmiChart(principal, interest)).catch(() => {});
       return;
     }
-    const ctx = (_document$getElementB11 = document.getElementById('emi-chart')) === null || _document$getElementB11 === void 0 ? void 0 : _document$getElementB11.getContext('2d');
+    const ctx = (_document$getElementB10 = document.getElementById('emi-chart')) === null || _document$getElementB10 === void 0 ? void 0 : _document$getElementB10.getContext('2d');
     if (!ctx) return;
     if (appState.emiChart) appState.emiChart.destroy();
     appState.emiChart = new Chart(ctx, {
@@ -3393,7 +3553,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // --- Clear ---
   (_elements$clearSplit = elements.clearSplit) === null || _elements$clearSplit === void 0 || _elements$clearSplit.addEventListener('click', () => {
-    var _elements$splitForm2, _elements$splitBreakd4, _elements$splitSettle5, _elements$splitAction4, _elements$splitSkelet3, _document$querySelect4, _elements$itemsSectio3;
+    var _elements$splitForm2, _elements$splitBreakd4, _elements$splitSettle5, _elements$splitAction4, _elements$splitSkelet3, _document$querySelect3, _elements$itemsSectio3;
     playClickSound();
     (_elements$splitForm2 = elements.splitForm) === null || _elements$splitForm2 === void 0 || _elements$splitForm2.reset();
     elements.splitTotal.value = '';
@@ -3417,7 +3577,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Reset mode chips
     document.querySelectorAll('.split-chip').forEach(c => c.classList.remove('active'));
-    (_document$querySelect4 = document.querySelector('.split-chip[data-mode="equal"]')) === null || _document$querySelect4 === void 0 || _document$querySelect4.classList.add('active');
+    (_document$querySelect3 = document.querySelector('.split-chip[data-mode="equal"]')) === null || _document$querySelect3 === void 0 || _document$querySelect3.classList.add('active');
     elements.splitModeInput.value = 'equal';
     (_elements$itemsSectio3 = elements.itemsSection) === null || _elements$itemsSectio3 === void 0 || _elements$itemsSectio3.classList.add('hidden');
 
@@ -4065,15 +4225,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   (_elements$compareForm = elements.compareForm) === null || _elements$compareForm === void 0 || _elements$compareForm.addEventListener('submit', e => {
-    var _document$getElementB12, _elements$compareResu, _elements$compareChar;
+    var _document$getElementB11, _elements$compareResu, _elements$compareChar;
     e.preventDefault();
     playClickSound();
-    (_document$getElementB12 = document.getElementById('compare-skeleton')) === null || _document$getElementB12 === void 0 || _document$getElementB12.classList.remove('hidden');
+    (_document$getElementB11 = document.getElementById('compare-skeleton')) === null || _document$getElementB11 === void 0 || _document$getElementB11.classList.remove('hidden');
     (_elements$compareResu = elements.compareResults) === null || _elements$compareResu === void 0 || _elements$compareResu.classList.add('hidden');
     (_elements$compareChar = elements.compareChartContainer) === null || _elements$compareChar === void 0 || _elements$compareChar.classList.add('hidden');
     setTimeout(() => {
-      var _document$getElementB13, _elements$compareResu3;
-      (_document$getElementB13 = document.getElementById('compare-skeleton')) === null || _document$getElementB13 === void 0 || _document$getElementB13.classList.add('hidden');
+      var _document$getElementB12, _elements$compareResu3;
+      (_document$getElementB12 = document.getElementById('compare-skeleton')) === null || _document$getElementB12 === void 0 || _document$getElementB12.classList.add('hidden');
       const principal = parseFloat(document.getElementById('compare-principal').value.replace(/,/g, ''));
       const rate = parseFloat(document.getElementById('compare-rate').value.replace(/,/g, ''));
       const time = parseFloat(document.getElementById('compare-time').value.replace(/,/g, ''));
@@ -4125,13 +4285,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 400);
   });
   function generateCompareChart(principal, years, rate) {
-    var _document$getElementB14, _elements$compareChar3;
+    var _document$getElementB13, _elements$compareChar3;
     if (!elements.compareChartContainer) return;
     if (typeof Chart === 'undefined') {
       loadVendor('chart').then(() => generateCompareChart(principal, years, rate)).catch(() => {});
       return;
     }
-    const ctx = (_document$getElementB14 = document.getElementById('compare-chart')) === null || _document$getElementB14 === void 0 ? void 0 : _document$getElementB14.getContext('2d');
+    const ctx = (_document$getElementB13 = document.getElementById('compare-chart')) === null || _document$getElementB13 === void 0 ? void 0 : _document$getElementB13.getContext('2d');
     if (!ctx) return;
     if (appState.compareChart) appState.compareChart.destroy();
     const steps = Math.max(1, Math.min(Math.ceil(years), 20));
@@ -4300,10 +4460,10 @@ document.addEventListener('DOMContentLoaded', () => {
     _t_autoCalculateCompare = setTimeout(autoCalculateCompareNow, 220);
   }
   function autoCalculateCompareNow() {
-    var _document$getElementB15, _document$getElementB16, _document$getElementB17, _elements$compareResu6;
-    const principal = parseFloat(((_document$getElementB15 = document.getElementById('compare-principal')) === null || _document$getElementB15 === void 0 ? void 0 : _document$getElementB15.value.replace(/,/g, '')) || '');
-    const rate = parseFloat(((_document$getElementB16 = document.getElementById('compare-rate')) === null || _document$getElementB16 === void 0 ? void 0 : _document$getElementB16.value.replace(/,/g, '')) || '');
-    const time = parseFloat(((_document$getElementB17 = document.getElementById('compare-time')) === null || _document$getElementB17 === void 0 ? void 0 : _document$getElementB17.value.replace(/,/g, '')) || '');
+    var _document$getElementB14, _document$getElementB15, _document$getElementB16, _elements$compareResu6;
+    const principal = parseFloat(((_document$getElementB14 = document.getElementById('compare-principal')) === null || _document$getElementB14 === void 0 ? void 0 : _document$getElementB14.value.replace(/,/g, '')) || '');
+    const rate = parseFloat(((_document$getElementB15 = document.getElementById('compare-rate')) === null || _document$getElementB15 === void 0 ? void 0 : _document$getElementB15.value.replace(/,/g, '')) || '');
+    const time = parseFloat(((_document$getElementB16 = document.getElementById('compare-time')) === null || _document$getElementB16 === void 0 ? void 0 : _document$getElementB16.value.replace(/,/g, '')) || '');
     if (isNaN(principal) || isNaN(rate) || isNaN(time) || !Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(time) || principal <= 0 || rate <= 0 || time <= 0) {
       var _elements$compareResu4, _elements$compareChar4;
       (_elements$compareResu4 = elements.compareResults) === null || _elements$compareResu4 === void 0 || _elements$compareResu4.classList.add('hidden');
@@ -4346,10 +4506,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const el = document.getElementById(id);
     if (el) {
       el.addEventListener('input', () => {
-        var _document$getElementB18, _document$getElementB19, _document$getElementB20;
-        const p = ((_document$getElementB18 = document.getElementById('compare-principal')) === null || _document$getElementB18 === void 0 ? void 0 : _document$getElementB18.value.replace(/,/g, '')) || '';
-        const r = ((_document$getElementB19 = document.getElementById('compare-rate')) === null || _document$getElementB19 === void 0 ? void 0 : _document$getElementB19.value.replace(/,/g, '')) || '';
-        const t = ((_document$getElementB20 = document.getElementById('compare-time')) === null || _document$getElementB20 === void 0 ? void 0 : _document$getElementB20.value.replace(/,/g, '')) || '';
+        var _document$getElementB17, _document$getElementB18, _document$getElementB19;
+        const p = ((_document$getElementB17 = document.getElementById('compare-principal')) === null || _document$getElementB17 === void 0 ? void 0 : _document$getElementB17.value.replace(/,/g, '')) || '';
+        const r = ((_document$getElementB18 = document.getElementById('compare-rate')) === null || _document$getElementB18 === void 0 ? void 0 : _document$getElementB18.value.replace(/,/g, '')) || '';
+        const t = ((_document$getElementB19 = document.getElementById('compare-time')) === null || _document$getElementB19 === void 0 ? void 0 : _document$getElementB19.value.replace(/,/g, '')) || '';
         if (p && r && t) {
           autoCalculateCompare();
         } else {
@@ -4758,7 +4918,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // ============================================================
 
   (_elements$clearButton = elements.clearButton) === null || _elements$clearButton === void 0 || _elements$clearButton.addEventListener('click', () => {
-    var _elements$interestFor2, _elements$resultActio5, _elements$breakdownCo3, _elements$chartContai3, _elements$sliderTrack2, _elements$togglePill2, _elements$dateModeTog4, _elements$dateModeTog5, _elements$dtIcon2, _elements$manualTimeG3, _elements$dateRangeGr3, _elements$calculatedP4, _document$querySelect5;
+    var _elements$interestFor2, _elements$resultActio5, _elements$breakdownCo3, _elements$chartContai3, _elements$sliderTrack2, _elements$togglePill2, _elements$dateModeTog4, _elements$dateModeTog5, _elements$dtIcon2, _elements$manualTimeG3, _elements$dateRangeGr3, _elements$calculatedP4, _document$querySelect4;
     playClickSound();
     (_elements$interestFor2 = elements.interestForm) === null || _elements$interestFor2 === void 0 || _elements$interestFor2.reset();
     elements.interestResult.innerHTML = '';
@@ -4794,7 +4954,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Reset freq chips
     document.querySelectorAll('.freq-chip').forEach(c => c.classList.remove('active'));
-    (_document$querySelect5 = document.querySelector('.freq-chip[data-value="Annually"]')) === null || _document$querySelect5 === void 0 || _document$querySelect5.classList.add('active');
+    (_document$querySelect4 = document.querySelector('.freq-chip[data-value="Annually"]')) === null || _document$querySelect4 === void 0 || _document$querySelect4.classList.add('active');
     const freqInput = document.getElementById('frequency');
     if (freqInput) freqInput.value = 'Annually';
     ['principal', 'rate', 'time'].forEach(id => {
@@ -5309,6 +5469,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   async function loadSavedItems() {
     await vaultLoad();
+    // Existing reminders can be lost after an update, reboot or a change
+    // to Android's exact-alarm setting; re-arm them silently on startup.
+    resyncSavedNotifications();
   }
 
   // ---------- khata / ledger persistence ----------
@@ -5369,11 +5532,54 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ---------- reminders (native local notifications) ----------
 
+  const SAVED_NOTIF_CHANNEL = 'saved_reminders';
+  const SAVED_NOTIF_ICON = 'ic_stat_reminder';
+  const SAVED_EXACT_ASKED_KEY = 'ic_notif_exact_asked_v1';
+  let savedNotifChannelPromise = null;
+  let savedNotifResyncAt = 0;
+  let savedNotifResyncing = false;
   function savedNotifPlugin() {
     return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LocalNotifications || null;
   }
   function savedNotificationId(itemId) {
     return Math.abs(Math.floor(Number(itemId))) % 2147483646 + 1;
+  }
+  function savedReminderTime(item) {
+    if (!item || item.clearedAt != null || !item.reminder) return null;
+    const when = new Date(item.reminder);
+    if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) return null;
+    return when;
+  }
+  async function ensureSavedNotifChannel(ln) {
+    if (!savedNotifChannelPromise) {
+      savedNotifChannelPromise = (async () => {
+        try {
+          await ln.createChannel({
+            id: SAVED_NOTIF_CHANNEL,
+            name: L('Saved reminders', 'सेव रिमाइंडर'),
+            description: L('Alerts for saved calculations and bills', 'सेव कैलकुलेशन और बिल के अलर्ट'),
+            importance: 4,
+            visibility: 1,
+            lights: true,
+            lightColor: '#A9703F',
+            vibration: true
+          });
+        } catch (e) {
+          // Channels are Android 8+; other platforms can ignore this.
+        }
+      })();
+    }
+    return savedNotifChannelPromise;
+  }
+  async function savedNotifPermission() {
+    const ln = savedNotifPlugin();
+    if (!ln) return 'unavailable';
+    try {
+      const check = await ln.checkPermissions();
+      return check && check.display || 'denied';
+    } catch (e) {
+      return 'denied';
+    }
   }
   async function ensureSavedNotifPermission() {
     const ln = savedNotifPlugin();
@@ -5399,37 +5605,102 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     } catch (e) {/* nothing scheduled */}
   }
+  async function scheduleSavedNotification(ln, item, when) {
+    await ensureSavedNotifChannel(ln);
+    await ln.schedule({
+      notifications: [{
+        id: savedNotificationId(item.id),
+        title: item.title || L('Saved calculation', 'सेव कैलकुलेशन'),
+        body: `${formatExpression(item.expr)} = ${formatNumber(item.result)}`,
+        channelId: SAVED_NOTIF_CHANNEL,
+        smallIcon: SAVED_NOTIF_ICON,
+        iconColor: '#A9703F',
+        schedule: {
+          at: when,
+          allowWhileIdle: true
+        }
+      }]
+    });
+  }
+  function savedExactAlarmAsked() {
+    try {
+      return localStorage.getItem(SAVED_EXACT_ASKED_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+  async function offerSavedExactAlarms(ln) {
+    if (!ln.checkExactNotificationSetting || !ln.changeExactNotificationSetting) return;
+    if (savedExactAlarmAsked()) return;
+    let state = null;
+    try {
+      state = await ln.checkExactNotificationSetting();
+    } catch (e) {
+      return;
+    }
+    if (!state || state.exact_alarm === 'granted') return;
+    try {
+      localStorage.setItem(SAVED_EXACT_ASKED_KEY, '1');
+    } catch (e) {
+      return;
+    }
+    showAppToast(L('For on-time reminders, allow Alarms & reminders for this app', 'समय पर रिमाइंडर के लिए इस ऐप को अलार्म और रिमाइंडर की अनुमति दें'), L('Open settings', 'सेटिंग खोलें'), async () => {
+      try {
+        await ln.changeExactNotificationSetting();
+      } catch (e) {}
+      // The activity callback fires when the user returns, so re-arm
+      // the existing reminders immediately if they allowed it.
+      savedNotifResyncAt = 0;
+      resyncSavedNotifications();
+    });
+  }
   async function syncSavedNotification(item) {
     const ln = savedNotifPlugin();
     if (!ln || !item) return;
     await cancelSavedNotification(item);
 
-    // Cleared bills and empty reminders must never notify
-    if (item.clearedAt != null || !item.reminder) return;
-    const when = new Date(item.reminder);
-    if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) return;
+    // Cleared bills, past reminders and empty reminders must never notify
+    const when = savedReminderTime(item);
+    if (!when) return;
     const granted = await ensureSavedNotifPermission();
     if (!granted) {
       if (!savedNotifWarned) {
         savedNotifWarned = true;
-        showAppToast(L('Notifications are off — reminder saved, but no alert will show', 'नोटिफिकेशन बंद हैं — रिमाइंडर सेव है, लेकिन अलर्ट नहीं दिखेगा'));
+        showAppToast(L('Notifications are off - enable them in Android Settings > Apps > Interest Calculator', 'नोटिफिकेशन बंद हैं — Android सेटिंग > ऐप > Interest Calculator में चालू करें'));
       }
       return;
     }
     try {
-      await ln.schedule({
-        notifications: [{
-          id: savedNotificationId(item.id),
-          title: item.title || L('Saved calculation', 'सेव कैलकुलेशन'),
-          body: `${formatExpression(item.expr)} = ${formatNumber(item.result)}`,
-          schedule: {
-            at: when,
-            allowWhileIdle: true
-          }
-        }]
-      });
+      await scheduleSavedNotification(ln, item, when);
+      offerSavedExactAlarms(ln);
     } catch (e) {
       showAppToast(L('Could not schedule reminder', 'रिमाइंडर शेड्यूल नहीं हो सका'));
+    }
+  }
+
+  // Re-arm reminders after an app update, restore, reboot or an exact-alarm
+  // permission change. Startup/resume resync never asks for permission.
+  async function resyncSavedNotifications() {
+    const ln = savedNotifPlugin();
+    if (!ln || !savedLoaded || savedNotifResyncing) return;
+    if (Date.now() - savedNotifResyncAt < 60 * 1000) return;
+    savedNotifResyncing = true;
+    try {
+      const display = await savedNotifPermission();
+      savedNotifResyncAt = Date.now();
+      if (display !== 'granted') return;
+      await ensureSavedNotifChannel(ln);
+      for (let i = 0; i < savedItems.length; i++) {
+        const item = savedItems[i];
+        const when = savedReminderTime(item);
+        if (!when) continue;
+        try {
+          await cancelSavedNotification(item);
+          await scheduleSavedNotification(ln, item, when);
+        } catch (e) {/* keep re-arming the rest */}
+      }
+    } finally {
+      savedNotifResyncing = false;
     }
   }
 
@@ -6213,12 +6484,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   function lockApp() {
-    var _savedEl, _savedEl2;
+    var _savedEl5, _savedEl6;
     if (!appLockEnabled) return;
     appLocked = true;
     document.body.classList.add('app-locked');
-    (_savedEl = savedEl('app-lock')) === null || _savedEl === void 0 || _savedEl.classList.remove('hidden');
-    (_savedEl2 = savedEl('app-lock-disable')) === null || _savedEl2 === void 0 || _savedEl2.classList.add('hidden');
+    (_savedEl5 = savedEl('app-lock')) === null || _savedEl5 === void 0 || _savedEl5.classList.remove('hidden');
+    (_savedEl6 = savedEl('app-lock-disable')) === null || _savedEl6 === void 0 || _savedEl6.classList.add('hidden');
     const savedList = savedEl('saved-list');
     const billList = savedEl('bill-list');
     const khataList = savedEl('khata-list');
@@ -6231,10 +6502,10 @@ document.addEventListener('DOMContentLoaded', () => {
     requestAppUnlock();
   }
   function unlockApp() {
-    var _savedEl3;
+    var _savedEl7;
     appLocked = false;
     document.body.classList.remove('app-locked');
-    (_savedEl3 = savedEl('app-lock')) === null || _savedEl3 === void 0 || _savedEl3.classList.add('hidden');
+    (_savedEl7 = savedEl('app-lock')) === null || _savedEl7 === void 0 || _savedEl7.classList.add('hidden');
     // A biometric prompt can briefly hide the WebView. Without this
     // grace period, "lock immediately" would re-lock right after a
     // successful unlock.
@@ -6260,9 +6531,9 @@ document.addEventListener('DOMContentLoaded', () => {
       info = null;
     }
     if (!info || !info.deviceIsSecure) {
-      var _savedEl4;
+      var _savedEl8;
       if (msg) msg.textContent = L('No screen lock is set. Add a PIN, pattern or fingerprint in Android settings, then try again.', 'कोई स्क्रीन लॉक सेट नहीं है। Android सेटिंग्स में PIN, पैटर्न या फिंगरप्रिंट जोड़ें, फिर कोशिश करें।');
-      (_savedEl4 = savedEl('app-lock-disable')) === null || _savedEl4 === void 0 || _savedEl4.classList.remove('hidden');
+      (_savedEl8 = savedEl('app-lock-disable')) === null || _savedEl8 === void 0 || _savedEl8.classList.remove('hidden');
       return;
     }
     if (msg) msg.textContent = L('Unlock to view your saved data.', 'सेव डेटा देखने के लिए अनलॉक करें।');
@@ -6316,22 +6587,22 @@ document.addEventListener('DOMContentLoaded', () => {
     showAppToast(L('App Lock on', 'ऐप लॉक चालू'));
   }
   function initSecurityFeatures() {
-    var _savedEl5, _savedEl6, _savedEl7, _savedEl8, _savedEl9, _savedEl0, _savedEl1, _savedEl10, _savedEl11;
+    var _savedEl9, _savedEl0, _savedEl1, _savedEl10, _savedEl11, _savedEl12, _savedEl13, _savedEl14, _savedEl15;
     const privacyOn = localStorage.getItem(PRIVACY_KEY) !== '0';
     setToggleRow('privacy-screen-row', privacyOn);
     applyPrivacyScreen(privacyOn);
-    (_savedEl5 = savedEl('privacy-screen-row')) === null || _savedEl5 === void 0 || _savedEl5.addEventListener('click', () => {
+    (_savedEl9 = savedEl('privacy-screen-row')) === null || _savedEl9 === void 0 || _savedEl9.addEventListener('click', () => {
       playClickSound();
       togglePrivacyScreen();
     });
     appLockEnabled = localStorage.getItem(APP_LOCK_KEY) === '1';
     setToggleRow('app-lock-row', appLockEnabled);
-    (_savedEl6 = savedEl('app-lock-row')) === null || _savedEl6 === void 0 || _savedEl6.addEventListener('click', () => {
+    (_savedEl0 = savedEl('app-lock-row')) === null || _savedEl0 === void 0 || _savedEl0.addEventListener('click', () => {
       playClickSound();
       toggleAppLock();
     });
-    (_savedEl7 = savedEl('app-lock-unlock')) === null || _savedEl7 === void 0 || _savedEl7.addEventListener('click', requestAppUnlock);
-    (_savedEl8 = savedEl('app-lock-disable')) === null || _savedEl8 === void 0 || _savedEl8.addEventListener('click', () => {
+    (_savedEl1 = savedEl('app-lock-unlock')) === null || _savedEl1 === void 0 || _savedEl1.addEventListener('click', requestAppUnlock);
+    (_savedEl10 = savedEl('app-lock-disable')) === null || _savedEl10 === void 0 || _savedEl10.addEventListener('click', () => {
       appLockEnabled = false;
       try {
         localStorage.setItem(APP_LOCK_KEY, '0');
@@ -6342,7 +6613,7 @@ document.addEventListener('DOMContentLoaded', () => {
       showAppToast(L('App Lock off', 'ऐप लॉक बंद'));
     });
     updateAutoLockUi();
-    (_savedEl9 = savedEl('auto-lock-select')) === null || _savedEl9 === void 0 || _savedEl9.addEventListener('change', e => {
+    (_savedEl11 = savedEl('auto-lock-select')) === null || _savedEl11 === void 0 || _savedEl11.addEventListener('change', e => {
       const value = Number(e.target.value);
       if (AUTO_LOCK_VALUES.indexOf(value) === -1) return;
       try {
@@ -6350,14 +6621,14 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (err) {}
       showAppToast(value === 0 ? L('App will lock immediately when hidden', 'ऐप छिपते ही तुरंत लॉक होगा') : L(`Auto-lock after ${value === 30000 ? '30 seconds' : value === 60000 ? '1 minute' : '5 minutes'}`, `${value === 30000 ? '30 सेकंड' : value === 60000 ? '1 मिनट' : '5 मिनट'} बाद लॉक`));
     });
-    (_savedEl0 = savedEl('open-export-page')) === null || _savedEl0 === void 0 || _savedEl0.addEventListener('click', () => {
+    (_savedEl12 = savedEl('open-export-page')) === null || _savedEl12 === void 0 || _savedEl12.addEventListener('click', () => {
       playClickSound();
       updateExportPage();
       openSavedPage('export-page');
     });
-    (_savedEl1 = savedEl('export-saved-btn')) === null || _savedEl1 === void 0 || _savedEl1.addEventListener('click', () => exportSavedCsv('saved'));
-    (_savedEl10 = savedEl('export-bill-btn')) === null || _savedEl10 === void 0 || _savedEl10.addEventListener('click', () => exportSavedCsv('bill'));
-    (_savedEl11 = savedEl('open-erase-data')) === null || _savedEl11 === void 0 || _savedEl11.addEventListener('click', confirmEraseAll);
+    (_savedEl13 = savedEl('export-saved-btn')) === null || _savedEl13 === void 0 || _savedEl13.addEventListener('click', () => exportSavedCsv('saved'));
+    (_savedEl14 = savedEl('export-bill-btn')) === null || _savedEl14 === void 0 || _savedEl14.addEventListener('click', () => exportSavedCsv('bill'));
+    (_savedEl15 = savedEl('open-erase-data')) === null || _savedEl15 === void 0 || _savedEl15.addEventListener('click', confirmEraseAll);
     document.querySelectorAll('.saved-page').forEach(page => {
       page.addEventListener('click', e => {
         if (e.target.closest('[data-vault-reset]')) confirmVaultReset();
@@ -6445,7 +6716,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return Array.prototype.some.call(document.querySelectorAll('.saved-page'), p => !p.classList.contains('hidden'));
   }
   function syncSavedBodyLock() {
-    const sheetOpen = ['saved-sheet-overlay', 'ledger-sheet-overlay', 'help-sheet-overlay'].some(id => {
+    const sheetOpen = ['saved-sheet-overlay', 'ledger-sheet-overlay', 'help-sheet-overlay', 'nav-menu-overlay'].some(id => {
       const el = savedEl(id);
       return !!(el && !el.classList.contains('hidden'));
     });
@@ -6453,7 +6724,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.classList.toggle('saved-locked', isSavedPageOpen() || sheetOpen || tourOpen);
   }
   function openSavedPage(pageId) {
-    var _savedEl12;
+    var _savedEl16;
     const previous = activeSavedPageId();
     if (previous && previous !== pageId && savedSelectMode) {
       savedSelectMode = false;
@@ -6463,7 +6734,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.saved-page').forEach(p => p.classList.add('hidden'));
     const page = savedEl(pageId);
     if (page) page.classList.remove('hidden');
-    (_savedEl12 = savedEl('settings-panel')) === null || _savedEl12 === void 0 || _savedEl12.classList.add('hidden');
+    (_savedEl16 = savedEl('settings-panel')) === null || _savedEl16 === void 0 || _savedEl16.classList.add('hidden');
     renderSavedLists();
     if (pageId === 'khata-page') renderLedger();
     if (pageId === 'backup-page') updateBackupPage();
@@ -6500,7 +6771,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // ---------- save / edit sheet ----------
 
   function openSavedSheet(mode, item) {
-    var _savedEl13;
+    var _savedEl17;
     const isEdit = mode === 'edit';
     savedForm = {
       mode,
@@ -6569,7 +6840,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (saveBtn) saveBtn.onclick = () => commitSavedSheet(false);
       }
     }
-    (_savedEl13 = savedEl('saved-sheet-overlay')) === null || _savedEl13 === void 0 || _savedEl13.classList.remove('hidden');
+    (_savedEl17 = savedEl('saved-sheet-overlay')) === null || _savedEl17 === void 0 || _savedEl17.classList.remove('hidden');
     if (sheetBody) sheetBody.scrollTop = 0;
     syncSavedBodyLock();
     if (isEdit) {
@@ -6583,10 +6854,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   function closeSavedSheet() {
-    var _savedEl14;
+    var _savedEl18;
     const active = document.activeElement;
     if (active && active.closest && active.closest('#saved-sheet-overlay')) active.blur();
-    (_savedEl14 = savedEl('saved-sheet-overlay')) === null || _savedEl14 === void 0 || _savedEl14.classList.add('hidden');
+    (_savedEl18 = savedEl('saved-sheet-overlay')) === null || _savedEl18 === void 0 || _savedEl18.classList.add('hidden');
     savedForm = null;
     syncSavedBodyLock();
   }
@@ -6635,7 +6906,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return id;
   }
   async function commitSavedSheet(toggleBill) {
-    var _savedEl15, _savedEl16;
+    var _savedEl19, _savedEl20;
     if (!savedForm) return;
     if (vaultReadOnly) {
       showAppToast(L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
@@ -6646,8 +6917,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const desc = savedEl('saved-desc-input').value.trim();
     const reminder = savedEl('saved-reminder-input').value || '';
     const tags = [...savedSelectedTags];
-    const folder = (((_savedEl15 = savedEl('saved-folder-input')) === null || _savedEl15 === void 0 ? void 0 : _savedEl15.value) || '').trim();
-    const party = (((_savedEl16 = savedEl('saved-party-input')) === null || _savedEl16 === void 0 ? void 0 : _savedEl16.value) || '').trim();
+    const folder = (((_savedEl19 = savedEl('saved-folder-input')) === null || _savedEl19 === void 0 ? void 0 : _savedEl19.value) || '').trim();
+    const party = (((_savedEl20 = savedEl('saved-party-input')) === null || _savedEl20 === void 0 ? void 0 : _savedEl20.value) || '').trim();
     if (savedForm.mode === 'save') {
       const snapshot = savedForm.snapshot || {};
       let result = Number(snapshot.result);
@@ -6840,8 +7111,8 @@ document.addEventListener('DOMContentLoaded', () => {
     pill.classList.toggle('show', valid);
   }
   function hideSavePill() {
-    var _savedEl17;
-    (_savedEl17 = savedEl('save-calc-pill')) === null || _savedEl17 === void 0 || _savedEl17.classList.remove('show');
+    var _savedEl21;
+    (_savedEl21 = savedEl('save-calc-pill')) === null || _savedEl21 === void 0 || _savedEl21.classList.remove('show');
   }
 
   // ---------- keyboard / native back ----------
@@ -6849,13 +7120,18 @@ document.addEventListener('DOMContentLoaded', () => {
   function handleSavedEscape() {
     const modal = savedEl('custom-modal-overlay');
     if (modal && !modal.classList.contains('hidden')) {
-      var _savedEl18;
-      (_savedEl18 = savedEl('modal-cancel')) === null || _savedEl18 === void 0 || _savedEl18.click();
+      var _savedEl22;
+      (_savedEl22 = savedEl('modal-cancel')) === null || _savedEl22 === void 0 || _savedEl22.click();
       return true;
     }
     const tour = savedEl('app-tour');
     if (tour && !tour.classList.contains('hidden')) {
       endTour();
+      return true;
+    }
+    const navMenu = savedEl('nav-menu-overlay');
+    if (navMenu && !navMenu.classList.contains('hidden')) {
+      closeNavMenu();
       return true;
     }
     const help = savedEl('help-sheet-overlay');
@@ -6888,10 +7164,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const sheet = savedEl('saved-sheet-overlay');
     const ledgerSheet = savedEl('ledger-sheet-overlay');
     const helpSheet = savedEl('help-sheet-overlay');
+    const navMenu = savedEl('nav-menu-overlay');
     const tour = savedEl('app-tour');
     const modal = savedEl('custom-modal-overlay');
     const panel = savedEl('settings-panel');
-    return sheet && !sheet.classList.contains('hidden') || ledgerSheet && !ledgerSheet.classList.contains('hidden') || helpSheet && !helpSheet.classList.contains('hidden') || tour && !tour.classList.contains('hidden') || isSavedPageOpen() || modal && !modal.classList.contains('hidden') || panel && !panel.classList.contains('hidden');
+    return sheet && !sheet.classList.contains('hidden') || ledgerSheet && !ledgerSheet.classList.contains('hidden') || helpSheet && !helpSheet.classList.contains('hidden') || navMenu && !navMenu.classList.contains('hidden') || tour && !tour.classList.contains('hidden') || isSavedPageOpen() || modal && !modal.classList.contains('hidden') || panel && !panel.classList.contains('hidden');
   }
   function initSavedBackButton() {
     const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
@@ -6899,13 +7176,18 @@ document.addEventListener('DOMContentLoaded', () => {
     capApp.addListener('backButton', info => {
       const modal = savedEl('custom-modal-overlay');
       if (modal && !modal.classList.contains('hidden')) {
-        var _savedEl19;
-        (_savedEl19 = savedEl('modal-cancel')) === null || _savedEl19 === void 0 || _savedEl19.click();
+        var _savedEl23;
+        (_savedEl23 = savedEl('modal-cancel')) === null || _savedEl23 === void 0 || _savedEl23.click();
         return;
       }
       const tour = savedEl('app-tour');
       if (tour && !tour.classList.contains('hidden')) {
         endTour();
+        return;
+      }
+      const navMenu = savedEl('nav-menu-overlay');
+      if (navMenu && !navMenu.classList.contains('hidden')) {
+        closeNavMenu();
         return;
       }
       const help = savedEl('help-sheet-overlay');
@@ -6935,21 +7217,30 @@ document.addEventListener('DOMContentLoaded', () => {
       if (info && info.canGoBack) window.history.back();else if (capApp.exitApp) capApp.exitApp();
     });
   }
+  function initSavedNotifResync() {
+    const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (!capApp || !capApp.addListener) return;
+    capApp.addListener('resume', () => {
+      // Returning from Android settings (or a long background stay) is
+      // the moment reminders are most likely to need re-arming.
+      resyncSavedNotifications();
+    });
+  }
 
   // ---------- wiring ----------
 
   function initSavedFeature() {
-    var _savedEl20, _savedEl21, _savedEl23, _savedEl24, _savedEl25, _savedEl27, _savedEl28, _savedEl29, _savedEl31, _savedEl32, _savedEl33;
+    var _savedEl24, _savedEl25, _savedEl27, _savedEl28, _savedEl29, _savedEl31, _savedEl32, _savedEl33, _savedEl35, _savedEl36, _savedEl37;
     renderSavedTagPicker();
     renderSavedFilterPanels();
     renderSavedLists();
 
     // Settings rows
-    (_savedEl20 = savedEl('open-saved-page')) === null || _savedEl20 === void 0 || _savedEl20.addEventListener('click', () => {
+    (_savedEl24 = savedEl('open-saved-page')) === null || _savedEl24 === void 0 || _savedEl24.addEventListener('click', () => {
       playClickSound();
       openSavedPage('saved-page');
     });
-    (_savedEl21 = savedEl('open-bill-page')) === null || _savedEl21 === void 0 || _savedEl21.addEventListener('click', () => {
+    (_savedEl25 = savedEl('open-bill-page')) === null || _savedEl25 === void 0 || _savedEl25.addEventListener('click', () => {
       playClickSound();
       openSavedPage('bill-page');
     });
@@ -6991,15 +7282,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Bulk selection
     ['saved-select-toggle', 'bill-select-toggle'].forEach(id => {
-      var _savedEl22;
-      (_savedEl22 = savedEl(id)) === null || _savedEl22 === void 0 || _savedEl22.addEventListener('click', () => {
+      var _savedEl26;
+      (_savedEl26 = savedEl(id)) === null || _savedEl26 === void 0 || _savedEl26.addEventListener('click', () => {
         playClickSound();
         toggleSavedSelectMode();
       });
     });
-    (_savedEl23 = savedEl('saved-bulk-all')) === null || _savedEl23 === void 0 || _savedEl23.addEventListener('click', selectAllVisibleSaved);
-    (_savedEl24 = savedEl('saved-bulk-close')) === null || _savedEl24 === void 0 || _savedEl24.addEventListener('click', () => toggleSavedSelectMode(false));
-    (_savedEl25 = savedEl('saved-bulk-actions')) === null || _savedEl25 === void 0 || _savedEl25.addEventListener('click', e => {
+    (_savedEl27 = savedEl('saved-bulk-all')) === null || _savedEl27 === void 0 || _savedEl27.addEventListener('click', selectAllVisibleSaved);
+    (_savedEl28 = savedEl('saved-bulk-close')) === null || _savedEl28 === void 0 || _savedEl28.addEventListener('click', () => toggleSavedSelectMode(false));
+    (_savedEl29 = savedEl('saved-bulk-actions')) === null || _savedEl29 === void 0 || _savedEl29.addEventListener('click', e => {
       const btn = e.target.closest('[data-bulk]');
       if (!btn || btn.disabled) return;
       runSavedBulkAction(btn.dataset.bulk);
@@ -7042,8 +7333,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Saved / bill list actions (event delegation)
     ['saved-list', 'bill-list'].forEach(listId => {
-      var _savedEl26;
-      (_savedEl26 = savedEl(listId)) === null || _savedEl26 === void 0 || _savedEl26.addEventListener('click', e => {
+      var _savedEl30;
+      (_savedEl30 = savedEl(listId)) === null || _savedEl30 === void 0 || _savedEl30.addEventListener('click', e => {
         if (e.target.closest('[data-saved-filter-clear]')) {
           clearSavedFilters();
           return;
@@ -7063,19 +7354,19 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Sheet close
-    (_savedEl27 = savedEl('saved-sheet-close')) === null || _savedEl27 === void 0 || _savedEl27.addEventListener('click', closeSavedSheet);
-    (_savedEl28 = savedEl('saved-sheet-overlay')) === null || _savedEl28 === void 0 || _savedEl28.addEventListener('click', e => {
+    (_savedEl31 = savedEl('saved-sheet-close')) === null || _savedEl31 === void 0 || _savedEl31.addEventListener('click', closeSavedSheet);
+    (_savedEl32 = savedEl('saved-sheet-overlay')) === null || _savedEl32 === void 0 || _savedEl32.addEventListener('click', e => {
       if (e.target === savedEl('saved-sheet-overlay')) closeSavedSheet();
     });
 
     // Title error clears as soon as the user types
-    (_savedEl29 = savedEl('saved-title-input')) === null || _savedEl29 === void 0 || _savedEl29.addEventListener('input', () => {
-      var _savedEl30;
-      (_savedEl30 = savedEl('saved-title-field')) === null || _savedEl30 === void 0 || _savedEl30.classList.remove('bad');
+    (_savedEl33 = savedEl('saved-title-input')) === null || _savedEl33 === void 0 || _savedEl33.addEventListener('input', () => {
+      var _savedEl34;
+      (_savedEl34 = savedEl('saved-title-field')) === null || _savedEl34 === void 0 || _savedEl34.classList.remove('bad');
     });
 
     // Expression: keep only the characters the evaluator understands
-    (_savedEl31 = savedEl('saved-expr-input')) === null || _savedEl31 === void 0 || _savedEl31.addEventListener('input', e => {
+    (_savedEl35 = savedEl('saved-expr-input')) === null || _savedEl35 === void 0 || _savedEl35.addEventListener('input', e => {
       const input = e.target;
       const clean = input.value.replace(/[^0-9+\-×÷*/().\s]/g, '');
       if (clean !== input.value) input.value = clean;
@@ -7098,7 +7389,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Tag chips in the sheet
-    (_savedEl32 = savedEl('saved-tag-picker')) === null || _savedEl32 === void 0 || _savedEl32.addEventListener('click', e => {
+    (_savedEl36 = savedEl('saved-tag-picker')) === null || _savedEl36 === void 0 || _savedEl36.addEventListener('click', e => {
       const chip = e.target.closest('[data-saved-tag]');
       if (!chip) return;
       const tag = chip.dataset.savedTag;
@@ -7112,7 +7403,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Save pill
-    (_savedEl33 = savedEl('save-calc-pill')) === null || _savedEl33 === void 0 || _savedEl33.addEventListener('click', () => {
+    (_savedEl37 = savedEl('save-calc-pill')) === null || _savedEl37 === void 0 || _savedEl37.addEventListener('click', () => {
       const expr = (calcState.expression || '').trim();
       if (!expr) return;
       let result;
@@ -7145,6 +7436,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     window.addEventListener('pagehide', flushVault);
     initSavedBackButton();
+    initSavedNotifResync();
     loadSavedItems().then(() => {
       maybeShowBackupReminder();
     });
@@ -7155,6 +7447,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // ============================================================
 
   const UI_HI = {
+    'Menu': 'मेन्यू',
+    'Calculators': 'कैलकुलेटर',
+    'All calculators': 'सभी कैलकुलेटर',
+    'Your most used stay on the bar': 'सबसे ज़्यादा इस्तेमाल वाले बार पर रहते हैं',
+    'Close menu': 'मेन्यू बंद करें',
+    'The bar adapts to what you calculate most.': 'बार आपकी सबसे ज़्यादा इस्तेमाल होने वाली गणनाओं के हिसाब से बदलता है।',
+    'Reset menu': 'मेन्यू रीसेट करें',
     'Calculator': 'कैलकुलेटर',
     'History': 'हिस्ट्री',
     'No calculations yet': 'अभी कोई गणना नहीं',
@@ -7433,6 +7732,9 @@ document.addEventListener('DOMContentLoaded', () => {
     'Discount': 'छूट'
   };
   const UI_HI_ARIA = {
+    'Calculators': 'कैलकुलेटर',
+    'All calculators': 'सभी कैलकुलेटर',
+    'Close menu': 'मेन्यू बंद करें',
     'Back to calculator': 'कैलकुलेटर पर वापस',
     'Calculation history': 'गणना हिस्ट्री',
     'Close history': 'हिस्ट्री बंद करें',
@@ -7524,6 +7826,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.calc-help-btn span').forEach(span => {
       span.textContent = L('How it works & example', 'यह कैसे काम करता है और उदाहरण');
     });
+    // Dynamic dock/menu labels are created with L(), so rebuild them in
+    // the new language instead of relying on cached text-node originals.
+    renderBottomNav();
     updateAutoLockUi();
   }
 
@@ -7699,7 +8004,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (next) next.textContent = tourIndex === TOUR_STEPS.length - 1 ? L('Start using', 'इस्तेमाल शुरू करें') : L('Next', 'आगे');
   }
   function startTour(manual) {
-    var _savedEl34;
+    var _savedEl38;
     if (appLocked) return;
     if (manual) {
       try {
@@ -7708,12 +8013,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     tourIndex = 0;
     renderTourStep();
-    (_savedEl34 = savedEl('app-tour')) === null || _savedEl34 === void 0 || _savedEl34.classList.remove('hidden');
+    (_savedEl38 = savedEl('app-tour')) === null || _savedEl38 === void 0 || _savedEl38.classList.remove('hidden');
     syncSavedBodyLock();
   }
   function endTour() {
-    var _savedEl35;
-    (_savedEl35 = savedEl('app-tour')) === null || _savedEl35 === void 0 || _savedEl35.classList.add('hidden');
+    var _savedEl39;
+    (_savedEl39 = savedEl('app-tour')) === null || _savedEl39 === void 0 || _savedEl39.classList.add('hidden');
     try {
       localStorage.setItem('ic_tour_done_v1', '1');
     } catch (e) {}
@@ -7739,8 +8044,8 @@ document.addEventListener('DOMContentLoaded', () => {
     startTour(false);
   }
   function initUiLanguageFeature() {
-    var _savedEl36, _savedEl37, _savedEl39, _savedEl40, _savedEl41, _savedEl42, _savedEl43;
-    (_savedEl36 = savedEl('lang-row')) === null || _savedEl36 === void 0 || _savedEl36.addEventListener('click', e => {
+    var _savedEl40, _savedEl41, _savedEl43, _savedEl44, _savedEl45, _savedEl46, _savedEl47;
+    (_savedEl40 = savedEl('lang-row')) === null || _savedEl40 === void 0 || _savedEl40.addEventListener('click', e => {
       const btn = e.target.closest('[data-lang]');
       if (!btn) return;
       const lang = btn.dataset.lang === 'hi' ? 'hi' : 'en';
@@ -7755,10 +8060,10 @@ document.addEventListener('DOMContentLoaded', () => {
       applyUiLanguage();
       showAppToast(lang === 'hi' ? 'भाषा बदल गई' : 'Language updated');
     });
-    (_savedEl37 = savedEl('open-tour-row')) === null || _savedEl37 === void 0 || _savedEl37.addEventListener('click', () => {
-      var _savedEl38;
+    (_savedEl41 = savedEl('open-tour-row')) === null || _savedEl41 === void 0 || _savedEl41.addEventListener('click', () => {
+      var _savedEl42;
       playClickSound();
-      (_savedEl38 = savedEl('settings-panel')) === null || _savedEl38 === void 0 || _savedEl38.classList.add('hidden');
+      (_savedEl42 = savedEl('settings-panel')) === null || _savedEl42 === void 0 || _savedEl42.classList.add('hidden');
       startTour(true);
     });
     document.addEventListener('click', e => {
@@ -7768,13 +8073,13 @@ document.addEventListener('DOMContentLoaded', () => {
         openHelpSheet(helpBtn.dataset.help);
       }
     });
-    (_savedEl39 = savedEl('help-sheet-close')) === null || _savedEl39 === void 0 || _savedEl39.addEventListener('click', closeHelpSheet);
-    (_savedEl40 = savedEl('help-sheet-ok')) === null || _savedEl40 === void 0 || _savedEl40.addEventListener('click', closeHelpSheet);
-    (_savedEl41 = savedEl('help-sheet-overlay')) === null || _savedEl41 === void 0 || _savedEl41.addEventListener('click', e => {
+    (_savedEl43 = savedEl('help-sheet-close')) === null || _savedEl43 === void 0 || _savedEl43.addEventListener('click', closeHelpSheet);
+    (_savedEl44 = savedEl('help-sheet-ok')) === null || _savedEl44 === void 0 || _savedEl44.addEventListener('click', closeHelpSheet);
+    (_savedEl45 = savedEl('help-sheet-overlay')) === null || _savedEl45 === void 0 || _savedEl45.addEventListener('click', e => {
       if (e.target === savedEl('help-sheet-overlay')) closeHelpSheet();
     });
-    (_savedEl42 = savedEl('tour-next')) === null || _savedEl42 === void 0 || _savedEl42.addEventListener('click', tourNext);
-    (_savedEl43 = savedEl('tour-skip')) === null || _savedEl43 === void 0 || _savedEl43.addEventListener('click', endTour);
+    (_savedEl46 = savedEl('tour-next')) === null || _savedEl46 === void 0 || _savedEl46.addEventListener('click', tourNext);
+    (_savedEl47 = savedEl('tour-skip')) === null || _savedEl47 === void 0 || _savedEl47.addEventListener('click', endTour);
     applyUiLanguage();
     injectHelpButtons();
     setTimeout(maybeStartTour, 1400);
@@ -8118,8 +8423,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (amount) amount.focus();
       } else {
-        var _savedEl44;
-        (_savedEl44 = savedEl('ledger-party')) === null || _savedEl44 === void 0 || _savedEl44.focus();
+        var _savedEl48;
+        (_savedEl48 = savedEl('ledger-party')) === null || _savedEl48 === void 0 || _savedEl48.focus();
       }
     }, 250);
   }
@@ -8134,7 +8439,7 @@ document.addEventListener('DOMContentLoaded', () => {
     syncSavedBodyLock();
   }
   function addLedgerPaymentFromForm() {
-    var _savedEl45, _savedEl46, _savedEl47;
+    var _savedEl49, _savedEl50, _savedEl51;
     const core = ledgerCore();
     if (!core || !ledgerDraft) return;
     const amountInput = savedEl('ledger-pay-amount');
@@ -8151,14 +8456,14 @@ document.addEventListener('DOMContentLoaded', () => {
       amountInput === null || amountInput === void 0 || amountInput.focus();
       return;
     }
-    const dateValue = ((_savedEl45 = savedEl('ledger-pay-date')) === null || _savedEl45 === void 0 ? void 0 : _savedEl45.value) || core.todayIso();
+    const dateValue = ((_savedEl49 = savedEl('ledger-pay-date')) === null || _savedEl49 === void 0 ? void 0 : _savedEl49.value) || core.todayIso();
     const date = core.dateFromIso(dateValue);
-    const note = (((_savedEl46 = savedEl('ledger-pay-note')) === null || _savedEl46 === void 0 ? void 0 : _savedEl46.value) || '').trim();
+    const note = (((_savedEl50 = savedEl('ledger-pay-note')) === null || _savedEl50 === void 0 ? void 0 : _savedEl50.value) || '').trim();
     ledgerDraft.payments.push({
       id: Date.now() + Math.floor(Math.random() * 1000),
       amount,
       at: date ? date.getTime() : Date.now(),
-      mode: core.normalizeMode((_savedEl47 = savedEl('ledger-pay-mode')) === null || _savedEl47 === void 0 ? void 0 : _savedEl47.value),
+      mode: core.normalizeMode((_savedEl51 = savedEl('ledger-pay-mode')) === null || _savedEl51 === void 0 ? void 0 : _savedEl51.value),
       note: note.slice(0, 160)
     });
     if (amountInput) amountInput.value = '';
@@ -8178,21 +8483,21 @@ document.addEventListener('DOMContentLoaded', () => {
     showAppToast(L('Payment removed — save the bill', 'भुगतान हटाया — बिल सेव करें'));
   }
   async function saveLedgerBill() {
-    var _savedEl48, _savedEl51, _savedEl52, _savedEl53, _savedEl54, _savedEl55;
+    var _savedEl52, _savedEl55, _savedEl56, _savedEl57, _savedEl58, _savedEl59;
     const core = ledgerCore();
     if (!core || !ledgerDraft || ledgerSaving) return;
-    const party = (((_savedEl48 = savedEl('ledger-party')) === null || _savedEl48 === void 0 ? void 0 : _savedEl48.value) || '').trim();
+    const party = (((_savedEl52 = savedEl('ledger-party')) === null || _savedEl52 === void 0 ? void 0 : _savedEl52.value) || '').trim();
     const total = ledgerDraftTotal();
     if (!party) {
-      var _savedEl49;
+      var _savedEl53;
       ledgerSheetError(L('Party name is required', 'पार्टी का नाम ज़रूरी है'));
-      (_savedEl49 = savedEl('ledger-party')) === null || _savedEl49 === void 0 || _savedEl49.focus();
+      (_savedEl53 = savedEl('ledger-party')) === null || _savedEl53 === void 0 || _savedEl53.focus();
       return;
     }
     if (!(total > 0)) {
-      var _savedEl50;
+      var _savedEl54;
       ledgerSheetError(L('Enter a bill total greater than zero', 'शून्य से ज़्यादा बिल राशि डालें'));
-      (_savedEl50 = savedEl('ledger-total')) === null || _savedEl50 === void 0 || _savedEl50.focus();
+      (_savedEl54 = savedEl('ledger-total')) === null || _savedEl54 === void 0 || _savedEl54.focus();
       return;
     }
     const paid = ledgerDraftPaid();
@@ -8203,12 +8508,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const normalized = core.normalizeBill({
       id: ledgerDraft.id || Date.now(),
       party,
-      phone: ((_savedEl51 = savedEl('ledger-phone')) === null || _savedEl51 === void 0 ? void 0 : _savedEl51.value) || '',
-      number: ((_savedEl52 = savedEl('ledger-number')) === null || _savedEl52 === void 0 ? void 0 : _savedEl52.value) || '',
+      phone: ((_savedEl55 = savedEl('ledger-phone')) === null || _savedEl55 === void 0 ? void 0 : _savedEl55.value) || '',
+      number: ((_savedEl56 = savedEl('ledger-number')) === null || _savedEl56 === void 0 ? void 0 : _savedEl56.value) || '',
       total,
-      dueDate: ((_savedEl53 = savedEl('ledger-due')) === null || _savedEl53 === void 0 ? void 0 : _savedEl53.value) || '',
-      mode: ((_savedEl54 = savedEl('ledger-mode')) === null || _savedEl54 === void 0 ? void 0 : _savedEl54.value) || 'Cash',
-      notes: ((_savedEl55 = savedEl('ledger-notes')) === null || _savedEl55 === void 0 ? void 0 : _savedEl55.value) || '',
+      dueDate: ((_savedEl57 = savedEl('ledger-due')) === null || _savedEl57 === void 0 ? void 0 : _savedEl57.value) || '',
+      mode: ((_savedEl58 = savedEl('ledger-mode')) === null || _savedEl58 === void 0 ? void 0 : _savedEl58.value) || 'Cash',
+      notes: ((_savedEl59 = savedEl('ledger-notes')) === null || _savedEl59 === void 0 ? void 0 : _savedEl59.value) || '',
       payments: ledgerDraft.payments,
       createdAt: ledgerDraft.createdAt,
       updatedAt: Date.now()
@@ -8358,26 +8663,26 @@ document.addEventListener('DOMContentLoaded', () => {
     btn === null || btn === void 0 || btn.setAttribute('aria-expanded', show ? 'true' : 'false');
   }
   function initLedgerFeature() {
-    var _savedEl56, _savedEl57, _savedEl58, _savedEl59, _savedEl60, _savedEl61, _savedEl62, _savedEl63, _savedEl64, _savedEl65, _savedEl66, _savedEl67, _savedEl68, _savedEl69, _savedEl70, _savedEl71;
-    (_savedEl56 = savedEl('open-khata-page')) === null || _savedEl56 === void 0 || _savedEl56.addEventListener('click', () => {
+    var _savedEl60, _savedEl61, _savedEl62, _savedEl63, _savedEl64, _savedEl65, _savedEl66, _savedEl67, _savedEl68, _savedEl69, _savedEl70, _savedEl71, _savedEl72, _savedEl73, _savedEl74, _savedEl75;
+    (_savedEl60 = savedEl('open-khata-page')) === null || _savedEl60 === void 0 || _savedEl60.addEventListener('click', () => {
       playClickSound();
       openSavedPage('khata-page');
       loadLedger().then(renderLedger);
     });
-    (_savedEl57 = savedEl('khata-add')) === null || _savedEl57 === void 0 || _savedEl57.addEventListener('click', () => {
+    (_savedEl61 = savedEl('khata-add')) === null || _savedEl61 === void 0 || _savedEl61.addEventListener('click', () => {
       playClickSound();
       openLedgerSheet('new');
     });
-    (_savedEl58 = savedEl('khata-search-input')) === null || _savedEl58 === void 0 || _savedEl58.addEventListener('input', e => {
+    (_savedEl62 = savedEl('khata-search-input')) === null || _savedEl62 === void 0 || _savedEl62.addEventListener('input', e => {
       ledgerQuery = e.target.value;
       clearTimeout(ledgerSearchTimer);
       ledgerSearchTimer = setTimeout(renderLedger, 140);
     });
-    (_savedEl59 = savedEl('khata-search-input')) === null || _savedEl59 === void 0 || _savedEl59.addEventListener('search', e => {
+    (_savedEl63 = savedEl('khata-search-input')) === null || _savedEl63 === void 0 || _savedEl63.addEventListener('search', e => {
       ledgerQuery = e.target.value;
       renderLedger();
     });
-    (_savedEl60 = savedEl('khata-filters-toggle')) === null || _savedEl60 === void 0 || _savedEl60.addEventListener('click', () => {
+    (_savedEl64 = savedEl('khata-filters-toggle')) === null || _savedEl64 === void 0 || _savedEl64.addEventListener('click', () => {
       const box = savedEl('khata-filters');
       const btn = savedEl('khata-filters-toggle');
       if (!box) return;
@@ -8386,21 +8691,21 @@ document.addEventListener('DOMContentLoaded', () => {
       btn === null || btn === void 0 || btn.classList.toggle('active', show);
       btn === null || btn === void 0 || btn.setAttribute('aria-expanded', show ? 'true' : 'false');
     });
-    (_savedEl61 = savedEl('khata-dash')) === null || _savedEl61 === void 0 || _savedEl61.addEventListener('click', e => {
+    (_savedEl65 = savedEl('khata-dash')) === null || _savedEl65 === void 0 || _savedEl65.addEventListener('click', e => {
       const btn = e.target.closest('[data-kfilter]');
       if (!btn) return;
       ledgerFilter = btn.dataset.kfilter;
       if (LEDGER_FILTERS.indexOf(ledgerFilter) === -1) ledgerFilter = 'all';
       renderLedger();
     });
-    (_savedEl62 = savedEl('khata-filters')) === null || _savedEl62 === void 0 || _savedEl62.addEventListener('click', e => {
+    (_savedEl66 = savedEl('khata-filters')) === null || _savedEl66 === void 0 || _savedEl66.addEventListener('click', e => {
       const btn = e.target.closest('[data-kfilter]');
       if (!btn) return;
       ledgerFilter = btn.dataset.kfilter;
       if (LEDGER_FILTERS.indexOf(ledgerFilter) === -1) ledgerFilter = 'all';
       renderLedger();
     });
-    (_savedEl63 = savedEl('khata-list')) === null || _savedEl63 === void 0 || _savedEl63.addEventListener('click', e => {
+    (_savedEl67 = savedEl('khata-list')) === null || _savedEl67 === void 0 || _savedEl67.addEventListener('click', e => {
       if (e.target.closest('[data-kclear]')) {
         clearLedgerFilters();
         return;
@@ -8422,26 +8727,26 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Sheet close
-    (_savedEl64 = savedEl('ledger-sheet-close')) === null || _savedEl64 === void 0 || _savedEl64.addEventListener('click', closeLedgerSheet);
-    (_savedEl65 = savedEl('ledger-sheet-overlay')) === null || _savedEl65 === void 0 || _savedEl65.addEventListener('click', e => {
+    (_savedEl68 = savedEl('ledger-sheet-close')) === null || _savedEl68 === void 0 || _savedEl68.addEventListener('click', closeLedgerSheet);
+    (_savedEl69 = savedEl('ledger-sheet-overlay')) === null || _savedEl69 === void 0 || _savedEl69.addEventListener('click', e => {
       if (e.target === savedEl('ledger-sheet-overlay')) closeLedgerSheet();
     });
-    (_savedEl66 = savedEl('ledger-total')) === null || _savedEl66 === void 0 || _savedEl66.addEventListener('input', () => {
+    (_savedEl70 = savedEl('ledger-total')) === null || _savedEl70 === void 0 || _savedEl70.addEventListener('input', () => {
       ledgerSheetError('');
       updateLedgerSheetTotals();
     });
-    (_savedEl67 = savedEl('ledger-pay-add')) === null || _savedEl67 === void 0 || _savedEl67.addEventListener('click', addLedgerPaymentFromForm);
-    (_savedEl68 = savedEl('ledger-pay-list')) === null || _savedEl68 === void 0 || _savedEl68.addEventListener('click', e => {
+    (_savedEl71 = savedEl('ledger-pay-add')) === null || _savedEl71 === void 0 || _savedEl71.addEventListener('click', addLedgerPaymentFromForm);
+    (_savedEl72 = savedEl('ledger-pay-list')) === null || _savedEl72 === void 0 || _savedEl72.addEventListener('click', e => {
       const btn = e.target.closest('[data-paydel]');
       if (btn) removeLedgerDraftPayment(btn.dataset.paydel);
     });
-    (_savedEl69 = savedEl('ledger-pay-amount')) === null || _savedEl69 === void 0 || _savedEl69.addEventListener('keydown', e => {
+    (_savedEl73 = savedEl('ledger-pay-amount')) === null || _savedEl73 === void 0 || _savedEl73.addEventListener('keydown', e => {
       if (e.key === 'Enter') {
         e.preventDefault();
         addLedgerPaymentFromForm();
       }
     });
-    (_savedEl70 = savedEl('ledger-sheet-foot')) === null || _savedEl70 === void 0 || _savedEl70.addEventListener('click', e => {
+    (_savedEl74 = savedEl('ledger-sheet-foot')) === null || _savedEl74 === void 0 || _savedEl74.addEventListener('click', e => {
       if (e.target.closest('#ledger-save')) {
         saveLedgerBill();
         return;
@@ -8456,7 +8761,7 @@ document.addEventListener('DOMContentLoaded', () => {
         closeLedgerSheet();
       }
     });
-    (_savedEl71 = savedEl('export-khata-btn')) === null || _savedEl71 === void 0 || _savedEl71.addEventListener('click', () => {
+    (_savedEl75 = savedEl('export-khata-btn')) === null || _savedEl75 === void 0 || _savedEl75.addEventListener('click', () => {
       playClickSound();
       exportLedgerCsv();
     });
@@ -8701,7 +9006,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      var _savedEl72;
+      var _savedEl76;
       const text = String(reader.result || '');
       try {
         crypto.parseEnvelope(text);
@@ -8716,7 +9021,7 @@ document.addEventListener('DOMContentLoaded', () => {
       backupRestoreName = file.name || 'backup.icbackup';
       updateBackupPage();
       showAppToast(L('Backup file ready', 'बैकअप फाइल तैयार'));
-      (_savedEl72 = savedEl('restore-password')) === null || _savedEl72 === void 0 || _savedEl72.focus();
+      (_savedEl76 = savedEl('restore-password')) === null || _savedEl76 === void 0 || _savedEl76.focus();
     };
     reader.onerror = () => showAppToast(L('Could not read backup file', 'बैकअप फाइल पढ़ी नहीं जा सकी'));
     reader.readAsText(file);
@@ -9060,26 +9365,26 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   function initBackupFeature() {
-    var _savedEl73, _savedEl74, _savedEl75, _savedEl77, _savedEl78, _savedEl79, _savedEl80, _savedEl81;
-    (_savedEl73 = savedEl('open-backup-page')) === null || _savedEl73 === void 0 || _savedEl73.addEventListener('click', () => {
+    var _savedEl77, _savedEl78, _savedEl79, _savedEl81, _savedEl82, _savedEl83, _savedEl84, _savedEl85;
+    (_savedEl77 = savedEl('open-backup-page')) === null || _savedEl77 === void 0 || _savedEl77.addEventListener('click', () => {
       playClickSound();
       updateBackupPage();
       openSavedPage('backup-page');
     });
-    (_savedEl74 = savedEl('backup-create-btn')) === null || _savedEl74 === void 0 || _savedEl74.addEventListener('click', createBackup);
-    (_savedEl75 = savedEl('backup-pick-btn')) === null || _savedEl75 === void 0 || _savedEl75.addEventListener('click', () => {
-      var _savedEl76;
-      (_savedEl76 = savedEl('backup-file-input')) === null || _savedEl76 === void 0 || _savedEl76.click();
+    (_savedEl78 = savedEl('backup-create-btn')) === null || _savedEl78 === void 0 || _savedEl78.addEventListener('click', createBackup);
+    (_savedEl79 = savedEl('backup-pick-btn')) === null || _savedEl79 === void 0 || _savedEl79.addEventListener('click', () => {
+      var _savedEl80;
+      (_savedEl80 = savedEl('backup-file-input')) === null || _savedEl80 === void 0 || _savedEl80.click();
     });
-    (_savedEl77 = savedEl('backup-file-input')) === null || _savedEl77 === void 0 || _savedEl77.addEventListener('change', e => {
+    (_savedEl81 = savedEl('backup-file-input')) === null || _savedEl81 === void 0 || _savedEl81.addEventListener('change', e => {
       const file = e.target.files && e.target.files[0];
       e.target.value = '';
       readBackupFile(file);
     });
-    (_savedEl78 = savedEl('backup-password')) === null || _savedEl78 === void 0 || _savedEl78.addEventListener('input', updateBackupPage);
-    (_savedEl79 = savedEl('backup-password-confirm')) === null || _savedEl79 === void 0 || _savedEl79.addEventListener('input', updateBackupPage);
-    (_savedEl80 = savedEl('restore-password')) === null || _savedEl80 === void 0 || _savedEl80.addEventListener('input', updateBackupPage);
-    (_savedEl81 = savedEl('backup-restore-btn')) === null || _savedEl81 === void 0 || _savedEl81.addEventListener('click', restoreBackup);
+    (_savedEl82 = savedEl('backup-password')) === null || _savedEl82 === void 0 || _savedEl82.addEventListener('input', updateBackupPage);
+    (_savedEl83 = savedEl('backup-password-confirm')) === null || _savedEl83 === void 0 || _savedEl83.addEventListener('input', updateBackupPage);
+    (_savedEl84 = savedEl('restore-password')) === null || _savedEl84 === void 0 || _savedEl84.addEventListener('input', updateBackupPage);
+    (_savedEl85 = savedEl('backup-restore-btn')) === null || _savedEl85 === void 0 || _savedEl85.addEventListener('click', restoreBackup);
     document.querySelectorAll('input[name="restore-mode"]').forEach(radio => {
       radio.addEventListener('change', updateBackupPage);
     });

@@ -984,16 +984,45 @@
     </div>  <!-- /tab-content-wrapper -->
     </div>  <!-- /container -->
 
-    <!-- Bottom Tab Bar -->
-    <nav class="tab-bar-bottom" id="tab-bar-bottom">
-        <button class="tab-item active" data-tab="interest"><i class="bi bi-percent"></i><span>Interest</span></button>
-        <button class="tab-item" data-tab="emi"><i class="bi bi-bank"></i><span>EMI</span></button>
-        <button class="tab-item" data-tab="settlement"><i class="bi bi-wallet2"></i><span>Settle</span></button>
-        <button class="tab-item" data-tab="split"><i class="bi bi-people-fill"></i><span>Split</span></button>
-        <button class="tab-item" data-tab="discount"><i class="bi bi-tags-fill"></i><span>Discount</span></button>
-        <button class="tab-item" data-tab="compare"><i class="bi bi-bar-chart-line"></i><span>Compare</span></button>
-        <button class="tab-item" data-tab="normal"><i class="bi bi-grid-3x3-gap-fill"></i><span>Calc</span></button>
+    <!-- Bottom Tab Bar: five adaptive quick tabs + permanent Menu -->
+    <nav class="tab-bar-bottom" id="tab-bar-bottom" aria-label="Calculators">
+        <button type="button" class="tab-item active" data-tab="interest" aria-current="page"><i class="bi bi-percent"></i><span>Interest</span></button>
+        <button type="button" class="tab-item" data-tab="emi"><i class="bi bi-bank"></i><span>EMI</span></button>
+        <button type="button" class="tab-item" data-tab="settlement"><i class="bi bi-wallet2"></i><span>Settle</span></button>
+        <button type="button" class="tab-item" data-tab="split"><i class="bi bi-people-fill"></i><span>Split</span></button>
+        <button type="button" class="tab-item" data-tab="discount"><i class="bi bi-tags-fill"></i><span>Discount</span></button>
+        <button type="button" class="tab-item tab-menu" id="tab-menu-btn" data-nav-menu aria-label="All calculators">
+            <i class="bi bi-grid-3x3-gap-fill"></i><span>Menu</span>
+        </button>
     </nav>
+
+    <!-- All-calculators menu (keeps every tab reachable when the bar adapts) -->
+    <div class="saved-scrim hidden" id="nav-menu-overlay">
+        <div class="saved-sheet nav-menu-sheet" role="dialog" aria-modal="true" aria-labelledby="nav-menu-title">
+            <div class="saved-shead">
+                <div class="nav-menu-head">
+                    <h2 id="nav-menu-title">All calculators</h2>
+                    <p>Your most used stay on the bar</p>
+                </div>
+                <button type="button" class="icon-btn" id="nav-menu-close" aria-label="Close menu">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody">
+                <div class="nav-menu-grid" id="nav-menu-grid"></div>
+                <div class="nav-menu-note">
+                    <i class="bi bi-magic" aria-hidden="true"></i>
+                    <span>The bar adapts to what you calculate most.</span>
+                </div>
+            </div>
+            <div class="saved-sfoot">
+                <button type="button" class="saved-btn soft" id="nav-menu-reset">
+                    <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reset menu
+                </button>
+                <button type="button" class="saved-btn primary grow" id="nav-menu-done">Done</button>
+            </div>
+        </div>
+    </div>
 
     <!-- ============================================================
          Saved Calculations / Bill Clear (full-screen pages)
@@ -1498,6 +1527,7 @@
          shared by the app and the Node test suite. -->
     <script src="static/js/calc-core.js"></script>
     <script src="static/js/ledger-core.js"></script>
+    <script src="static/js/nav-core.js"></script>
     <script src="static/js/backup-crypto.js"></script>
 
     <!-- Scripts: Android 8 WebViews (Chrome < 80) cannot parse optional
