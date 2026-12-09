@@ -858,12 +858,14 @@ document.addEventListener('DOMContentLoaded', () => {
                         it = tt - r0.principal;
                     }
                     const f = v => Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                    const typeLabel = r0.type === 'compound' ? 'Compound' : 'Simple';
-                    elements.interestResult.innerHTML = `${typeLabel} Interest: ₹${f(it)}<br>Total Amount: ₹${f(tt)}`;
+                    const typeLabel = r0.type === 'compound'
+                        ? L('Compound Interest', 'चक्रवृद्धि ब्याज')
+                        : L('Simple Interest', 'साधारण ब्याज');
+                    elements.interestResult.innerHTML = `${typeLabel}: ₹${f(it)}<br>${L('Total Amount', 'कुल रकम')}: ₹${f(tt)}`;
                     elements.resultActions?.classList.remove('hidden');
                     // The saved copy strips share text; rebuild it so Share/WhatsApp
                     // still work after the app is reopened.
-                    appState.currentResult.text = `${typeLabel} Interest: ₹${f(it)}\nTotal Amount: ₹${f(tt)}`;
+                    appState.currentResult.text = `${typeLabel}: ₹${f(it)}\n${L('Total Amount', 'कुल रकम')}: ₹${f(tt)}`;
                 }
             }
             if (data.currentSplitResult) {
@@ -1366,9 +1368,11 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             if (calc.error) return { error: localizeCalcError(calc.error) };
 
-            const label = interestType === "simple" ? "Simple Interest" : "Compound Interest";
+            const label = interestType === "simple"
+                ? L('Simple Interest', 'साधारण ब्याज')
+                : L('Compound Interest', 'चक्रवृद्धि ब्याज');
             return {
-                result: `${label}: ₹${formatPlain(calc.interest)}<br>Total Amount: ₹${formatPlain(calc.total)}`,
+                result: `${label}: ₹${formatPlain(calc.interest)}<br>${L('Total Amount', 'कुल रकम')}: ₹${formatPlain(calc.total)}`,
                 interest: calc.interest, total: calc.total, frequency
             };
         } catch (e) {
@@ -1995,6 +1999,18 @@ document.addEventListener('DOMContentLoaded', () => {
             : '';
     }
 
+    function historyInrFixed(value) {
+        const n = Number(value);
+        return Number.isFinite(n)
+            ? '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : '';
+    }
+
+    function historyPersonName(name) {
+        const m = /^Person (\d+)$/.exec(String(name || ''));
+        return m ? L(`Person ${m[1]}`, `व्यक्ति ${m[1]}`) : String(name || '');
+    }
+
     function historyTimeUnit(unit) {
         const map = {
             Years: 'साल', Year: 'साल',
@@ -2027,6 +2043,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (d.time != null) bits.push(`${d.time} ${historyTimeUnit(d.timeUnit || '')}`.trim());
             detail = bits.join(' · ');
         } else if (type === 'EMI') {
+            if (d.emi != null) value = `${historyInr(d.emi)}${L('/month', '/महीना')}`;
             const bits = [];
             if (d.principal != null) bits.push(historyInr(d.principal));
             if (d.rate != null) bits.push(L(`${d.rate}% p.a.`, `${d.rate}% सालाना`));
@@ -2037,20 +2054,36 @@ document.addEventListener('DOMContentLoaded', () => {
             );
             detail = bits.join(' · ');
         } else if (type === 'Comparison') {
+            if (d.difference != null) value = `${L('Difference', 'अंतर')}: ${historyInr(d.difference)}`;
             const bits = [];
             if (d.principal != null) bits.push(historyInr(d.principal));
             if (d.rate != null) bits.push(L(`${d.rate}% p.a.`, `${d.rate}% सालाना`));
             if (d.time != null) bits.push(L(`${d.time} years`, `${d.time} साल`));
             detail = bits.join(' · ');
         } else if (type === 'Settlement') {
+            const pct = d.percent != null ? `${Number(d.percent).toFixed(2)}%` : '';
+            if (d.mode === 'reverse') {
+                value = L(
+                    `Deducted: ${historyInrFixed(d.deducted)}${pct ? ' @ ' + pct : ''}`,
+                    `कटौती: ${historyInrFixed(d.deducted)}${pct ? ' @ ' + pct : ''}`);
+            } else {
+                value = L(
+                    `Available: ${historyInrFixed(d.available)}${pct ? ' @ ' + pct : ''}`,
+                    `उपलब्ध: ${historyInrFixed(d.available)}${pct ? ' @ ' + pct : ''}`);
+            }
             detail = L(
                 `${d.mode === 'reverse' ? 'Reverse' : 'Forward'} · Collection ${historyInr(d.collection)}`,
                 `${d.mode === 'reverse' ? 'रिवर्स' : 'फॉरवर्ड'} · कलेक्शन ${historyInr(d.collection)}`);
         } else if (type === 'Bill Split') {
+            const count = Number(d.peopleCount) || (Array.isArray(d.names) ? d.names.length : 0);
+            if (count) value = `${count} ${L('people', 'लोग')} · ${historyInr(d.grandTotal)}`;
             if (Array.isArray(d.names) && d.names.length) {
-                detail = d.names.slice(0, 3).join(', ') + (d.names.length > 3 ? '…' : '');
+                detail = d.names.slice(0, 3).map(historyPersonName).join(', ') + (d.names.length > 3 ? '…' : '');
             }
         } else if (type === 'Discount') {
+            if (d.price != null && d.pct != null && d.finalPrice != null) {
+                value = `${historyInr(d.price)} · ${d.pct}% ${L('off', 'छूट')} → ${historyInr(d.finalPrice)}`;
+            }
             if (d.discountAmt != null) detail = L(
                 `You save ${historyInr(d.discountAmt)}`,
                 `आपकी बचत ${historyInr(d.discountAmt)}`);
@@ -3235,7 +3268,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const fmtINR = (v) => '₹' + Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-        if (elements.dSavePct) elements.dSavePct.textContent = `${p.toLocaleString('en-IN')}% OFF`;
+        if (elements.dSavePct) elements.dSavePct.textContent = `${p.toLocaleString('en-IN')}% ${L('OFF', 'छूट')}`;
         if (elements.dSaveAmount) elements.dSaveAmount.textContent = fmtINR(discountAmt);
         if (elements.dOriginal) elements.dOriginal.textContent = fmtINR(price);
         if (elements.dDiscountAmt) elements.dDiscountAmt.textContent = '− ' + fmtINR(discountAmt);
@@ -3740,11 +3773,11 @@ document.addEventListener('DOMContentLoaded', () => {
         elements.compareDifference.textContent = `₹${absDiff.toLocaleString('en-IN', {maximumFractionDigits: 0})}`;
         if (!elements.compareDifferenceLabel) return;
         if (absDiff < 0.5) {
-            elements.compareDifferenceLabel.innerHTML = '<i class="bi bi-dash-circle-fill"></i> Both earn the same';
+            elements.compareDifferenceLabel.innerHTML = `<i class="bi bi-dash-circle-fill"></i> ${L('Both earn the same', 'दोनों बराबर कमाते हैं')}`;
         } else if (difference > 0) {
-            elements.compareDifferenceLabel.innerHTML = '<i class="bi bi-arrow-up-circle-fill"></i> CI earns more by';
+            elements.compareDifferenceLabel.innerHTML = `<i class="bi bi-arrow-up-circle-fill"></i> ${L('CI earns more by', 'CI ज़्यादा देता है:')}`;
         } else {
-            elements.compareDifferenceLabel.innerHTML = '<i class="bi bi-arrow-down-circle-fill"></i> SI earns more by';
+            elements.compareDifferenceLabel.innerHTML = `<i class="bi bi-arrow-down-circle-fill"></i> ${L('SI earns more by', 'SI ज़्यादा देता है:')}`;
         }
     }
     
@@ -7046,6 +7079,10 @@ document.addEventListener('DOMContentLoaded', () => {
         'Interest Type': 'ब्याज प्रकार',
         'Simple': 'साधारण',
         'Compound': 'चक्रवृद्धि',
+        'Total:': 'कुल:',
+        'Both earn the same': 'दोनों बराबर कमाते हैं',
+        'CI earns more by': 'CI ज़्यादा देता है:',
+        'SI earns more by': 'SI ज़्यादा देता है:',
         'Compounding Frequency': 'चक्रवृद्धि आवृत्ति',
         'Annually': 'सालाना',
         'Semi': 'अर्ध-वार्षिक',
