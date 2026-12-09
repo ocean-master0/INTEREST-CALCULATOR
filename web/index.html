@@ -111,6 +111,11 @@
                         <span class="settings-link-text"><b>Saved Calculations</b><small>View, edit, share &amp; delete</small></span>
                         <span class="settings-link-count" id="saved-count-badge">0</span>
                     </button>
+                    <button type="button" class="settings-link settings-link-khata" id="open-khata-page">
+                        <span class="settings-link-icon"><i class="bi bi-journal-text"></i></span>
+                        <span class="settings-link-text"><b>Khata / Ledger</b><small>Udhaar, payments &amp; reminders</small></span>
+                        <span class="settings-link-count" id="khata-count-badge">0</span>
+                    </button>
                     <button type="button" class="settings-link settings-link-green" id="open-bill-page">
                         <span class="settings-link-icon"><i class="bi bi-check2-circle"></i></span>
                         <span class="settings-link-text"><b>Bill Clear</b><small>Paid &amp; cleared bills</small></span>
@@ -152,6 +157,16 @@
                         <option value="300000">5 minutes</option>
                     </select>
                 </label>
+                <h3><i class="bi bi-translate"></i> Language / भाषा</h3>
+                <div class="lang-row" id="lang-row" role="group" aria-label="App language">
+                    <button type="button" class="lang-opt" data-lang="en">English</button>
+                    <button type="button" class="lang-opt" data-lang="hi">हिंदी</button>
+                </div>
+                <button type="button" class="settings-link" id="open-tour-row">
+                    <span class="settings-link-icon"><i class="bi bi-signpost-2-fill"></i></span>
+                    <span class="settings-link-text"><b>App tour</b><small>See the 3 main things in 30 seconds</small></span>
+                    <span class="settings-link-count"><i class="bi bi-chevron-right"></i></span>
+                </button>
                 <h3><i class="bi bi-fonts"></i> Text Size</h3>
                 <div class="font-option active" data-size="medium">
                     <div class="fo-dot"></div>
@@ -1063,6 +1078,37 @@
         <div class="saved-plist" id="bill-list"></div>
     </section>
 
+    <!-- ============================================================
+         Khata / Ledger (udhaar, partial payments, WhatsApp statement)
+         ============================================================ -->
+    <section id="khata-page" class="saved-page khata-page hidden" aria-label="Khata / Ledger">
+        <div class="saved-phead">
+            <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+            <h2>Khata</h2>
+            <button type="button" class="icon-btn khata-add" id="khata-add" aria-label="Add bill">
+                <i class="bi bi-plus-lg"></i>
+            </button>
+        </div>
+        <div class="saved-plist khata-plist">
+            <div class="khata-dash" id="khata-dash"></div>
+            <div class="khata-tools">
+                <div class="saved-searchbar khata-searchbar">
+                    <input type="search" id="khata-search-input" placeholder="Search party, phone, bill no…"
+                           aria-label="Search khata" autocomplete="off">
+                    <button type="button" class="icon-btn" id="khata-filters-toggle"
+                            aria-label="Show khata filters" aria-expanded="false">
+                        <i class="bi bi-funnel-fill"></i>
+                    </button>
+                </div>
+                <div class="khata-filters hidden" id="khata-filters"></div>
+                <div class="saved-filter-status" id="khata-filter-status" role="status" aria-live="polite" hidden></div>
+            </div>
+            <div class="khata-list" id="khata-list"></div>
+        </div>
+    </section>
+
     <section id="export-page" class="saved-page hidden" aria-label="Export Data">
         <div class="saved-phead">
             <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
@@ -1090,6 +1136,11 @@
                 <span class="export-text"><b>Bill Clear</b><small id="export-bill-count">Nothing to export</small></span>
                 <i class="bi bi-download"></i>
             </button>
+            <button type="button" class="export-card" id="export-khata-btn">
+                <span class="export-icon khata"><i class="bi bi-journal-text"></i></span>
+                <span class="export-text"><b>Khata / Ledger</b><small id="export-khata-count">Nothing to export</small></span>
+                <i class="bi bi-download"></i>
+            </button>
             <p class="export-hint">
                 Opens the Android share sheet — choose Files, Drive, WhatsApp or email.
                 The temporary cache file is deleted right after sharing.
@@ -1110,7 +1161,7 @@
                 <span class="backup-hero-icon"><i class="bi bi-file-earmark-lock2-fill"></i></span>
                 <div>
                     <b>Password-protected backup</b>
-                    <small>Saved calculations, bills, history and settings are encrypted on this phone before the file leaves. The password is the only key — nobody can recover it for you.</small>
+                    <small>Saved calculations, khata bills, history and settings are encrypted on this phone before the file leaves. The password is the only key — nobody can recover it for you.</small>
                 </div>
             </div>
 
@@ -1133,8 +1184,7 @@
             </button>
             <p class="backup-note">
                 <i class="bi bi-share-fill"></i>
-                Opens the Android share sheet. Choose Files or Google Drive to save the
-                <b>.icbackup</b> file. The temporary cache copy is deleted right after.
+                <span>Opens the Android share sheet. Choose Files or Google Drive to save the .icbackup file. The temporary cache copy is deleted right after.</span>
             </p>
 
             <h3 class="backup-h"><i class="bi bi-arrow-counterclockwise"></i> Restore backup</h3>
@@ -1253,6 +1303,141 @@
         </div>
     </div>
 
+    <!-- ============================================================
+         Khata bill + payment bottom sheet
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="ledger-sheet-overlay">
+        <div class="saved-sheet ledger-sheet" role="dialog" aria-modal="true" aria-labelledby="ledger-sheet-title">
+            <div class="saved-shead">
+                <h2 id="ledger-sheet-title">New Bill</h2>
+                <button type="button" class="icon-btn" id="ledger-sheet-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody">
+                <div class="ledger-error" id="ledger-sheet-error" role="alert" hidden></div>
+                <div class="saved-field">
+                    <label class="saved-label" for="ledger-party">Party / Customer <span>*</span></label>
+                    <input id="ledger-party" maxlength="80" placeholder="e.g., Sharma ji, ABC Traders" autocomplete="off">
+                </div>
+                <div class="ledger-grid">
+                    <div class="saved-field">
+                        <label class="saved-label" for="ledger-phone">Phone</label>
+                        <input id="ledger-phone" type="tel" inputmode="tel" maxlength="24" placeholder="98765 43210" autocomplete="off">
+                    </div>
+                    <div class="saved-field">
+                        <label class="saved-label" for="ledger-number">Bill no.</label>
+                        <input id="ledger-number" maxlength="40" placeholder="e.g., 1024" autocomplete="off">
+                    </div>
+                </div>
+                <div class="ledger-grid">
+                    <div class="saved-field">
+                        <label class="saved-label" for="ledger-total">Total amount <span>*</span></label>
+                        <div class="ledger-money">
+                            <span>₹</span>
+                            <input id="ledger-total" inputmode="decimal" placeholder="0.00" autocomplete="off">
+                        </div>
+                    </div>
+                    <div class="saved-field">
+                        <label class="saved-label" for="ledger-due">Due date</label>
+                        <input id="ledger-due" type="date">
+                    </div>
+                </div>
+                <div class="saved-field">
+                    <label class="saved-label" for="ledger-mode">Payment mode</label>
+                    <select id="ledger-mode">
+                        <option value="Cash">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="Card">Card</option>
+                    </select>
+                </div>
+                <div class="saved-field">
+                    <label class="saved-label" for="ledger-notes">Notes <span>(optional)</span></label>
+                    <textarea id="ledger-notes" maxlength="300" rows="2" placeholder="Item, month, or any detail"></textarea>
+                </div>
+
+                <div class="ledger-pay-head">
+                    <b><i class="bi bi-cash-coin"></i> Payments</b>
+                    <span><small>Paid</small> <b id="ledger-paid-total">₹0</b></span>
+                </div>
+                <div class="ledger-pay-list" id="ledger-pay-list"></div>
+                <div class="ledger-pay-form">
+                    <div class="ledger-grid">
+                        <div class="saved-field">
+                            <label class="saved-label" for="ledger-pay-amount">Payment amount</label>
+                            <div class="ledger-money">
+                                <span>₹</span>
+                                <input id="ledger-pay-amount" inputmode="decimal" placeholder="0.00" autocomplete="off">
+                            </div>
+                        </div>
+                        <div class="saved-field">
+                            <label class="saved-label" for="ledger-pay-mode">Mode</label>
+                            <select id="ledger-pay-mode">
+                                <option value="Cash">Cash</option>
+                                <option value="UPI">UPI</option>
+                                <option value="Card">Card</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="ledger-grid">
+                        <div class="saved-field">
+                            <label class="saved-label" for="ledger-pay-date">Date</label>
+                            <input id="ledger-pay-date" type="date">
+                        </div>
+                        <div class="saved-field">
+                            <label class="saved-label" for="ledger-pay-note">Note</label>
+                            <input id="ledger-pay-note" maxlength="160" placeholder="Optional" autocomplete="off">
+                        </div>
+                    </div>
+                    <button type="button" class="saved-btn soft ledger-pay-add" id="ledger-pay-add">
+                        <i class="bi bi-plus-circle"></i> Add payment
+                    </button>
+                </div>
+                <div class="ledger-total-line">
+                    <span>Remaining</span>
+                    <b id="ledger-remaining">₹0</b>
+                </div>
+                <p class="ledger-hint"><i class="bi bi-info-circle"></i> Payments are saved together with the bill.</p>
+            </div>
+            <div class="saved-sfoot" id="ledger-sheet-foot"></div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+         Per-calculator "How it works" sheet
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="help-sheet-overlay">
+        <div class="saved-sheet help-sheet" role="dialog" aria-modal="true" aria-labelledby="help-sheet-title">
+            <div class="saved-shead">
+                <h2 id="help-sheet-title">How it works</h2>
+                <button type="button" class="icon-btn" id="help-sheet-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody" id="help-sheet-body"></div>
+            <div class="saved-sfoot">
+                <button type="button" class="saved-btn primary grow" id="help-sheet-ok">Got it</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+         First-run 3-step tour
+         ============================================================ -->
+    <div id="app-tour" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+        <div class="tour-card">
+            <span class="tour-count" id="tour-count">1 of 3</span>
+            <div class="tour-icon" id="tour-icon"><i class="bi bi-calculator-fill"></i></div>
+            <h2 id="tour-title">Calculate anything</h2>
+            <p id="tour-text"></p>
+            <div class="tour-dots" id="tour-dots" aria-hidden="true"></div>
+            <div class="tour-actions">
+                <button type="button" class="tour-skip" id="tour-skip">Skip</button>
+                <button type="button" class="saved-btn primary grow" id="tour-next">Next</button>
+            </div>
+        </div>
+    </div>
+
     <!-- App toast (with optional Undo) -->
     <div id="app-toast" class="app-toast" role="status" aria-live="polite"></div>
 
@@ -1312,6 +1497,7 @@
     <!-- Pure calculation + backup crypto modules are ES2017-safe and are
          shared by the app and the Node test suite. -->
     <script src="static/js/calc-core.js"></script>
+    <script src="static/js/ledger-core.js"></script>
     <script src="static/js/backup-crypto.js"></script>
 
     <!-- Scripts: Android 8 WebViews (Chrome < 80) cannot parse optional

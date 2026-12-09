@@ -21,6 +21,20 @@ document.addEventListener('DOMContentLoaded', () => {
             .replace(/'/g, '&#39;');
     }
 
+    // ---------- language (declared early: init code below may translate) ----------
+
+    const UI_LANG_KEY = 'ic_ui_lang';
+    let uiLang = localStorage.getItem(UI_LANG_KEY) === 'hi' ? 'hi' : 'en';
+
+    function L(en, hi) {
+        return uiLang === 'hi' ? hi : en;
+    }
+
+    function setUiLang(lang) {
+        uiLang = lang === 'hi' ? 'hi' : 'en';
+        try { localStorage.setItem(UI_LANG_KEY, uiLang); } catch (e) {}
+    }
+
     // ============================================================
     // Performance helpers (lazy vendor loading, tab-visibility handling)
     // ============================================================
@@ -344,7 +358,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const VAULT_KEYS = {
         saved: 'ic_saved_v1',
         history: 'ic_history_v1',
-        results: 'ic_results_v1'
+        results: 'ic_results_v1',
+        ledger: 'ic_ledger_v1'
     };
     const VAULT_KEY_NAMES = Object.keys(VAULT_KEYS);
     const VAULT_PREFIX = 'enc:v1:';
@@ -367,9 +382,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let vaultResults = null;
     let appLocked = false;
 
-    const vaultChains = { saved: Promise.resolve(), history: Promise.resolve(), results: Promise.resolve() };
-    const vaultTimers = { saved: null, history: null, results: null };
-    const vaultPending = { saved: null, history: null, results: null };
+    const vaultChains = { saved: Promise.resolve(), history: Promise.resolve(), results: Promise.resolve(), ledger: Promise.resolve() };
+    const vaultTimers = { saved: null, history: null, results: null, ledger: null };
+    const vaultPending = { saved: null, history: null, results: null, ledger: null };
 
     function vaultNativePlugin() {
         const cap = window.Capacitor;
@@ -545,7 +560,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 vaultPending[kind] = json;
                 if (!vaultWarned) {
                     vaultWarned = true;
-                    showAppToast('Could not save securely — will retry');
+                    showAppToast(L('Could not save securely — will retry', 'सुरक्षित सेव नहीं हो सका — फिर कोशिश होगी'));
                 }
                 return false;
             }
@@ -602,7 +617,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             if (raw) localStorage.setItem(storageKey + VAULT_BAK, raw);
         } catch (e) { /* backup is best effort */ }
-        showAppToast('Saved data could not be decrypted');
+        showAppToast(L('Saved data could not be decrypted', 'सेव डेटा डिक्रिप्ट नहीं हो सका'));
     }
 
     async function vaultLoad() {
@@ -697,12 +712,30 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (resultsData && typeof resultsData === 'object') vaultResults = resultsData;
 
+            // ---- khata / ledger ----
+            const ledgerRaw = localStorage.getItem(VAULT_KEYS.ledger);
+            if (ledgerRaw) {
+                try {
+                    const decoded = await vaultDecryptStored(ledgerRaw);
+                    if (Array.isArray(decoded.value)) {
+                        ledgerBills = decoded.value.map(normalizeLedgerBill).filter(Boolean);
+                        if (decoded.legacy || ledgerRaw.indexOf(VAULT_PREFIX) !== 0) {
+                            try { await vaultWriteImmediate('ledger', JSON.stringify(ledgerBills)); } catch (e) {}
+                        }
+                    }
+                } catch (e) {
+                    vaultFail(VAULT_KEYS.ledger, ledgerRaw);
+                }
+            }
+            ledgerLoaded = true;
+
             // The native key replaced the old IDB-only key; remove it.
             if (vaultUsingNativeKey) await vaultDropIdbKey();
 
             savedLoaded = true;
             if (!appLocked) {
                 renderSavedLists();
+                renderLedger();
                 renderHistory();
                 if (vaultResults) restoreResultsFromStorage(vaultResults);
             }
@@ -728,6 +761,7 @@ document.addEventListener('DOMContentLoaded', () => {
         savedItems = [];
         appState.history = [];
         vaultResults = null;
+        ledgerBills = [];
         vaultCryptoKey = null;
         vaultKeyPromise = null;
         await cleanupLegacyMirrors(true);
@@ -776,6 +810,7 @@ document.addEventListener('DOMContentLoaded', () => {
         savedItems = [];
         appState.history = [];
         vaultResults = null;
+        ledgerBills = [];
         vaultCryptoKey = null;
         vaultKeyPromise = null;
         location.reload();
@@ -1262,17 +1297,45 @@ document.addEventListener('DOMContentLoaded', () => {
     const IC_CALC = window.ICCalcCore;
 
     function parseNumberLocal(value, fieldName) {
+        const invalid = () => {
+            const fieldHi = fieldName === 'amount' ? 'राशि'
+                : fieldName === 'rate' ? 'दर'
+                    : fieldName === 'time period' ? 'अवधि' : fieldName;
+            return new Error(L(`Please enter a valid ${fieldName}`, `सही ${fieldHi} दर्ज करें`));
+        };
         if (value === null || value === undefined) {
-            throw new Error(`Please enter a valid ${fieldName}`);
+            throw invalid();
         }
         if (typeof value !== 'string' || !value.trim()) {
-            throw new Error(`Please enter a valid ${fieldName}`);
+            throw invalid();
         }
         const parsed = parseFloat(value.replace(/,/g, ''));
         if (Number.isNaN(parsed)) {
-            throw new Error(`Please enter a valid ${fieldName}`);
+            throw invalid();
         }
         return parsed;
+    }
+
+    // calc-core reports errors in English; localize the fixed strings for Hindi.
+    function localizeCalcError(message) {
+        if (uiLang !== 'hi' || !message) return message;
+        const map = {
+            'Please select a valid compounding frequency.': 'सही कंपाउंडिंग आवृत्ति चुनें।',
+            'Please select a compounding frequency.': 'कंपाउंडिंग आवृत्ति चुनें।',
+            'Result too large to calculate.': 'परिणाम बहुत बड़ा है, गणना नहीं हो सकती।',
+            'Please select a time unit.': 'अवधि की इकाई चुनें।',
+            'Please select an interest type.': 'ब्याज का प्रकार चुनें।',
+            'Please select a valid time unit.': 'सही अवधि इकाई चुनें।',
+            'Please enter valid, finite numbers.': 'सही संख्याएं दर्ज करें।',
+            'Negative values are not allowed.': 'ऋणात्मक मान नहीं चलेंगे।',
+            'Please enter valid values': 'सही मान दर्ज करें',
+            'Values are too large to calculate': 'मान बहुत बड़े हैं, गणना नहीं हो सकती',
+            'Please select a valid split mode': 'सही स्प्लिट मोड चुनें'
+        };
+        if (map[message]) return map[message];
+        const years = /^Time period is too long \(max (\d+) years\)\.$/.exec(message);
+        if (years) return `अवधि बहुत लंबी है (अधिकतम ${years[1]} साल)।`;
+        return message;
     }
 
     // Plain 2-decimal number, Indian grouping (renamed from formatINR, which a second
@@ -1301,7 +1364,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 type: interestType,
                 frequency
             });
-            if (calc.error) return { error: calc.error };
+            if (calc.error) return { error: localizeCalcError(calc.error) };
 
             const label = interestType === "simple" ? "Simple Interest" : "Compound Interest";
             return {
@@ -1802,9 +1865,13 @@ document.addEventListener('DOMContentLoaded', () => {
         rows.sort((a, b) => b.ts - a.ts);
 
         if (elements.historyCount) {
-            if (!total) elements.historyCount.textContent = 'No calculations yet';
-            else if (query) elements.historyCount.textContent = `${rows.length} of ${total} shown`;
-            else elements.historyCount.textContent = `${total} calculation${total === 1 ? '' : 's'}`;
+            if (!total) elements.historyCount.textContent = L('No calculations yet', 'अभी कोई गणना नहीं');
+            else if (query) elements.historyCount.textContent = L(
+                `${rows.length} of ${total} shown`,
+                `${total} में से ${rows.length} दिख रहे हैं`);
+            else elements.historyCount.textContent = L(
+                `${total} calculation${total === 1 ? '' : 's'}`,
+                `${total} ${total === 1 ? 'गणना' : 'गणनाएं'}`);
         }
         if (elements.clearHistory) elements.clearHistory.disabled = total === 0;
         elements.historySearchClear?.classList.toggle('hidden', !query);
@@ -1840,7 +1907,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `
                     <div class="history-item" data-id="${escapeHtml(String(item.id))}"
                          data-type="${historyTypeKey(item.type)}" role="button" tabindex="0"
-                         aria-label="Reuse ${escapeHtml(meta.label)} calculation">
+                         aria-label="${L(`Reuse ${meta.label} calculation`, `${meta.label} गणना दोबारा इस्तेमाल करें`)}">
                         <span class="history-item-icon"><i class="bi ${meta.icon}"></i></span>
                         <span class="history-item-body">
                             <span class="history-item-top">
@@ -1851,7 +1918,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             ${display.detail ? `<span class="history-item-sub">${escapeHtml(display.detail)}</span>` : ''}
                         </span>
                         <button type="button" class="history-item-delete" data-id="${escapeHtml(String(item.id))}"
-                                aria-label="Delete ${escapeHtml(meta.label)} calculation">
+                                aria-label="${L(`Delete ${meta.label} calculation`, `${meta.label} गणना हटाएं`)}">
                             <i class="bi bi-trash3"></i>
                         </button>
                     </div>
@@ -1901,8 +1968,20 @@ document.addEventListener('DOMContentLoaded', () => {
         Calculator: { icon: 'bi-grid-3x3-gap-fill', label: 'Calculator' }
     };
 
+    const HISTORY_TYPE_HI = {
+        Interest: 'ब्याज',
+        EMI: 'EMI',
+        Settlement: 'सेटलमेंट',
+        'Bill Split': 'बिल स्प्लिट',
+        Discount: 'छूट',
+        Comparison: 'तुलना',
+        Calculator: 'कैलकुलेटर'
+    };
+
     function historyTypeMeta(type) {
-        return HISTORY_TYPE_META[type] || { icon: 'bi-clock-history', label: type || 'Calculation' };
+        const meta = HISTORY_TYPE_META[type];
+        if (!meta) return { icon: 'bi-clock-history', label: type || L('Calculation', 'गणना') };
+        return { icon: meta.icon, label: L(meta.label, HISTORY_TYPE_HI[type] || meta.label) };
     }
 
     function historyTypeKey(type) {
@@ -1914,6 +1993,15 @@ document.addEventListener('DOMContentLoaded', () => {
         return Number.isFinite(n)
             ? '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 })
             : '';
+    }
+
+    function historyTimeUnit(unit) {
+        const map = {
+            Years: 'साल', Year: 'साल',
+            Months: 'महीने', Month: 'महीना',
+            Days: 'दिन', Day: 'दिन'
+        };
+        return uiLang === 'hi' && map[unit] ? map[unit] : unit;
     }
 
     function historyTimestamp(item) {
@@ -1928,36 +2016,44 @@ document.addEventListener('DOMContentLoaded', () => {
     function historyDisplay(item) {
         const d = item.data || {};
         const type = item.type || 'Calculation';
-        let value = String(d.summary || type);
+        let value = String(d.summary || historyTypeMeta(type).label);
         let detail = '';
 
         if (type === 'Interest') {
             if (d.total != null) value = historyInr(d.total);
             const bits = [];
             if (d.principal != null) bits.push(historyInr(d.principal));
-            if (d.rate != null) bits.push(`${d.rate}% p.a.`);
-            if (d.time != null) bits.push(`${d.time} ${d.timeUnit || ''}`.trim());
+            if (d.rate != null) bits.push(L(`${d.rate}% p.a.`, `${d.rate}% सालाना`));
+            if (d.time != null) bits.push(`${d.time} ${historyTimeUnit(d.timeUnit || '')}`.trim());
             detail = bits.join(' · ');
         } else if (type === 'EMI') {
             const bits = [];
             if (d.principal != null) bits.push(historyInr(d.principal));
-            if (d.rate != null) bits.push(`${d.rate}% p.a.`);
-            if (d.tenure != null) bits.push(`${d.tenure} ${d.tenureUnit === 'Years' ? 'years' : 'months'}`);
+            if (d.rate != null) bits.push(L(`${d.rate}% p.a.`, `${d.rate}% सालाना`));
+            if (d.tenure != null) bits.push(
+                d.tenureUnit === 'Years'
+                    ? L(`${d.tenure} years`, `${d.tenure} साल`)
+                    : L(`${d.tenure} months`, `${d.tenure} महीने`)
+            );
             detail = bits.join(' · ');
         } else if (type === 'Comparison') {
             const bits = [];
             if (d.principal != null) bits.push(historyInr(d.principal));
-            if (d.rate != null) bits.push(`${d.rate}% p.a.`);
-            if (d.time != null) bits.push(`${d.time} years`);
+            if (d.rate != null) bits.push(L(`${d.rate}% p.a.`, `${d.rate}% सालाना`));
+            if (d.time != null) bits.push(L(`${d.time} years`, `${d.time} साल`));
             detail = bits.join(' · ');
         } else if (type === 'Settlement') {
-            detail = `${d.mode === 'reverse' ? 'Reverse' : 'Forward'} · Collection ${historyInr(d.collection)}`;
+            detail = L(
+                `${d.mode === 'reverse' ? 'Reverse' : 'Forward'} · Collection ${historyInr(d.collection)}`,
+                `${d.mode === 'reverse' ? 'रिवर्स' : 'फॉरवर्ड'} · कलेक्शन ${historyInr(d.collection)}`);
         } else if (type === 'Bill Split') {
             if (Array.isArray(d.names) && d.names.length) {
                 detail = d.names.slice(0, 3).join(', ') + (d.names.length > 3 ? '…' : '');
             }
         } else if (type === 'Discount') {
-            if (d.discountAmt != null) detail = `You save ${historyInr(d.discountAmt)}`;
+            if (d.discountAmt != null) detail = L(
+                `You save ${historyInr(d.discountAmt)}`,
+                `आपकी बचत ${historyInr(d.discountAmt)}`);
         } else if (type === 'Calculator') {
             const summary = String(d.summary || '');
             const eq = summary.lastIndexOf(' = ');
@@ -1967,7 +2063,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
-        return { value: value || type, detail: detail || '' };
+        return { value: value || historyTypeMeta(type).label, detail: detail || '' };
     }
 
     function historyDayStart(ts) {
@@ -1977,22 +2073,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function historyDayLabel(ts) {
-        if (!ts) return 'Earlier';
+        if (!ts) return L('Earlier', 'पहले');
         const day = historyDayStart(ts);
         const today = historyDayStart(Date.now());
         const diff = Math.round((today - day) / 86400000);
-        if (diff === 0) return 'Today';
-        if (diff === 1) return 'Yesterday';
+        if (diff === 0) return L('Today', 'आज');
+        if (diff === 1) return L('Yesterday', 'कल');
         const d = new Date(day);
         const options = { weekday: 'short', day: 'numeric', month: 'short' };
         if (d.getFullYear() !== new Date(today).getFullYear()) options.year = 'numeric';
-        return d.toLocaleDateString('en-IN', options);
+        return d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', options);
     }
 
     function historyTimeLabel(ts) {
         if (!ts) return '';
         try {
-            return new Date(ts).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+            return new Date(ts).toLocaleTimeString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', { hour: 'numeric', minute: '2-digit' });
         } catch (e) {
             return '';
         }
@@ -2003,16 +2099,16 @@ document.addEventListener('DOMContentLoaded', () => {
             return `
                 <div class="history-empty">
                     <span class="history-empty-icon"><i class="bi bi-search"></i></span>
-                    <strong>No matches</strong>
-                    <p>Try a different name, amount or date.</p>
-                    <button type="button" class="history-empty-btn" data-hist-clear>Clear search</button>
+                    <strong>${L('No matches', 'कोई मेल नहीं')}</strong>
+                    <p>${L('Try a different name, amount or date.', 'दूसरा नाम, रकम या तारीख आज़माएं।')}</p>
+                    <button type="button" class="history-empty-btn" data-hist-clear>${L('Clear search', 'खोज मिटाएं')}</button>
                 </div>`;
         }
         return `
             <div class="history-empty">
                 <span class="history-empty-icon"><i class="bi bi-clock-history"></i></span>
-                <strong>Nothing here yet</strong>
-                <p>Your calculations will appear here. Tap any entry to reuse it.</p>
+                <strong>${L('Nothing here yet', 'अभी कुछ नहीं')}</strong>
+                <p>${L('Your calculations will appear here. Tap any entry to reuse it.', 'आपकी गणनाएं यहां दिखेंगी। किसी एंट्री पर टैप करके दोबारा इस्तेमाल करें।')}</p>
             </div>`;
     }
 
@@ -2054,7 +2150,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const cancelBtn = document.getElementById('modal-cancel');
             if (!overlay || !msg || !confirmBtn || !cancelBtn) { resolve(true); return; }
             msg.textContent = message;
-            confirmBtn.textContent = confirmLabel || 'Confirm';
+            confirmBtn.textContent = confirmLabel || L('Confirm', 'पक्का करें');
             overlay.classList.remove('hidden');
             const cleanup = () => { overlay.classList.add('hidden'); };
             confirmBtn.onclick = () => { cleanup(); resolve(true); };
@@ -2064,7 +2160,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     elements.clearHistory?.addEventListener('click', async () => {
-        const confirmed = await showConfirmModal('Clear all history?');
+        const confirmed = await showConfirmModal(L('Clear all history?', 'सारी हिस्ट्री हटाएं?'));
         if (confirmed) {
             appState.history = [];
             clearTimeout(_histTimer);
@@ -2176,7 +2272,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (appState.isDateMode) {
             const diff = calculateDateDiff();
             if (!diff || diff <= 0) {
-                elements.interestResult.innerHTML = '<p class="error">Please select a valid date range</p>';
+                elements.interestResult.innerHTML = `<p class="error">${L('Please select a valid date range', 'सही तारीख रेंज चुनें')}</p>`;
                 return;
             }
         }
@@ -2199,7 +2295,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 elements.interestSkeleton?.classList.add('hidden');
                 
                 if (data.error) {
-                    elements.interestResult.innerHTML = `<p class="error">${data.error}</p>`;
+                    elements.interestResult.innerHTML = `<p class="error">${localizeCalcError(data.error)}</p>`;
                     elements.resultActions?.classList.add('hidden');
                 } else {
                     elements.interestResult.innerHTML = data.result;
@@ -2438,13 +2534,13 @@ document.addEventListener('DOMContentLoaded', () => {
             elements.emiSkeleton?.classList.add('hidden');
             
             if (isNaN(principal) || isNaN(rate) || isNaN(tenure) || !Number.isFinite(principal) || !Number.isFinite(rate) || !Number.isFinite(tenure) || principal <= 0 || rate < 0 || tenure <= 0) {
-                elements.emiResult.innerHTML = '<p class="error">Please enter valid values</p>';
+                elements.emiResult.innerHTML = `<p class="error">${L('Please enter valid values', 'सही मान दर्ज करें')}</p>`;
                 return;
             }
             
             const calc = IC_CALC.emi(principal, rate, tenure);
             if (calc.error) {
-                elements.emiResult.innerHTML = `<p class="error">${escapeHtml(calc.error)}</p>`;
+                elements.emiResult.innerHTML = `<p class="error">${escapeHtml(localizeCalcError(calc.error))}</p>`;
                 elements.emiActions?.classList.add('hidden');
                 return;
             }
@@ -3449,12 +3545,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function generateSettlementPDF(mode) {
         if (typeof window.jspdf === 'undefined' && typeof jspdf === 'undefined') {
-            loadVendor('jspdf').then(() => generateSettlementPDF(mode)).catch(() => alert('PDF library could not be loaded.'));
+            loadVendor('jspdf').then(() => generateSettlementPDF(mode)).catch(() => alert(L('PDF library could not be loaded.', 'PDF लाइब्रेरी लोड नहीं हो सकी।')));
             return;
         }
 
         const data = getSettlementData(mode);
-        if (!data) { alert('No settlement result to export. Please enter values first.'); return; }
+        if (!data) { alert(L('No settlement result to export. Please enter values first.', 'एक्सपोर्ट के लिए कोई सेटलमेंट परिणाम नहीं। पहले मान भरें।')); return; }
 
         const jspdfLib = window.jspdf || jspdf;
         const { jsPDF } = jspdfLib;
@@ -3617,7 +3713,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function shareSettlement(mode) {
         const data = getSettlementData(mode);
-        if (!data) { alert('No settlement result to share. Please enter values first.'); return; }
+        if (!data) { alert(L('No settlement result to share. Please enter values first.', 'शेयर करने के लिए कोई सेटलमेंट परिणाम नहीं। पहले मान भरें।')); return; }
 
         const shareText = data.text || '';
         const shareData = { title: 'Settlement Summary', text: shareText, url: window.location.href };
@@ -3625,7 +3721,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (navigator.share) {
             navigator.share(shareData).catch(() => {});
         } else {
-            copyTextSecurely(shareText, 'Settlement summary copied');
+            copyTextSecurely(shareText, L('Settlement summary copied', 'सेटलमेंट सारांश कॉपी हो गया'));
         }
     }
 
@@ -3954,7 +4050,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // User dismissed the share sheet — nothing to do.
             }
         } else {
-            await copyTextSecurely(text, 'Copied to clipboard');
+            await copyTextSecurely(text, L('Copied to clipboard', 'क्लिपबोर्ड पर कॉपी हो गया'));
         }
     }
 
@@ -3974,7 +4070,7 @@ document.addEventListener('DOMContentLoaded', () => {
     
     function generatePDF(type) {
         if (typeof window.jspdf === 'undefined' && typeof jspdf === 'undefined') {
-            loadVendor('jspdf').then(() => generatePDF(type)).catch(() => alert('PDF library could not be loaded.'));
+            loadVendor('jspdf').then(() => generatePDF(type)).catch(() => alert(L('PDF library could not be loaded.', 'PDF लाइब्रेरी लोड नहीं हो सकी।')));
             return;
         }
         
@@ -4141,7 +4237,7 @@ document.addEventListener('DOMContentLoaded', () => {
         
         if (type === 'interest' && appState.currentResult) {
             const r = appState.currentResult;
-            if (!r.principal || !r.rate || !r.time) { alert('No calculation result. Please calculate first.'); return; }
+            if (!r.principal || !r.rate || !r.time) { alert(L('No calculation result. Please calculate first.', 'कोई गणना परिणाम नहीं। पहले गणना करें।')); return; }
             
             const timeConv = { 'Years': 1, 'Months': 1/12, 'Weeks': 1/52, 'Days': 1/365, 'Quarters': 0.25 };
             const tY = r.time * (timeConv[r.timeUnit] || 1);
@@ -4244,7 +4340,7 @@ document.addEventListener('DOMContentLoaded', () => {
             doc.text(`Principal: ${((r.principal / r.totalPayment) * 100).toFixed(1)}%`, 24, y + 7);
             doc.text(`Interest: ${((r.totalInterest / r.totalPayment) * 100).toFixed(1)}%`, 188, y + 7, { align: 'right' });
         } else {
-            alert('No calculation result available. Please calculate first.');
+            alert(L('No calculation result available. Please calculate first.', 'कोई गणना परिणाम उपलब्ध नहीं। पहले गणना करें।'));
             return;
         }
         
@@ -4728,6 +4824,15 @@ document.addEventListener('DOMContentLoaded', () => {
     let savedSelection = new Set();
     let savedLastFiltered = { saved: [], bill: [] };
 
+    // Khata / ledger state (separate encrypted vault key)
+    let ledgerBills = [];
+    let ledgerLoaded = false;
+    let ledgerFilter = 'all';
+    let ledgerQuery = '';
+    let ledgerSearchTimer = null;
+    let ledgerDraft = null;
+    let ledgerSaving = false;
+
     const SAVED_SORT_OPTIONS = ['newest', 'oldest', 'title', 'amount'];
     if (SAVED_SORT_OPTIONS.indexOf(savedSortMode) === -1) savedSortMode = 'newest';
 
@@ -4794,25 +4899,75 @@ document.addEventListener('DOMContentLoaded', () => {
         await vaultLoad();
     }
 
+    // ---------- khata / ledger persistence ----------
+
+    function ledgerCore() {
+        return window.ICLedgerCore || null;
+    }
+
+    function normalizeLedgerBill(raw) {
+        const core = ledgerCore();
+        return core ? core.normalizeBill(raw) : null;
+    }
+
+    function scheduleLedgerPersist() {
+        vaultSet('ledger', ledgerBills);
+    }
+
+    function persistLedgerNow() {
+        return vaultSetNow('ledger', ledgerBills);
+    }
+
+    function flushLedgerPersist() {
+        flushVault('ledger');
+    }
+
+    async function loadLedger() {
+        await vaultLoad();
+    }
+
     // ---------- toast ----------
+
+    function toastICon(message) {
+        return /could not|error|not available|wrong|locked|off\b|fail|too large|no |nothing/i.test(String(message || ''))
+            ? 'bi-exclamation-triangle-fill'
+            : 'bi-check2-circle';
+    }
+
+    function hideAppToast() {
+        const toast = savedEl('app-toast');
+        if (!toast) return;
+        toast.classList.remove('on');
+    }
 
     function showAppToast(message, actionLabel, action) {
         const toast = savedEl('app-toast');
         if (!toast) return;
-        toast.innerHTML = `<span>${escapeHtml(message)}</span>` +
-            (actionLabel ? `<button type="button">${escapeHtml(actionLabel)}</button>` : '');
+        const duration = actionLabel ? 5200 : 3000;
+        clearTimeout(savedToastTimer);
+        toast.classList.remove('on');
+        toast.innerHTML =
+            `<span class="toast-ico" aria-hidden="true"><i class="bi ${toastICon(message)}"></i></span>` +
+            `<span class="toast-msg">${escapeHtml(message)}</span>` +
+            (actionLabel ? `<button type="button" class="toast-act">${escapeHtml(actionLabel)}</button>` : '') +
+            `<button type="button" class="toast-x" aria-label="Dismiss"><i class="bi bi-x-lg"></i></button>` +
+            `<span class="toast-bar" aria-hidden="true" style="animation-duration:${duration}ms"></span>`;
+        // Restart the entrance animation even when a toast is already visible.
+        void toast.offsetWidth;
         toast.classList.add('on');
+
         if (actionLabel && action) {
-            const btn = toast.querySelector('button');
+            const btn = toast.querySelector('.toast-act');
             if (btn) {
                 btn.onclick = () => {
-                    toast.classList.remove('on');
+                    hideAppToast();
                     action();
                 };
             }
         }
-        clearTimeout(savedToastTimer);
-        savedToastTimer = setTimeout(() => toast.classList.remove('on'), actionLabel ? 5000 : 2400);
+        const close = toast.querySelector('.toast-x');
+        if (close) close.onclick = hideAppToast;
+        savedToastTimer = setTimeout(hideAppToast, duration);
     }
 
     // ---------- reminders (native local notifications) ----------
@@ -4861,7 +5016,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!granted) {
             if (!savedNotifWarned) {
                 savedNotifWarned = true;
-                showAppToast('Notifications are off — reminder saved, but no alert will show');
+                showAppToast(L('Notifications are off — reminder saved, but no alert will show',
+                    'नोटिफिकेशन बंद हैं — रिमाइंडर सेव है, लेकिन अलर्ट नहीं दिखेगा'));
             }
             return;
         }
@@ -4869,13 +5025,13 @@ document.addEventListener('DOMContentLoaded', () => {
             await ln.schedule({
                 notifications: [{
                     id: savedNotificationId(item.id),
-                    title: item.title || 'Saved calculation',
+                    title: item.title || L('Saved calculation', 'सेव कैलकुलेशन'),
                     body: `${formatExpression(item.expr)} = ${formatNumber(item.result)}`,
                     schedule: { at: when, allowWhileIdle: true }
                 }]
             });
         } catch (e) {
-            showAppToast('Could not schedule reminder');
+            showAppToast(L('Could not schedule reminder', 'रिमाइंडर शेड्यूल नहीं हो सका'));
         }
     }
 
@@ -4894,12 +5050,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 await navigator.share({ title: item.title, text });
                 return;
             }
-            if (await copyTextSecurely(text, 'Copied to clipboard')) return;
+            if (await copyTextSecurely(text, L('Copied to clipboard', 'क्लिपबोर्ड पर कॉपी हो गया'))) return;
             throw new Error('share unavailable');
         } catch (e) {
             const msg = String((e && e.message) || '');
             if (/abort|cancel/i.test(msg)) return;   // user closed the share sheet
-            showAppToast('Sharing not available');
+            showAppToast(L('Sharing not available', 'शेयर उपलब्ध नहीं है'));
         }
     }
 
@@ -4908,7 +5064,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function savedFormatDateTime(value) {
         const d = new Date(value);
         if (Number.isNaN(d.getTime())) return String(value || '');
-        return d.toLocaleString('en-IN', {
+        return d.toLocaleString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
             month: 'short', day: 'numeric', year: 'numeric',
             hour: 'numeric', minute: '2-digit'
         });
@@ -4917,7 +5073,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function savedFormatDate(value) {
         const d = new Date(value);
         if (Number.isNaN(d.getTime())) return String(value || '');
-        return d.toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' });
+        return d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', { month: 'short', day: 'numeric', year: 'numeric' });
     }
 
     function savedTagIcon(name) {
@@ -4949,8 +5105,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!vaultReadOnly) return '';
         return `<div class="vault-recovery" role="alert">
             <i class="bi bi-shield-exclamation"></i>
-            <div><b>Saved data is locked</b><small>We could not decrypt it. A backup copy is kept.</small></div>
-            <button type="button" data-vault-reset>Start fresh</button>
+            <div><b>${L('Saved data is locked', 'सेव डेटा लॉक है')}</b><small>${L('We could not decrypt it. A backup copy is kept.', 'हम इसे डिक्रिप्ट नहीं कर सके। बैकअप कॉपी रखी गई है।')}</small></div>
+            <button type="button" data-vault-reset>${L('Start fresh', 'नई शुरुआत')}</button>
         </div>`;
     }
 
@@ -4959,6 +5115,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function savedCardHtml(item, isBill) {
+        const tokens = savedQueryTokens();
         const reminderTime = item.reminder ? new Date(item.reminder).getTime() : NaN;
         const hasReminder = Number.isFinite(reminderTime);
         const late = hasReminder && !isBill && reminderTime < Date.now();
@@ -4968,25 +5125,25 @@ document.addEventListener('DOMContentLoaded', () => {
             ? `<span class="saved-chip${late ? ' late' : ''}"><i class="bi bi-bell-fill"></i>${escapeHtml(savedFormatDateTime(item.reminder))}</span>`
             : '';
         const folderChip = item.folder
-            ? `<span class="saved-chip folder"><i class="bi bi-folder-fill"></i>${escapeHtml(item.folder)}</span>`
+            ? `<span class="saved-chip folder"><i class="bi bi-folder-fill"></i>${savedHighlight(item.folder, tokens)}</span>`
             : '';
         const partyChip = item.party
-            ? `<span class="saved-chip party"><i class="bi bi-person-fill"></i>${escapeHtml(item.party)}</span>`
+            ? `<span class="saved-chip party"><i class="bi bi-person-fill"></i>${savedHighlight(item.party, tokens)}</span>`
             : '';
         const pinChip = pinned
-            ? `<span class="saved-chip pin"><i class="bi bi-pin-angle-fill"></i>Pinned</span>`
+            ? `<span class="saved-chip pin"><i class="bi bi-pin-angle-fill"></i>${L('Pinned', 'पिन किया')}</span>`
             : '';
         const tagChips = (item.tags || []).map(t =>
-            `<span class="saved-chip"><i class="bi ${savedTagIcon(t)}"></i>${escapeHtml(t)}</span>`
+            `<span class="saved-chip"><i class="bi ${savedTagIcon(t)}"></i>${savedHighlight(t, tokens)}</span>`
         ).join('');
         const actions = isBill
-            ? savedActionButton('edit', 'Edit', 'bi-pencil-fill') +
-              savedActionButton('back', 'Move back to Saved', 'bi-arrow-counterclockwise') +
-              savedActionButton('del', 'Delete', 'bi-trash3-fill')
-            : savedActionButton('pin', pinned ? 'Unpin' : 'Pin', pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle') +
-              savedActionButton('share', 'Share', 'bi-share-fill') +
-              savedActionButton('edit', 'Edit', 'bi-pencil-fill') +
-              savedActionButton('del', 'Delete', 'bi-trash3-fill');
+            ? savedActionButton('edit', L('Edit', 'बदलें'), 'bi-pencil-fill') +
+              savedActionButton('back', L('Move back to Saved', 'सेव में वापस'), 'bi-arrow-counterclockwise') +
+              savedActionButton('del', L('Delete', 'हटाएं'), 'bi-trash3-fill')
+            : savedActionButton('pin', pinned ? L('Unpin', 'अनपिन') : L('Pin', 'पिन'), pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle') +
+              savedActionButton('share', L('Share', 'शेयर'), 'bi-share-fill') +
+              savedActionButton('edit', L('Edit', 'बदलें'), 'bi-pencil-fill') +
+              savedActionButton('del', L('Delete', 'हटाएं'), 'bi-trash3-fill');
         const check = savedSelectMode
             ? `<span class="saved-check${selected ? ' on' : ''}" aria-hidden="true"><i class="bi bi-check-lg"></i></span>`
             : '';
@@ -4994,13 +5151,13 @@ document.addEventListener('DOMContentLoaded', () => {
         return `<article class="saved-item${isBill ? ' bill' : ''}${pinned ? ' pinned' : ''}${selected ? ' selected' : ''}${savedSelectMode ? ' selectable' : ''}" data-id="${Number(item.id)}">
             <div class="saved-acts">${actions}</div>
             ${check}
-            ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>Cleared · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
-            <h3>${escapeHtml(item.title)}</h3>
-            <p class="saved-expr">${escapeHtml(formatExpression(item.expr))}</p>
-            <div class="saved-result">= ${escapeHtml(formatNumber(item.result))}</div>
-            ${item.desc ? `<p class="saved-desc">${escapeHtml(item.desc)}</p>` : ''}
+            ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>${L('Cleared', 'क्लियर')} · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
+            <h3>${savedHighlight(item.title, tokens)}</h3>
+            <p class="saved-expr">${savedHighlight(formatExpression(item.expr), tokens)}</p>
+            <div class="saved-result">= ${savedHighlight(formatNumber(item.result), tokens)}</div>
+            ${item.desc ? `<p class="saved-desc">${savedHighlight(item.desc, tokens)}</p>` : ''}
             <div>${pinChip}${folderChip}${partyChip}${tagChips}${reminderChip}</div>
-            <small>Saved: ${escapeHtml(savedFormatDateTime(item.savedAt))}</small>
+            <small>${L('Saved:', 'सेव:')} ${escapeHtml(savedFormatDateTime(item.savedAt))}</small>
         </article>`;
     }
 
@@ -5022,6 +5179,42 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function savedQueryTokens() {
         return savedFilterQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    }
+
+    // Highlight every search token inside already-escaped-safe segments.
+    // Works on raw text, escapes each slice, so user input can never inject HTML.
+    function savedHighlight(value, tokens) {
+        const raw = String(value == null ? '' : value);
+        if (!tokens || !tokens.length) return escapeHtml(raw);
+        const lower = raw.toLowerCase();
+        const ranges = [];
+        tokens.forEach((token) => {
+            if (!token) return;
+            let from = 0;
+            while (from <= lower.length) {
+                const at = lower.indexOf(token, from);
+                if (at === -1) break;
+                ranges.push([at, Math.min(lower.length, at + token.length)]);
+                from = at + Math.max(1, token.length);
+            }
+        });
+        if (!ranges.length) return escapeHtml(raw);
+        ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        const merged = [];
+        ranges.forEach((range) => {
+            const last = merged[merged.length - 1];
+            if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+            else merged.push(range.slice());
+        });
+        let out = '';
+        let cursor = 0;
+        merged.forEach(([start, end]) => {
+            out += escapeHtml(raw.slice(cursor, start));
+            out += `<mark class="saved-hit">${escapeHtml(raw.slice(start, end))}</mark>`;
+            cursor = end;
+        });
+        out += escapeHtml(raw.slice(cursor));
+        return out;
     }
 
     function savedFiltersActive() {
@@ -5127,12 +5320,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function savedEmptyHtml(isBill, total) {
         if (!total) {
-            return `<div class="saved-empty">${isBill ? 'No cleared bills' : 'Nothing saved yet'}</div>`;
+            return `<div class="saved-empty">${isBill
+                ? L('No cleared bills', 'कोई क्लियर बिल नहीं')
+                : L('Nothing saved yet', 'अभी कुछ सेव नहीं')}</div>`;
         }
         if (savedFiltersActive()) {
-            return `<div class="saved-empty">No matches<button type="button" class="saved-clear-filters" data-saved-filter-clear>Clear filters</button></div>`;
+            return `<div class="saved-empty">${L('No matches', 'कोई मैच नहीं')}<button type="button" class="saved-clear-filters" data-saved-filter-clear>${L('Clear filters', 'फ़िल्टर हटाएं')}</button></div>`;
         }
-        return '<div class="saved-empty">No matches</div>';
+        return `<div class="saved-empty">${L('No matches', 'कोई मैच नहीं')}</div>`;
     }
 
     function clearSavedFilters() {
@@ -5189,7 +5384,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (savedStatus) {
             savedStatus.hidden = !active || saved.length === 0;
             savedStatus.textContent = active
-                ? `${filteredSaved.length} of ${saved.length} saved calculation${saved.length === 1 ? '' : 's'}`
+                ? L(`${filteredSaved.length} of ${saved.length} saved calculation${saved.length === 1 ? '' : 's'}`,
+                    `${saved.length} में से ${filteredSaved.length} सेव कैलकुलेशन`)
                 : '';
         }
 
@@ -5197,7 +5393,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (billStatus) {
             billStatus.hidden = !active || bill.length === 0;
             billStatus.textContent = active
-                ? `${filteredBill.length} of ${bill.length} paid bill${bill.length === 1 ? '' : 's'}`
+                ? L(`${filteredBill.length} of ${bill.length} paid bill${bill.length === 1 ? '' : 's'}`,
+                    `${bill.length} में से ${filteredBill.length} चुकता बिल`)
                 : '';
         }
 
@@ -5218,7 +5415,7 @@ document.addEventListener('DOMContentLoaded', () => {
         ['saved-select-toggle', 'bill-select-toggle'].forEach((id) => {
             const btn = savedEl(id);
             if (!btn) return;
-            btn.textContent = savedSelectMode ? 'Done' : 'Select';
+            btn.textContent = savedSelectMode ? L('Done', 'हो गया') : L('Select', 'चुनें');
             btn.setAttribute('aria-pressed', savedSelectMode ? 'true' : 'false');
         });
         if (!bar) return;
@@ -5228,19 +5425,21 @@ document.addEventListener('DOMContentLoaded', () => {
         const isBill = page === 'bill-page';
         const count = savedSelection.size;
         const countEl = savedEl('saved-bulk-count');
-        if (countEl) countEl.textContent = `${count} selected`;
+        if (countEl) countEl.textContent = L(`${count} selected`, `${count} ${count === 1 ? 'चुना गया' : 'चुने गए'}`);
 
         const allPinned = count > 0 &&
             savedSelectedItems().every(item => item.pinned === true);
         const actions = isBill
             ? [
-                ['restore', 'Move to Saved', 'bi-arrow-counterclockwise'],
-                ['delete', 'Delete', 'bi-trash3-fill']
+                ['restore', L('Move to Saved', 'सेव में भेजें'), 'bi-arrow-counterclockwise'],
+                ['export', L('Export CSV', 'CSV एक्सपोर्ट'), 'bi-download'],
+                ['delete', L('Delete', 'हटाएं'), 'bi-trash3-fill']
             ]
             : [
-                ['clear', 'Bill Clear', 'bi-check2-circle'],
-                ['pin', allPinned ? 'Unpin' : 'Pin', allPinned ? 'bi-pin-angle' : 'bi-pin-angle-fill'],
-                ['delete', 'Delete', 'bi-trash3-fill']
+                ['clear', L('Bill Clear', 'बिल क्लियर'), 'bi-check2-circle'],
+                ['pin', allPinned ? L('Unpin', 'अनपिन') : L('Pin', 'पिन'), allPinned ? 'bi-pin-angle' : 'bi-pin-angle-fill'],
+                ['export', L('Export CSV', 'CSV एक्सपोर्ट'), 'bi-download'],
+                ['delete', L('Delete', 'हटाएं'), 'bi-trash3-fill']
             ];
         const actionsEl = savedEl('saved-bulk-actions');
         if (actionsEl) {
@@ -5253,7 +5452,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const visible = isBill ? savedLastFiltered.bill : savedLastFiltered.saved;
         const allSelected = visible.length > 0 && visible.every(item => savedSelection.has(Number(item.id)));
         if (allBtn) {
-            allBtn.textContent = allSelected ? 'Clear all' : 'Select all';
+            allBtn.textContent = allSelected ? L('Clear all', 'सब हटाएं') : L('Select all', 'सब चुनें');
             allBtn.disabled = visible.length === 0;
         }
     }
@@ -5289,10 +5488,22 @@ document.addEventListener('DOMContentLoaded', () => {
         const selected = savedSelectedItems();
         if (!selected.length) return;
 
+        if (action === 'export') {
+            const isBill = activeSavedPageId() === 'bill-page';
+            const exported = await exportSavedCsv(isBill ? 'bill' : 'saved', selected, true);
+            if (exported) {
+                savedSelection.clear();
+                savedSelectMode = false;
+                renderSavedLists();
+            }
+            return;
+        }
+
         if (action === 'delete') {
             const ok = await showConfirmModal(
-                `Delete ${selected.length} selected calculation${selected.length === 1 ? '' : 's'}? You can undo right after deleting.`,
-                'Delete'
+                L(`Delete ${selected.length} selected calculation${selected.length === 1 ? '' : 's'}? You can undo right after deleting.`,
+                    `${selected.length} ${selected.length === 1 ? 'चुना कैलकुलेशन' : 'चुने कैलकुलेशन'} हटाएं? हटाने के तुरंत बाद अनडू कर सकते हैं।`),
+                L('Delete', 'हटाएं')
             );
             if (!ok) return;
             const before = savedItems.slice();
@@ -5303,17 +5514,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const saved = await persistSavedNow();
             if (!saved) {
                 savedItems = before;
-                showAppToast('Could not save securely');
+                showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
                 return;
             }
             savedSelection.clear();
             savedSelectMode = false;
             renderSavedLists();
-            showAppToast(`Deleted ${selected.length}`, 'Undo', async () => {
+            showAppToast(L(`Deleted ${selected.length}`, `${selected.length} हटाए गए`), L('Undo', 'अनडू'), async () => {
                 savedItems = before;
                 await persistSavedNow();
                 renderSavedLists();
-                showAppToast('Restored');
+                showAppToast(L('Restored', 'वापस आ गया'));
             });
             return;
         }
@@ -5346,16 +5557,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 item.clearedAt = clearedAt;
                 item.pinned = pinned;
             });
-            showAppToast('Could not save securely');
+            showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
             return;
         }
         savedSelection.clear();
         savedSelectMode = false;
         renderSavedLists();
-        const label = action === 'clear' ? 'Moved to Bill Clear'
-            : action === 'restore' ? 'Moved back to Saved'
-                : 'Pin updated';
-        showAppToast(label, 'Undo', async () => {
+        const label = action === 'clear' ? L('Moved to Bill Clear', 'बिल क्लियर में भेजा')
+            : action === 'restore' ? L('Moved back to Saved', 'सेव में वापस भेजा')
+                : L('Pin updated', 'पिन बदला');
+        showAppToast(label, L('Undo', 'अनडू'), async () => {
             snapshot.forEach(({ item, clearedAt, pinned }) => {
                 item.clearedAt = clearedAt;
                 item.pinned = pinned;
@@ -5364,7 +5575,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             await persistSavedNow();
             renderSavedLists();
-            showAppToast('Undone');
+            showAppToast(L('Undone', 'अनडू हो गया'));
         });
     }
 
@@ -5402,19 +5613,26 @@ document.addEventListener('DOMContentLoaded', () => {
         return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
     }
 
+    function buildCsvWithColumns(rows, columns, numericColumns) {
+        const list = Array.isArray(rows) ? rows : [];
+        const cols = Array.isArray(columns) ? columns : [];
+        const numeric = numericColumns instanceof Set ? numericColumns : new Set();
+        const lines = [cols.join(',')];
+        list.forEach((row) => {
+            lines.push(cols.map((column) =>
+                csvCell(row ? row[column] : '', numeric.has(column))
+            ).join(','));
+        });
+        return '\uFEFF' + lines.join('\r\n') + '\r\n';
+    }
+
     function buildCsv(rows) {
         const list = Array.isArray(rows) ? rows : [];
         const hasBill = list.some((row) =>
             row && Object.prototype.hasOwnProperty.call(row, 'cleared_at')
         );
         const columns = hasBill ? CSV_BILL_COLUMNS : CSV_SAVED_COLUMNS;
-        const lines = [columns.join(',')];
-        list.forEach((row) => {
-            lines.push(columns.map((column) =>
-                csvCell(row ? row[column] : '', CSV_NUMERIC_COLUMNS.has(column))
-            ).join(','));
-        });
-        return '\uFEFF' + lines.join('\r\n') + '\r\n';
+        return buildCsvWithColumns(list, columns, CSV_NUMERIC_COLUMNS);
     }
 
     // Test seam: the pure formatter is intentionally reachable from
@@ -5449,22 +5667,30 @@ document.addEventListener('DOMContentLoaded', () => {
     function updateExportPage() {
         const savedCount = savedSavedItems().length;
         const billCount = savedBillItems().length;
+        const ledgerCount = ledgerBills.length;
         const savedBtn = savedEl('export-saved-btn');
         const billBtn = savedEl('export-bill-btn');
+        const khataBtn = savedEl('export-khata-btn');
         const savedText = savedEl('export-saved-count');
         const billText = savedEl('export-bill-count');
+        const khataText = savedEl('export-khata-count');
         const lockNote = savedEl('export-lock-note');
-        const fmt = (n) => n ? `${n} item${n === 1 ? '' : 's'}` : 'Nothing to export';
+        const fmt = (n) => n
+            ? L(`${n} item${n === 1 ? '' : 's'}`, `${n} आइटम`)
+            : L('Nothing to export', 'एक्सपोर्ट के लिए कुछ नहीं');
+        const locked = L('Data locked', 'डेटा लॉक है');
         if (savedBtn) savedBtn.disabled = vaultReadOnly || savedCount === 0;
         if (billBtn) billBtn.disabled = vaultReadOnly || billCount === 0;
-        if (savedText) savedText.textContent = vaultReadOnly ? 'Data locked' : fmt(savedCount);
-        if (billText) billText.textContent = vaultReadOnly ? 'Data locked' : fmt(billCount);
+        if (khataBtn) khataBtn.disabled = vaultReadOnly || ledgerCount === 0;
+        if (savedText) savedText.textContent = vaultReadOnly ? locked : fmt(savedCount);
+        if (billText) billText.textContent = vaultReadOnly ? locked : fmt(billCount);
+        if (khataText) khataText.textContent = vaultReadOnly ? locked : fmt(ledgerCount);
         if (lockNote) lockNote.classList.toggle('hidden', !vaultReadOnly);
     }
 
     // Only remove export/backup files this app created; never touch
     // unrelated cache files.
-    const EXPORT_CACHE_RE = /^(?:(?:saved-calculations|bill-clear)_.*\.csv|interest-calculator-backup_.*\.icbackup)$/i;
+    const EXPORT_CACHE_RE = /^(?:(?:saved-calculations|saved-selected|bill-clear|khata-ledger)_.*\.csv|interest-calculator-backup_.*\.icbackup)$/i;
 
     async function sweepExportCache() {
         const cap = window.Capacitor;
@@ -5482,23 +5708,31 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (e) { /* cache may not exist yet */ }
     }
 
-    async function exportSavedCsv(kind) {
+    async function exportSavedCsv(kind, onlyList, selectedMode) {
         const isBill = kind === 'bill';
-        const list = (isBill ? savedBillItems() : savedSavedItems()).slice()
+        const base = Array.isArray(onlyList)
+            ? onlyList
+            : (isBill ? savedBillItems() : savedSavedItems());
+        const list = base.slice()
             .sort(isBill
                 ? (a, b) => (b.clearedAt || 0) - (a.clearedAt || 0)
                 : (a, b) => (b.savedAt || 0) - (a.savedAt || 0));
-        if (!list.length) return;
+        if (!list.length) return false;
 
         const confirmed = await showConfirmModal(
-            'CSV file is not encrypted. Anyone who gets this file can read it.',
-            'Export'
+            L('CSV file is not encrypted. Anyone who gets this file can read it.',
+                'CSV फाइल एन्क्रिप्टेड नहीं है। जिसके पास होगी वह पढ़ सकता है।'),
+            L('Export', 'एक्सपोर्ट')
         );
-        if (!confirmed) return;
+        if (!confirmed) return false;
 
         const csv = buildCsv(list.map((item) => savedCsvRow(item, isBill)));
-        const filename = csvFileName(isBill ? 'bill-clear' : 'saved-calculations');
-        const title = isBill ? 'Bill Clear' : 'Saved Calculations';
+        const filename = csvFileName(
+            isBill ? 'bill-clear' : selectedMode ? 'saved-selected' : 'saved-calculations'
+        );
+        const title = selectedMode
+            ? L(`${list.length} selected item${list.length === 1 ? '' : 's'}`, `${list.length} चुने आइटम`)
+            : isBill ? L('Bill Clear', 'बिल क्लियर') : L('Saved Calculations', 'सेव कैलकुलेशन');
         const cap = window.Capacitor;
         const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
         const share = cap && cap.Plugins && cap.Plugins.Share;
@@ -5514,8 +5748,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
                 written = true;
                 await share.share({ title, files: [result.uri] });
-                showAppToast('CSV shared');
-                return;
+                showAppToast(L('CSV shared', 'CSV शेयर हो गई'));
+                return true;
             }
 
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -5527,10 +5761,12 @@ document.addEventListener('DOMContentLoaded', () => {
             link.click();
             link.remove();
             setTimeout(() => URL.revokeObjectURL(url), 1500);
-            showAppToast('CSV downloaded');
+            showAppToast(L('CSV downloaded', 'CSV डाउनलोड हो गई'));
+            return true;
         } catch (e) {
             const msg = String((e && e.message) || '');
-            if (!/abort|cancel/i.test(msg)) showAppToast('Could not export CSV');
+            if (!/abort|cancel/i.test(msg)) showAppToast(L('Could not export CSV', 'CSV एक्सपोर्ट नहीं हो सकी'));
+            return false;
         } finally {
             if (written) {
                 try { await fs.deleteFile({ path: filename, directory: 'CACHE' }); } catch (e) {}
@@ -5540,21 +5776,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function confirmVaultReset() {
         const ok = await showConfirmModal(
-            'Saved data could not be decrypted. Start fresh and delete the unreadable data? This cannot be undone.',
-            'Start fresh'
+            L('Saved data could not be decrypted. Start fresh and delete the unreadable data? This cannot be undone.',
+                'सेव डेटा डिक्रिप्ट नहीं हो सका। नई शुरुआत करके अनपढ़ डेटा हटाएं? इसे वापस नहीं लाया जा सकता।'),
+            L('Start fresh', 'नई शुरुआत')
         );
         if (ok) await vaultStartFresh();
     }
 
     async function confirmEraseAll() {
         const first = await showConfirmModal(
-            'Erase all saved calculations, bills, history, results and the encryption key? This cannot be undone.',
-            'Continue'
+            L('Erase all saved calculations, bills, history, results and the encryption key? This cannot be undone.',
+                'सारे सेव कैलकुलेशन, बिल, हिस्ट्री, रिजल्ट और एन्क्रिप्शन key मिटाएं? इसे वापस नहीं लाया जा सकता।'),
+            L('Continue', 'जारी रखें')
         );
         if (!first) return;
         const second = await showConfirmModal(
-            'Last chance — every saved item and the key will be permanently deleted.',
-            'Erase everything'
+            L('Last chance — every saved item and the key will be permanently deleted.',
+                'आखिरी मौका — हर सेव आइटम और key हमेशा के लिए मिट जाएंगे।'),
+            L('Erase everything', 'सब कुछ मिटाएं')
         );
         if (second) await vaultWipe();
     }
@@ -5592,8 +5831,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (row) row.classList.toggle('disabled', !appLockEnabled);
         if (hint) {
             hint.textContent = appLockEnabled
-                ? 'Also locks when the screen turns off'
-                : 'Turn on App Lock first';
+                ? L('Also locks when the screen turns off', 'स्क्रीन बंद होने पर भी लॉक होगा')
+                : L('Turn on App Lock first', 'पहले ऐप लॉक चालू करें');
         }
     }
 
@@ -5620,13 +5859,13 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 throw new Error('Clipboard unavailable');
             }
-            showAppToast(successMessage || 'Copied to clipboard');
+            showAppToast(successMessage || L('Copied to clipboard', 'क्लिपबोर्ड पर कॉपी हो गया'));
             return true;
         } catch (e) {
             copiedClipboardText = '';
             clearTimeout(copiedClipboardTimer);
             copiedClipboardTimer = null;
-            showAppToast('Could not copy to clipboard');
+            showAppToast(L('Could not copy to clipboard', 'क्लिपबोर्ड पर कॉपी नहीं हो सका'));
             return false;
         }
     }
@@ -5688,9 +5927,11 @@ document.addEventListener('DOMContentLoaded', () => {
         setToggleRow('privacy-screen-row', on);
         const applied = await applyPrivacyScreen(on);
         if (!applied) {
-            showAppToast('Privacy screen needs the Android app');
+            showAppToast(L('Privacy screen needs the Android app', 'प्राइवेसी स्क्रीन के लिए Android ऐप चाहिए'));
         } else {
-            showAppToast(on ? 'Privacy screen on' : 'Privacy screen off');
+            showAppToast(on
+                ? L('Privacy screen on', 'प्राइवेसी स्क्रीन चालू')
+                : L('Privacy screen off', 'प्राइवेसी स्क्रीन बंद'));
         }
     }
 
@@ -5702,9 +5943,12 @@ document.addEventListener('DOMContentLoaded', () => {
         savedEl('app-lock-disable')?.classList.add('hidden');
         const savedList = savedEl('saved-list');
         const billList = savedEl('bill-list');
+        const khataList = savedEl('khata-list');
         if (savedList) savedList.innerHTML = '';
         if (billList) billList.innerHTML = '';
+        if (khataList) khataList.innerHTML = '';
         if (elements.historyList) elements.historyList.innerHTML = '';
+        closeLedgerSheet();
         clearCopiedClipboard();
         requestAppUnlock();
     }
@@ -5735,39 +5979,42 @@ document.addEventListener('DOMContentLoaded', () => {
         let info = null;
         try { info = await plugin.checkBiometry(); } catch (e) { info = null; }
         if (!info || !info.deviceIsSecure) {
-            if (msg) msg.textContent = 'No screen lock is set. Add a PIN, pattern or fingerprint in Android settings, then try again.';
+            if (msg) msg.textContent = L('No screen lock is set. Add a PIN, pattern or fingerprint in Android settings, then try again.',
+                'कोई स्क्रीन लॉक सेट नहीं है। Android सेटिंग्स में PIN, पैटर्न या फिंगरप्रिंट जोड़ें, फिर कोशिश करें।');
             savedEl('app-lock-disable')?.classList.remove('hidden');
             return;
         }
-        if (msg) msg.textContent = 'Unlock to view your saved data.';
+        if (msg) msg.textContent = L('Unlock to view your saved data.', 'सेव डेटा देखने के लिए अनलॉक करें।');
         try {
             await plugin.internalAuthenticate({
-                reason: 'Unlock Interest Calculator',
-                androidTitle: 'Unlock Interest Calculator',
-                androidSubtitle: 'Use your fingerprint, face or screen lock',
-                cancelTitle: 'Cancel',
+                reason: L('Unlock Interest Calculator', 'इंटरेस्ट कैलकुलेटर अनलॉक करें'),
+                androidTitle: L('Unlock Interest Calculator', 'इंटरेस्ट कैलकुलेटर अनलॉक करें'),
+                androidSubtitle: L('Use your fingerprint, face or screen lock', 'फिंगरप्रिंट, चेहरा या स्क्रीन लॉक इस्तेमाल करें'),
+                cancelTitle: L('Cancel', 'रद्द करें'),
                 allowDeviceCredential: true,
                 androidBiometryStrength: 1,
                 androidConfirmationRequired: false
             });
             unlockApp();
         } catch (e) {
-            if (msg) msg.textContent = 'Authentication failed. Tap Unlock to try again.';
+            if (msg) msg.textContent = L('Authentication failed. Tap Unlock to try again.',
+                'ऑथेंटिकेशन नहीं हो सका। दोबारा कोशिश के लिए अनलॉक दबाएं।');
         }
     }
 
     async function toggleAppLock() {
         if (appLockEnabled) {
             const ok = await showConfirmModal(
-                'Turn off App Lock? The app will open without fingerprint or PIN.',
-                'Turn off'
+                L('Turn off App Lock? The app will open without fingerprint or PIN.',
+                    'ऐप लॉक बंद करें? ऐप बिना फिंगरप्रिंट या PIN के खुलेगा।'),
+                L('Turn off', 'बंद करें')
             );
             if (!ok) return;
             appLockEnabled = false;
             try { localStorage.setItem(APP_LOCK_KEY, '0'); } catch (e) {}
             setToggleRow('app-lock-row', false);
             updateAutoLockUi();
-            showAppToast('App Lock off');
+            showAppToast(L('App Lock off', 'ऐप लॉक बंद'));
             return;
         }
 
@@ -5777,14 +6024,14 @@ document.addEventListener('DOMContentLoaded', () => {
             try { info = await plugin.checkBiometry(); } catch (e) { info = null; }
         }
         if (!plugin || !info || !info.deviceIsSecure) {
-            showAppToast('Set a PIN, pattern or fingerprint first');
+            showAppToast(L('Set a PIN, pattern or fingerprint first', 'पहले PIN, पैटर्न या फिंगरप्रिंट सेट करें'));
             return;
         }
         appLockEnabled = true;
         try { localStorage.setItem(APP_LOCK_KEY, '1'); } catch (e) {}
         setToggleRow('app-lock-row', true);
         updateAutoLockUi();
-        showAppToast('App Lock on');
+        showAppToast(L('App Lock on', 'ऐप लॉक चालू'));
     }
 
     function initSecurityFeatures() {
@@ -5809,7 +6056,7 @@ document.addEventListener('DOMContentLoaded', () => {
             setToggleRow('app-lock-row', false);
             updateAutoLockUi();
             unlockApp();
-            showAppToast('App Lock off');
+            showAppToast(L('App Lock off', 'ऐप लॉक बंद'));
         });
         updateAutoLockUi();
         savedEl('auto-lock-select')?.addEventListener('change', (e) => {
@@ -5817,8 +6064,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (AUTO_LOCK_VALUES.indexOf(value) === -1) return;
             try { localStorage.setItem(AUTO_LOCK_KEY, String(value)); } catch (err) {}
             showAppToast(value === 0
-                ? 'App will lock immediately when hidden'
-                : `Auto-lock after ${value === 30000 ? '30 seconds' : value === 60000 ? '1 minute' : '5 minutes'}`);
+                ? L('App will lock immediately when hidden', 'ऐप छिपते ही तुरंत लॉक होगा')
+                : L(`Auto-lock after ${value === 30000 ? '30 seconds' : value === 60000 ? '1 minute' : '5 minutes'}`,
+                    `${value === 30000 ? '30 सेकंड' : value === 60000 ? '1 मिनट' : '5 मिनट'} बाद लॉक`));
         });
 
         savedEl('open-export-page')?.addEventListener('click', () => {
@@ -5893,7 +6141,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderSavedFilterPanels() {
         const activeCount = savedFilterTags.size + savedFilterFolders.size;
         const clearChip = activeCount
-            ? '<button type="button" class="saved-tag saved-tag-clear" data-saved-filter-clear aria-label="Clear all filters"><i class="bi bi-x-circle"></i>Clear</button>'
+            ? `<button type="button" class="saved-tag saved-tag-clear" data-saved-filter-clear aria-label="${L('Clear all filters', 'सभी फ़िल्टर हटाएं')}"><i class="bi bi-x-circle"></i>${L('Clear', 'साफ करें')}</button>`
             : '';
         const tagHtml = SAVED_TAGS.map(([name, icon]) => {
             const on = savedFilterTags.has(name);
@@ -5901,12 +6149,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }).join('');
         const folders = savedKnownFolders();
         const folderHtml = folders.length
-            ? '<span class="saved-fpanel-label">Folders</span>' + folders.map((folder) => {
+            ? `<span class="saved-fpanel-label">${L('Folders', 'फोल्डर')}</span>` + folders.map((folder) => {
                 const on = savedFilterFolders.has(folder);
                 return `<button type="button" class="saved-tag${on ? ' on' : ''}" data-saved-folder-filter="${escapeHtml(folder)}" aria-pressed="${on ? 'true' : 'false'}"><i class="bi bi-folder-fill"></i>${escapeHtml(folder)}</button>`;
             }).join('')
             : '';
-        const html = clearChip + '<span class="saved-fpanel-label">Tags</span>' + tagHtml + folderHtml;
+        const html = clearChip + `<span class="saved-fpanel-label">${L('Tags', 'टैग')}</span>` + tagHtml + folderHtml;
 
         ['saved-filter-panel', 'bill-filter-panel'].forEach(id => {
             const panel = savedEl(id);
@@ -5923,8 +6171,12 @@ document.addEventListener('DOMContentLoaded', () => {
         ['saved-filter-toggle', 'bill-filter-toggle'].forEach(id => {
             const btn = savedEl(id);
             if (!btn) return;
-            const baseLabel = id === 'bill-filter-toggle' ? 'Filter bills by tag or folder' : 'Filter by tag or folder';
-            btn.setAttribute('aria-label', activeCount ? `${baseLabel} (${activeCount} selected)` : baseLabel);
+            const baseLabel = id === 'bill-filter-toggle'
+                ? L('Filter bills by tag or folder', 'बिल को टैग या फोल्डर से फ़िल्टर करें')
+                : L('Filter by tag or folder', 'टैग या फोल्डर से फ़िल्टर करें');
+            btn.setAttribute('aria-label', activeCount
+                ? L(`${baseLabel} (${activeCount} selected)`, `${baseLabel} (${activeCount} चुने)`)
+                : baseLabel);
         });
     }
 
@@ -5935,8 +6187,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function syncSavedBodyLock() {
-        const sheetOpen = !!(savedEl('saved-sheet-overlay') && !savedEl('saved-sheet-overlay').classList.contains('hidden'));
-        document.body.classList.toggle('saved-locked', isSavedPageOpen() || sheetOpen);
+        const sheetOpen = ['saved-sheet-overlay', 'ledger-sheet-overlay', 'help-sheet-overlay']
+            .some((id) => {
+                const el = savedEl(id);
+                return !!(el && !el.classList.contains('hidden'));
+            });
+        const tourOpen = !!savedEl('app-tour') && !savedEl('app-tour').classList.contains('hidden');
+        document.body.classList.toggle('saved-locked', isSavedPageOpen() || sheetOpen || tourOpen);
     }
 
     function openSavedPage(pageId) {
@@ -5951,6 +6208,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (page) page.classList.remove('hidden');
         savedEl('settings-panel')?.classList.add('hidden');
         renderSavedLists();
+        if (pageId === 'khata-page') renderLedger();
         if (pageId === 'backup-page') updateBackupPage();
         syncSavedBodyLock();
     }
@@ -6007,7 +6265,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const titleField = savedEl('saved-title-field');
         const foot = savedEl('saved-sheet-foot');
 
-        if (titleEl) titleEl.textContent = isEdit ? 'Edit Calculation' : 'Save Calculation';
+        if (titleEl) titleEl.textContent = isEdit
+            ? L('Edit Calculation', 'कैलकुलेशन बदलें')
+            : L('Save Calculation', 'कैलकुलेशन सेव करें');
         if (preview) preview.classList.toggle('hidden', isEdit);
         if (exprField) exprField.classList.toggle('hidden', !isEdit);
         if (note) note.classList.toggle('hidden', isEdit);
@@ -6038,10 +6298,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (isEdit) {
                 const isBill = item.clearedAt != null;
                 foot.innerHTML =
-                    `<button type="button" class="saved-btn danger" id="saved-delete-btn">Delete</button>` +
-                    `<button type="button" class="saved-btn soft saved-icon-btn" id="saved-dup-btn" aria-label="Duplicate" title="Duplicate"><i class="bi bi-files"></i></button>` +
-                    `<button type="button" class="saved-btn green" id="saved-toggle-btn">${isBill ? 'Move to Saved' : 'Bill Clear'}</button>` +
-                    `<button type="button" class="saved-btn primary" id="saved-update-btn">Update</button>`;
+                    `<button type="button" class="saved-btn danger" id="saved-delete-btn">${L('Delete', 'हटाएं')}</button>` +
+                    `<button type="button" class="saved-btn soft saved-icon-btn" id="saved-dup-btn" aria-label="${L('Duplicate', 'कॉपी बनाएं')}" title="${L('Duplicate', 'कॉपी बनाएं')}"><i class="bi bi-files"></i></button>` +
+                    `<button type="button" class="saved-btn green" id="saved-toggle-btn">${isBill ? L('Move to Saved', 'सेव में भेजें') : L('Bill Clear', 'बिल क्लियर')}</button>` +
+                    `<button type="button" class="saved-btn primary" id="saved-update-btn">${L('Update', 'अपडेट करें')}</button>`;
                 const delBtn = savedEl('saved-delete-btn');
                 const dupBtn = savedEl('saved-dup-btn');
                 const toggleBtn = savedEl('saved-toggle-btn');
@@ -6053,8 +6313,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateSavedLiveResult();
             } else {
                 foot.innerHTML =
-                    `<button type="button" class="saved-btn soft" id="saved-cancel-btn">Cancel</button>` +
-                    `<button type="button" class="saved-btn primary grow" id="saved-save-btn"><i class="bi bi-shield-lock-fill"></i>Save Securely</button>`;
+                    `<button type="button" class="saved-btn soft" id="saved-cancel-btn">${L('Cancel', 'रद्द')}</button>` +
+                    `<button type="button" class="saved-btn primary grow" id="saved-save-btn"><i class="bi bi-shield-lock-fill"></i>${L('Save Securely', 'सुरक्षित सेव करें')}</button>`;
                 const cancelBtn = savedEl('saved-cancel-btn');
                 const saveBtn = savedEl('saved-save-btn');
                 if (cancelBtn) cancelBtn.onclick = closeSavedSheet;
@@ -6096,7 +6356,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let ok = false;
         if (!raw) {
             live.classList.add('bad');
-            live.textContent = 'Enter an expression';
+            live.textContent = L('Enter an expression', 'एक्सप्रेशन डालें');
         } else {
             try {
                 const value = evaluateExpression(raw);
@@ -6106,8 +6366,8 @@ document.addEventListener('DOMContentLoaded', () => {
             } catch (err) {
                 live.classList.add('bad');
                 live.textContent = /divide by zero/i.test(err.message)
-                    ? 'Cannot divide by zero'
-                    : 'Invalid expression';
+                    ? L('Cannot divide by zero', 'शून्य से भाग नहीं हो सकता')
+                    : L('Invalid expression', 'गलत एक्सप्रेशन');
             }
         }
         if (updateBtn) updateBtn.disabled = !ok;
@@ -6138,7 +6398,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function commitSavedSheet(toggleBill) {
         if (!savedForm) return;
         if (vaultReadOnly) {
-            showAppToast('Saved data is locked — start fresh first');
+            showAppToast(L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
             return;
         }
         if (!validateSavedTitle()) return;
@@ -6177,14 +6437,14 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!saved) {
                 const index = savedItems.indexOf(item);
                 if (index !== -1) savedItems.splice(index, 1);
-                showAppToast('Could not save securely');
+                showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
                 return;
             }
             closeSavedSheet();
             renderSavedLists();
             savedPillSuppressed = true;
             hideSavePill();
-            showAppToast('Saved securely');
+            showAppToast(L('Saved securely', 'सुरक्षित सेव हो गया'));
             syncSavedNotification(item);
             return;
         }
@@ -6222,21 +6482,25 @@ document.addEventListener('DOMContentLoaded', () => {
         const saved = await persistSavedNow();
         if (!saved) {
             Object.assign(item, before);
-            showAppToast('Could not save securely');
+            showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
             return;
         }
         closeSavedSheet();
         renderSavedLists();
         if (toggleBill) {
-            showAppToast(item.clearedAt != null ? 'Moved to Bill Clear' : 'Moved to Saved Calculations');
+            showAppToast(item.clearedAt != null
+                ? L('Moved to Bill Clear', 'बिल क्लियर में भेजा')
+                : L('Moved to Saved Calculations', 'सेव कैलकुलेशन में भेजा'));
         } else {
-            showAppToast('Updated');
+            showAppToast(L('Updated', 'अपडेट हो गया'));
         }
         syncSavedNotification(item);
     }
 
     function confirmDeleteSaved(item) {
-        showConfirmModal('Delete this calculation? You can undo right after deleting.').then((confirmed) => {
+        showConfirmModal(L('Delete this calculation? You can undo right after deleting.',
+            'यह कैलकुलेशन हटाएं? हटाने के तुरंत बाद अनडू कर सकते हैं।'),
+            L('Delete', 'हटाएं')).then((confirmed) => {
             if (!confirmed) return;
             const index = savedItems.indexOf(item);
             if (index === -1) return;
@@ -6245,13 +6509,13 @@ document.addEventListener('DOMContentLoaded', () => {
             cancelSavedNotification(item);
             scheduleSavedPersist();
             renderSavedLists();
-            showAppToast('Deleted', 'Undo', () => {
+            showAppToast(L('Deleted', 'हटाया गया'), L('Undo', 'अनडू'), () => {
                 if (savedItems.indexOf(item) !== -1) return;
                 const restoreAt = Math.min(index, savedItems.length);
                 savedItems.splice(restoreAt, 0, item);
                 scheduleSavedPersist();
                 renderSavedLists();
-                showAppToast('Restored');
+                showAppToast(L('Restored', 'वापस आ गया'));
                 syncSavedNotification(item);
             });
         });
@@ -6262,7 +6526,7 @@ document.addEventListener('DOMContentLoaded', () => {
         item.updatedAt = Date.now();
         scheduleSavedPersist();
         renderSavedLists();
-        showAppToast('Moved back to Saved Calculations');
+        showAppToast(L('Moved back to Saved Calculations', 'सेव कैलकुलेशन में वापस भेजा'));
         syncSavedNotification(item);
     }
 
@@ -6273,21 +6537,23 @@ document.addEventListener('DOMContentLoaded', () => {
         const saved = await persistSavedNow();
         if (!saved) {
             item.pinned = !next;
-            showAppToast('Could not save securely');
+            showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
             return;
         }
         renderSavedLists();
-        showAppToast(next ? 'Pinned to top' : 'Unpinned');
+        showAppToast(next
+            ? L('Pinned to top', 'ऊपर पिन किया')
+            : L('Unpinned', 'अनपिन किया'));
     }
 
     async function duplicateSavedItem(item) {
         if (vaultReadOnly) {
-            showAppToast('Saved data is locked — start fresh first');
+            showAppToast(L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
             return;
         }
         const copy = normalizeSavedItem({
             id: nextSavedId(),
-            title: `${item.title || 'Calculation'} (copy)`.slice(0, 80),
+            title: `${item.title || L('Calculation', 'कैलकुलेशन')} ${L('(copy)', '(कॉपी)')}`.slice(0, 80),
             expr: item.expr,
             result: item.result,
             desc: item.desc,
@@ -6306,18 +6572,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!saved) {
             const index = savedItems.indexOf(copy);
             if (index !== -1) savedItems.splice(index, 1);
-            showAppToast('Could not save securely');
+            showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
             return;
         }
         closeSavedSheet();
         renderSavedLists();
-        showAppToast('Duplicated', 'Undo', async () => {
+        showAppToast(L('Duplicated', 'कॉपी बन गई'), L('Undo', 'अनडू'), async () => {
             const index = savedItems.indexOf(copy);
             if (index === -1) return;
             savedItems.splice(index, 1);
             await persistSavedNow();
             renderSavedLists();
-            showAppToast('Undone');
+            showAppToast(L('Undone', 'अनडू हो गया'));
         });
     }
 
@@ -6353,6 +6619,21 @@ document.addEventListener('DOMContentLoaded', () => {
             savedEl('modal-cancel')?.click();
             return true;
         }
+        const tour = savedEl('app-tour');
+        if (tour && !tour.classList.contains('hidden')) {
+            endTour();
+            return true;
+        }
+        const help = savedEl('help-sheet-overlay');
+        if (help && !help.classList.contains('hidden')) {
+            closeHelpSheet();
+            return true;
+        }
+        const ledgerSheet = savedEl('ledger-sheet-overlay');
+        if (ledgerSheet && !ledgerSheet.classList.contains('hidden')) {
+            closeLedgerSheet();
+            return true;
+        }
         const sheet = savedEl('saved-sheet-overlay');
         if (sheet && !sheet.classList.contains('hidden')) {
             closeSavedSheet();
@@ -6372,9 +6653,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function isSavedUiBlocking() {
         const sheet = savedEl('saved-sheet-overlay');
+        const ledgerSheet = savedEl('ledger-sheet-overlay');
+        const helpSheet = savedEl('help-sheet-overlay');
+        const tour = savedEl('app-tour');
         const modal = savedEl('custom-modal-overlay');
         const panel = savedEl('settings-panel');
         return (sheet && !sheet.classList.contains('hidden')) ||
+            (ledgerSheet && !ledgerSheet.classList.contains('hidden')) ||
+            (helpSheet && !helpSheet.classList.contains('hidden')) ||
+            (tour && !tour.classList.contains('hidden')) ||
             isSavedPageOpen() ||
             (modal && !modal.classList.contains('hidden')) ||
             (panel && !panel.classList.contains('hidden'));
@@ -6387,6 +6674,21 @@ document.addEventListener('DOMContentLoaded', () => {
             const modal = savedEl('custom-modal-overlay');
             if (modal && !modal.classList.contains('hidden')) {
                 savedEl('modal-cancel')?.click();
+                return;
+            }
+            const tour = savedEl('app-tour');
+            if (tour && !tour.classList.contains('hidden')) {
+                endTour();
+                return;
+            }
+            const help = savedEl('help-sheet-overlay');
+            if (help && !help.classList.contains('hidden')) {
+                closeHelpSheet();
+                return;
+            }
+            const ledgerSheet = savedEl('ledger-sheet-overlay');
+            if (ledgerSheet && !ledgerSheet.classList.contains('hidden')) {
+                closeLedgerSheet();
                 return;
             }
             const sheet = savedEl('saved-sheet-overlay');
@@ -6607,13 +6909,1402 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Flush encrypted writes when the app is backgrounded
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden) flushSavedPersist();
+            if (document.hidden) flushVault();
         });
-        window.addEventListener('pagehide', flushSavedPersist);
+        window.addEventListener('pagehide', flushVault);
 
         initSavedBackButton();
         loadSavedItems().then(() => {
             maybeShowBackupReminder();
+        });
+    }
+
+    // ============================================================
+    // Language, per-calculator help and first-run tour
+    // ============================================================
+
+    const UI_HI = {
+        'Calculator': 'कैलकुलेटर',
+        'History': 'हिस्ट्री',
+        'No calculations yet': 'अभी कोई गणना नहीं',
+        'Search history': 'हिस्ट्री खोजें',
+        'Tap an entry to reuse it': 'किसी एंट्री पर टैप करके दोबारा इस्तेमाल करें',
+        'Clear all history': 'सारी हिस्ट्री हटाएं',
+        'Nothing here yet': 'अभी कुछ नहीं',
+        'Your calculations will appear here. Tap any entry to reuse it.': 'आपकी गणनाएं यहां दिखेंगी। किसी एंट्री पर टैप करके दोबारा इस्तेमाल करें।',
+        'No matches': 'कोई मेल नहीं',
+        'Try a different name, amount or date.': 'दूसरा नाम, रकम या तारीख आज़माएं।',
+        'Clear search': 'खोज मिटाएं',
+        'Saved Calculations': 'सेव कैलकुलेशन',
+        'View, edit, share & delete': 'देखें, बदलें, शेयर करें और हटाएं',
+        'Khata / Ledger': 'खाता / लेजर',
+        'Udhaar, payments & reminders': 'उधार, भुगतान और रिमाइंडर',
+        'Bill Clear': 'बिल क्लियर',
+        'Paid & cleared bills': 'चुकता और क्लियर बिल',
+        'Export Data': 'डेटा एक्सपोर्ट',
+        'CSV for Excel & Sheets': 'Excel और Sheets के लिए CSV',
+        'Backup & Restore': 'बैकअप और रिस्टोर',
+        'Never backed up': 'अभी बैकअप नहीं',
+        'Erase all saved data': 'सारा सेव डेटा मिटाएं',
+        'Saved, bills, history & key': 'सेव, बिल, हिस्ट्री और चाबी',
+        'Privacy': 'प्राइवेसी',
+        'Privacy screen': 'प्राइवेसी स्क्रीन',
+        'Block screenshots & Recents preview': 'स्क्रीनशॉट और Recents प्रीव्यू ब्लॉक करें',
+        'App Lock': 'ऐप लॉक',
+        'App Locked': 'ऐप लॉक है',
+        'Unlock': 'अनलॉक करें',
+        'Turn off App Lock': 'ऐप लॉक बंद करें',
+        'Unlock to view your saved data.': 'सेव डेटा देखने के लिए अनलॉक करें।',
+        'Biometric or device PIN on start': 'शुरू में बायोमेट्रिक या डिवाइस PIN',
+        'Auto-lock after': 'ऑटो-लॉक समय',
+        'Also locks when the screen turns off': 'स्क्रीन बंद होने पर भी लॉक होगा',
+        'Turn on App Lock first': 'पहले ऐप लॉक चालू करें',
+        'When App Lock is on': 'जब ऐप लॉक चालू हो',
+        'Immediately': 'तुरंत',
+        '30 seconds': '30 सेकंड',
+        '1 minute': '1 मिनट',
+        '5 minutes': '5 मिनट',
+        'App tour': 'ऐप टूर',
+        'See the 3 main things in 30 seconds': '30 सेकंड में 3 मुख्य चीज़ें देखें',
+        'Text Size': 'टेक्स्ट साइज़',
+        'Medium': 'मध्यम',
+        'Small': 'छोटा',
+        'Large': 'बड़ा',
+        'Saved': 'सेव',
+        'Search title, expression…': 'टाइटल, एक्सप्रेशन खोजें…',
+        'Newest first': 'नए पहले',
+        'Oldest first': 'पुराने पहले',
+        'Title A–Z': 'टाइटल A–Z',
+        'Amount high–low': 'राशि ज़्यादा–कम',
+        'Select': 'चुनें',
+        'Done': 'हो गया',
+        'Clear': 'साफ करें',
+        'Clear filters': 'फ़िल्टर हटाएं',
+        'Nothing saved yet': 'अभी कुछ सेव नहीं',
+        'No cleared bills': 'कोई क्लियर बिल नहीं',
+        'No matches': 'कोई मैच नहीं',
+        'Back up your data': 'अपना डेटा बैकअप करें',
+        'Only on this phone. One encrypted file is enough.': 'सिर्फ इस फोन पर। एक एन्क्रिप्टेड फाइल काफी है।',
+        'Back up': 'बैकअप',
+        'Pinned': 'पिन किया',
+        'Save Calculation': 'कैलकुलेशन सेव करें',
+        'Title *': 'टाइटल *',
+        'Expression': 'एक्सप्रेशन',
+        'Description': 'विवरण',
+        'Reminder': 'रिमाइंडर',
+        'Folder': 'फोल्डर',
+        'Party / Person': 'पार्टी / व्यक्ति',
+        'Tags': 'टैग',
+        '(optional)': '(वैकल्पिक)',
+        'Saved privately on this device': 'इस डिवाइस पर निजी तौर पर सेव',
+        'Save': 'सेव',
+        'Cancel': 'रद्द',
+        'Delete': 'हटाएं',
+        'Edit': 'बदलें',
+        'Share': 'शेयर',
+        'Copy': 'कॉपी',
+        'Duplicate': 'डुप्लिकेट',
+        'Move to Bill Clear': 'बिल क्लियर में भेजें',
+        'Move back to Saved': 'सेव में वापस',
+        'Nothing to export': 'एक्सपोर्ट के लिए कुछ नहीं',
+        'Data locked': 'डेटा लॉक है',
+        'Create backup': 'बैकअप बनाएं',
+        'Restore backup': 'बैकअप रिस्टोर करें',
+        'Choose .icbackup file': '.icbackup फाइल चुनें',
+        'From Files or Google Drive': 'Files या Google Drive से',
+        'Backup file ready': 'बैकअप फाइल तैयार',
+        'Password': 'पासवर्ड',
+        'Confirm password': 'पासवर्ड दोबारा',
+        'Backup password': 'बैकअप पासवर्ड',
+        'Restore mode': 'रिस्टोर मोड',
+        'Merge': 'मर्ज',
+        'Replace': 'रीप्लेस',
+        "Keep this phone's data and add missing items.": 'इस फोन का डेटा रखें और नई चीज़ें जोड़ें।',
+        'Delete current data and use the backup.': 'मौजूदा डेटा हटाएं और बैकअप इस्तेमाल करें।',
+        'Create encrypted backup': 'एन्क्रिप्टेड बैकअप बनाएं',
+        'Password-protected backup': 'पासवर्ड से सुरक्षित बैकअप',
+        'Khata': 'खाता',
+        'Add bill': 'बिल जोड़ें',
+        'Bills': 'बिल',
+        'Interest': 'ब्याज',
+        'Settle': 'सेटल',
+        'Split': 'स्प्लिट',
+        'Discount': 'छूट',
+        'Compare': 'तुलना',
+        'Calc': 'कैल्क',
+        'Principal Amount': 'मूलधन',
+        'Rate % per annum': 'ब्याज दर % प्रति वर्ष',
+        'Use Date Range': 'तारीख रेंज इस्तेमाल करें',
+        'Auto-calculate from dates': 'तारीखों से अपने आप गणना',
+        'Time Period': 'समय अवधि',
+        'Years': 'वर्ष',
+        'Months': 'महीने',
+        'Days': 'दिन',
+        'Start Date': 'शुरू तारीख',
+        'End Date': 'अंत तारीख',
+        'Select date': 'तारीख चुनें',
+        'Interest Type': 'ब्याज प्रकार',
+        'Simple': 'साधारण',
+        'Compound': 'चक्रवृद्धि',
+        'Compounding Frequency': 'चक्रवृद्धि आवृत्ति',
+        'Annually': 'सालाना',
+        'Semi': 'अर्ध-वार्षिक',
+        'Quarterly': 'त्रैमासिक',
+        'Monthly': 'मासिक',
+        'Calculate': 'गणना करें',
+        'Year-wise Breakdown': 'साल-दर-साल ब्रेकडाउन',
+        'Year': 'साल',
+        'Opening': 'शुरुआती',
+        'Closing': 'अंतिम',
+        'Loan Amount': 'लोन राशि',
+        'Annual Interest Rate': 'वार्षिक ब्याज दर',
+        'Loan Tenure': 'लोन अवधि',
+        'Calculate EMI': 'EMI गणना करें',
+        'Total': 'कुल',
+        'Calculator Mode': 'कैलकुलेटर मोड',
+        'Forward': 'फॉरवर्ड',
+        'Reverse': 'रिवर्स',
+        "Today's Total Collection Amount": 'आज की कुल कलेक्शन राशि',
+        'Total Charges': 'कुल चार्ज',
+        'SettleNow Charges': 'SettleNow चार्ज',
+        'Settlement Summary': 'सेटलमेंट सारांश',
+        'Available for Settlement': 'सेटलमेंट के लिए उपलब्ध',
+        'After all charges deducted': 'सभी चार्ज घटाने के बाद',
+        'Total Charges Deducted': 'कुल कटे चार्ज',
+        'Effective Charge Percentage': 'प्रभावी चार्ज प्रतिशत',
+        'Share Settlement': 'सेटलमेंट शेयर करें',
+        'Available for Settlement Amount': 'सेटलमेंट के लिए उपलब्ध राशि',
+        'Reverse Settlement Summary': 'रिवर्स सेटलमेंट सारांश',
+        'Collection minus available amount': 'कलेक्शन में से उपलब्ध राशि',
+        'Principal (INR)': 'मूलधन (INR)',
+        'Rate (% p.a.)': 'दर (% प्रति वर्ष)',
+        'Time Period (Years)': 'समय अवधि (वर्ष)',
+        'Compare Interest': 'ब्याज की तुलना करें',
+        'Bill Total': 'बिल कुल',
+        'Number of People': 'लोगों की संख्या',
+        'Split Mode': 'स्प्लिट मोड',
+        'Equal': 'बराबर',
+        'Custom': 'कस्टम',
+        '% Share': '% हिस्सा',
+        'Ratio': 'अनुपात',
+        'Items': 'आइटम',
+        'Add Items': 'आइटम जोड़ें',
+        'Add Item': 'आइटम जोड़ें',
+        'Tax & Tip': 'टैक्स और टिप',
+        'Tax': 'टैक्स',
+        'Tip': 'टिप',
+        'Round Off Shares': 'शेयर राउंड करें',
+        'Round each share to nearest integer': 'हर शेयर को नज़दीकी पूर्णांक में राउंड करें',
+        'Split Tax & Tip Proportionally': 'टैक्स और टिप अनुपात में बांटें',
+        "Based on each person's subtotal": 'हर व्यक्ति के सबटोटल के अनुसार',
+        'Split Bill': 'बिल बांटें',
+        'Split Breakdown': 'स्प्लिट ब्रेकडाउन',
+        'Subtotal': 'सबटोटल',
+        'Grand Total': 'कुल योग',
+        'Settlement Suggestions': 'सेटलमेंट सुझाव',
+        'MRP / Original Price': 'MRP / मूल कीमत',
+        'Discount %': 'छूट %',
+        'Quick Presets': 'क्विक प्रीसेट',
+        'Calculate Discount': 'छूट की गणना करें',
+        'Discount Summary': 'छूट सारांश',
+        'You save on this purchase': 'इस खरीद पर आपकी बचत',
+        'Original Price (MRP)': 'मूल कीमत (MRP)',
+        'Discount Amount': 'छूट राशि',
+        'Final / Selling Price': 'अंतिम / बिक्री कीमत',
+        'How it works & example': 'यह कैसे काम करता है और उदाहरण',
+        'How it works': 'यह कैसे काम करता है',
+        'Got it': 'समझ गया',
+        'Example': 'उदाहरण',
+        'Formula': 'फॉर्मूला',
+        'Good to know': 'अच्छी बातें',
+        'Paid Bills': 'चुकता बिल',
+        'Paid': 'जमा',
+        'Due': 'बाकी',
+        'Status': 'स्थिति',
+        'Unpaid': 'बाकी',
+        'Partially paid': 'कुछ जमा',
+        'Overdue': 'ओवरड्यू',
+        'Party / Customer': 'पार्टी / ग्राहक',
+        'Phone': 'फोन',
+        'Bill no.': 'बिल नंबर',
+        'Total amount': 'कुल राशि',
+        'Due date': 'देय तिथि',
+        'Payment mode': 'भुगतान मोड',
+        'Notes': 'नोट्स',
+        'Payments': 'भुगतान',
+        'Payment amount': 'भुगतान राशि',
+        'Mode': 'मोड',
+        'Date': 'तारीख',
+        'Note': 'नोट',
+        'Add payment': 'भुगतान जोड़ें',
+        'Remaining': 'बाकी',
+        'Payments are saved together with the bill.': 'भुगतान बिल के साथ सेव होते हैं।',
+        'New Bill': 'नया बिल',
+        'Edit Bill': 'बिल बदलें',
+        'Save bill': 'बिल सेव करें',
+        'Save changes': 'बदलाव सेव करें',
+        'Bill': 'बिल',
+        'Party': 'पार्टी',
+        'Parties': 'पार्टी',
+        'Folders': 'फोल्डर',
+        'Bill saved': 'बिल सेव हो गया',
+        'Bill deleted': 'बिल हट गया',
+        'Undo': 'अनडू',
+        'Restored': 'वापस आ गया',
+        'CSV shared': 'CSV शेयर हो गई',
+        'CSV downloaded': 'CSV डाउनलोड हो गई',
+        'Language updated': 'भाषा बदल गई',
+        'You are ready': 'आप तैयार हैं',
+        'Skip': 'छोड़ें',
+        'Next': 'आगे',
+        'Start using': 'इस्तेमाल शुरू करें',
+        'Search paid bills…': 'चुकता बिल खोजें…',
+        'Search party, phone, bill no…': 'पार्टी, फोन, बिल नंबर खोजें…',
+        'Only on this phone. One encrypted file is enough.': 'सिर्फ इस फोन पर। एक एन्क्रिप्टेड फाइल काफी है।',
+        'CSV files are not encrypted. Anyone who gets the file can read it.': 'CSV फाइलें एन्क्रिप्टेड नहीं हैं। जिसके पास फाइल होगी वह पढ़ सकता है।',
+        'Saved data is locked. Use “Start fresh” on the Saved Calculations page first.': 'सेव डेटा लॉक है। पहले सेव कैलकुलेशन पेज पर “नई शुरुआत” दबाएं।',
+        'Opens the Android share sheet — choose Files, Drive, WhatsApp or email. The temporary cache file is deleted right after sharing.': 'Android शेयर शीट खुलती है — Files, Drive, WhatsApp या ईमेल चुनें। शेयर के बाद अस्थायी कैश फाइल हट जाती है।',
+        'Use a password you will remember. It cannot be reset.': 'ऐसा पासवर्ड रखें जो याद रहे। इसे रीसेट नहीं किया जा सकता।',
+        'Saved calculations, khata bills, history and settings are encrypted on this phone before the file leaves. The password is the only key — nobody can recover it for you.': 'सेव कैलकुलेशन, खाता बिल, हिस्ट्री और सेटिंग्स फाइल बाहर जाने से पहले इस फोन पर एन्क्रिप्ट होते हैं। पासवर्ड ही एकमात्र चाबी है — इसे कोई वापस नहीं ला सकता।',
+        'Opens the Android share sheet. Choose Files or Google Drive to save the .icbackup file. The temporary cache copy is deleted right after.': 'Android शेयर शीट खुलती है। .icbackup फाइल सेव करने के लिए Files या Google Drive चुनें। अस्थायी कैश कॉपी तुरंत बाद हट जाती है।',
+        'Wrong password, a damaged file and a tampered file all fail safely. Nothing is changed until the backup decrypts successfully.': 'गलत पासवर्ड, खराब फाइल और छेड़छाड़ की गई फाइल सुरक्षित रूप से विफल होती हैं। बैकअप सफल होने तक कुछ नहीं बदलता।',
+        'Open WhatsApp statement': 'WhatsApp स्टेटमेंट खोलें',
+        'Add your first udhaar and track part payments.': 'पहला उधार जोड़ें और आंशिक भुगतान ट्रैक करें।',
+        'Try another status or search word.': 'दूसरा स्टेटस या शब्द आज़माएं।'
+    };
+
+    const UI_HI_PLACEHOLDER = {
+        'Search title, expression…': 'टाइटल, एक्सप्रेशन खोजें…',
+        'Search history': 'हिस्ट्री खोजें',
+        'Search paid bills…': 'चुकता बिल खोजें…',
+        'Search party, phone, bill no…': 'पार्टी, फोन, बिल नंबर खोजें…',
+        'Enter rate': 'दर डालें',
+        'Duration': 'अवधि',
+        'Enter amount': 'राशि डालें',
+        'Enter years': 'साल डालें',
+        'e.g. 10.5%': 'जैसे 10.5%',
+        'e.g., Monthly Budget, Shopping Total': 'जैसे मासिक बजट, खरीदारी',
+        'Why are you saving this calculation?': 'यह कैलकुलेशन क्यों सेव कर रहे हैं?',
+        'e.g., Home, Office, Shop': 'जैसे घर, ऑफिस, दुकान',
+        'e.g., Sharma ji, ABC Traders': 'जैसे शर्मा जी, ABC Traders',
+        '98765 43210': '98765 43210',
+        'e.g., 1024': 'जैसे 1024',
+        'Item, month, or any detail': 'सामान, महीना या कोई विवरण',
+        'Optional': 'वैकल्पिक',
+        'At least 8 characters': 'कम से कम 8 अक्षर',
+        'Type it again': 'दोबारा लिखें',
+        'Password used when creating the backup': 'बैकअप बनाते समय इस्तेमाल किया पासवर्ड',
+        'Tax %': 'टैक्स %',
+        'Tip %': 'टिप %',
+        'Discount': 'छूट'
+    };
+
+    const UI_HI_ARIA = {
+        'Back to calculator': 'कैलकुलेटर पर वापस',
+        'Calculation history': 'गणना हिस्ट्री',
+        'Close history': 'हिस्ट्री बंद करें',
+        'Search history': 'हिस्ट्री खोजें',
+        'Clear history search': 'हिस्ट्री खोज मिटाएं',
+        'Open history': 'हिस्ट्री खोलें',
+        'Settings': 'सेटिंग्स',
+        'Toggle sound': 'आवाज़ चालू या बंद करें',
+        'Search saved calculations': 'सेव कैलकुलेशन खोजें',
+        'Search cleared bills': 'चुकता बिल खोजें',
+        'Search khata': 'खाता खोजें',
+        'Filter by tag or folder': 'टैग या फोल्डर से फ़िल्टर करें',
+        'Filter bills by tag or folder': 'बिल को टैग या फोल्डर से फ़िल्टर करें',
+        'Sort saved calculations': 'सेव कैलकुलेशन क्रम में लगाएं',
+        'Sort cleared bills': 'क्लियर बिल क्रम में लगाएं',
+        'Add bill': 'बिल जोड़ें',
+        'Close': 'बंद करें',
+        'Dismiss': 'बंद करें',
+        'Time Unit': 'समय इकाई',
+        'Tenure Unit': 'अवधि इकाई',
+        'Auto-lock timeout': 'ऑटो-लॉक समय',
+        'App language': 'ऐप भाषा',
+        'Show khata filters': 'खाता फ़िल्टर दिखाएं',
+        'Remove payment': 'भुगतान हटाएं',
+        'Save calculation': 'कैलकुलेशन सेव करें',
+        'Clear all filters': 'सभी फ़िल्टर हटाएं',
+        'Dismiss backup reminder': 'बैकअप रिमाइंडर बंद करें',
+        'Edit bill': 'बिल बदलें',
+        'Delete bill': 'बिल हटाएं'
+    };
+
+    const uiTextOriginals = new WeakMap();
+    const uiPlaceholderOriginals = new WeakMap();
+    const uiAriaOriginals = new WeakMap();
+
+    function uiTranslateText(root) {
+        if (!root || !document.createTreeWalker) return;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+            acceptNode(node) {
+                const parent = node.parentElement;
+                if (!parent) return NodeFilter.FILTER_REJECT;
+                if (parent.closest('script, style, noscript, textarea, .saved-item, .khata-bill, .ledger-pay-item, [data-no-i18n]')) {
+                    return NodeFilter.FILTER_REJECT;
+                }
+                return NodeFilter.FILTER_ACCEPT;
+            }
+        });
+        let node = walker.nextNode();
+        while (node) {
+            const raw = node.nodeValue;
+            if (uiLang === 'hi') {
+                if (!uiTextOriginals.has(node)) uiTextOriginals.set(node, raw);
+                const source = uiTextOriginals.get(node);
+                const trimmed = source.trim().replace(/\s+/g, ' ');
+                if (trimmed && UI_HI[trimmed]) {
+                    const lead = (source.match(/^\s*/) || [''])[0];
+                    const trail = (source.match(/\s*$/) || [''])[0];
+                    node.nodeValue = lead + UI_HI[trimmed] + trail;
+                }
+            } else if (uiTextOriginals.has(node)) {
+                node.nodeValue = uiTextOriginals.get(node);
+            }
+            node = walker.nextNode();
+        }
+    }
+
+    function uiTranslateAttributes(root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('[placeholder]').forEach((el) => {
+            if (!uiPlaceholderOriginals.has(el)) {
+                uiPlaceholderOriginals.set(el, el.getAttribute('placeholder'));
+            }
+            const source = uiPlaceholderOriginals.get(el);
+            el.setAttribute('placeholder', uiLang === 'hi' && UI_HI_PLACEHOLDER[source]
+                ? UI_HI_PLACEHOLDER[source]
+                : source);
+        });
+        root.querySelectorAll('[aria-label]').forEach((el) => {
+            if (!uiAriaOriginals.has(el)) uiAriaOriginals.set(el, el.getAttribute('aria-label'));
+            const source = uiAriaOriginals.get(el);
+            el.setAttribute('aria-label', uiLang === 'hi' && UI_HI_ARIA[source]
+                ? UI_HI_ARIA[source]
+                : source);
+        });
+    }
+
+    function applyUiLanguage() {
+        document.documentElement.lang = uiLang === 'hi' ? 'hi' : 'en';
+        document.title = L('Advanced Calculator', 'ब्याज कैलकुलेटर');
+        document.querySelectorAll('.lang-opt').forEach((btn) => {
+            const on = btn.dataset.lang === uiLang;
+            btn.classList.toggle('on', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        uiTranslateText(document.body);
+        uiTranslateAttributes(document.body);
+        document.querySelectorAll('.calc-help-btn span').forEach((span) => {
+            span.textContent = L('How it works & example', 'यह कैसे काम करता है और उदाहरण');
+        });
+        updateAutoLockUi();
+    }
+
+    // ---------- per-calculator help ----------
+
+    const HELP_CONTENT = {
+        interest: {
+            icon: 'bi-percent',
+            title: 'Simple & Compound Interest',
+            titleHi: 'साधारण और चक्रवृद्धि ब्याज',
+            how: '<p><b>Simple interest</b> is charged only on the original principal. <b>Compound interest</b> is added back to the balance, so every period earns interest on the new amount.</p><p>Use the date range switch when you want exact days between two dates.</p>',
+            howHi: '<p><b>साधारण ब्याज</b> सिर्फ मूलधन पर लगता है। <b>चक्रवृद्धि ब्याज</b> हर अवधि के बाद मूलधन में जुड़ जाता है, इसलिए अगली बार नई राशि पर ब्याज मिलता है।</p><p>दो तारीखों के बीच सही दिन चाहिए तो तारीख रेंज चालू करें।</p>',
+            formula: 'SI = P × R × T / 100\nCI = P × (1 + R / (100 × n))^(n × T) − P',
+            formulaHi: 'SI = P × R × T / 100\nCI = P × (1 + R / (100 × n))^(n × T) − P',
+            example: '<b>₹50,000 at 10% for 2 years</b><br>Simple interest = ₹10,000 (total ₹60,000)<br>Compound interest, yearly = ₹10,500 (total ₹60,500)',
+            exampleHi: '<b>₹50,000 पर 10% से 2 साल</b><br>साधारण ब्याज = ₹10,000 (कुल ₹60,000)<br>चक्रवृद्धि ब्याज, सालाना = ₹10,500 (कुल ₹60,500)',
+            tip: 'Compounding more often (monthly vs yearly) gives a slightly higher total.',
+            tipHi: 'ज़्यादा बार कंपाउंड होने पर (महीने में एक बार बनाम साल में एक बार) कुल राशि थोड़ी ज़्यादा बनती है।'
+        },
+        emi: {
+            icon: 'bi-bank',
+            title: 'EMI Calculator',
+            titleHi: 'EMI कैलकुलेटर',
+            how: '<p>EMI is the fixed monthly payment that repays a loan plus interest over the tenure. Early EMIs are mostly interest; later EMIs repay more principal.</p>',
+            howHi: '<p>EMI वह तय मासिक किस्त है जो लोन और ब्याज को अवधि में चुका देती है। शुरुआती किस्तों में ब्याज ज़्यादा और बाद की किस्तों में मूलधन ज़्यादा होता है।</p>',
+            formula: 'r = annual rate / 12 / 100\nEMI = P × r × (1 + r)^n / ((1 + r)^n − 1)',
+            formulaHi: 'r = सालाना दर / 12 / 100\nEMI = P × r × (1 + r)^n / ((1 + r)^n − 1)',
+            example: '<b>₹5,00,000 at 10% for 5 years</b><br>Monthly EMI ≈ ₹10,624<br>Total interest ≈ ₹1,37,440',
+            exampleHi: '<b>₹5,00,000 पर 10% से 5 साल</b><br>मासिक EMI ≈ ₹10,624<br>कुल ब्याज ≈ ₹1,37,440',
+            tip: 'A longer tenure lowers the EMI but increases total interest.',
+            tipHi: 'लंबी अवधि EMI कम करती है, लेकिन कुल ब्याज बढ़ा देती है।'
+        },
+        settlement: {
+            icon: 'bi-wallet2',
+            title: 'Settlement Summary',
+            titleHi: 'सेटलमेंट सारांश',
+            how: '<p><b>Forward:</b> enter the collection, total charges and SettleNow charges. The calculator shows what is available for settlement and the effective charge percentage.</p><p><b>Reverse:</b> enter the collection and the amount available. It works out the total deduction and the effective percentage.</p>',
+            howHi: '<p><b>फॉरवर्ड:</b> कलेक्शन, कुल चार्ज और SettleNow चार्ज डालें। कैलकुलेटर दिखाता है कि सेटलमेंट के लिए कितना उपलब्ध है और प्रभावी चार्ज प्रतिशत क्या है।</p><p><b>रिवर्स:</b> कलेक्शन और उपलब्ध राशि डालें। यह कुल कटौती और प्रभावी प्रतिशत निकालता है।</p>',
+            formula: 'Available = Collection − Total charges − SettleNow charges\nEffective % = (Collection − Available) / Collection × 100',
+            formulaHi: 'उपलब्ध = कलेक्शन − कुल चार्ज − SettleNow चार्ज\nप्रभावी % = (कलेक्शन − उपलब्ध) / कलेक्शन × 100',
+            example: '<b>Forward example</b><br>Collection ₹1,00,000 − charges ₹3,000 − SettleNow ₹1,000<br>Available = ₹96,000',
+            exampleHi: '<b>फॉरवर्ड उदाहरण</b><br>कलेक्शन ₹1,00,000 − चार्ज ₹3,000 − SettleNow ₹1,000<br>उपलब्ध = ₹96,000',
+            extra: '<b>Reverse example</b><br>Collection ₹1,00,000 and available ₹96,000<br>Total deduction = ₹4,000 → effective charges = 4%',
+            extraHi: '<b>रिवर्स उदाहरण</b><br>कलेक्शन ₹1,00,000 और उपलब्ध ₹96,000<br>कुल कटौती = ₹4,000 → प्रभावी चार्ज = 4%',
+            tip: 'Use forward mode to quote a payout. Use reverse mode to verify a payout someone else quoted.',
+            tipHi: 'किसी को राशि बताने के लिए फॉरवर्ड मोड इस्तेमाल करें। किसी और के बताए पेआउट को जांचने के लिए रिवर्स मोड।'
+        },
+        split: {
+            icon: 'bi-people-fill',
+            title: 'Bill Split',
+            titleHi: 'बिल स्प्लिट',
+            how: '<p>Enter the bill, number of people and choose how to divide it: equal, custom amounts, percentage share, ratio, or item-wise. Tax, tip and discount are applied before the final shares.</p>',
+            howHi: '<p>बिल, लोगों की संख्या डालें और बांटने का तरीका चुनें: बराबर, कस्टम राशि, प्रतिशत हिस्सा, अनुपात या आइटम के हिसाब से। टैक्स, टिप और छूट के बाद अंतिम हिस्से बनते हैं।</p>',
+            formula: 'Grand total = Bill + Tax% + Tip% − Discount\nShare = person subtotal + proportional tax/tip',
+            formulaHi: 'कुल = बिल + टैक्स% + टिप% − छूट\nहिस्सा = व्यक्ति का सबटोटल + अनुपातिक टैक्स/टिप',
+            example: '<b>₹1,200 bill, 4 people, 5% tax, 10% tip</b><br>Each subtotal ₹300; tax ₹60 and tip ₹120 overall<br>Grand total ₹1,380 → ₹345 per person',
+            exampleHi: '<b>₹1,200 बिल, 4 लोग, 5% टैक्स, 10% टिप</b><br>हर व्यक्ति का सबटोटल ₹300; कुल टैक्स ₹60 और टिप ₹120<br>कुल ₹1,380 → हर व्यक्ति ₹345',
+            extra: '<b>More modes</b><br>% Share: 50/30/20 on ₹1,000 → ₹500 / ₹300 / ₹200<br>Ratio 2:1:1 on ₹800 → ₹400 / ₹200 / ₹200<br>Items: each person pays for the items assigned to them.',
+            extraHi: '<b>और मोड</b><br>% हिस्सा: ₹1,000 पर 50/30/20 → ₹500 / ₹300 / ₹200<br>अनुपात 2:1:1, ₹800 पर → ₹400 / ₹200 / ₹200<br>आइटम: हर व्यक्ति अपने चुने आइटम का भुगतान करता है।',
+            tip: 'Turn on proportional tax/tip to make shares fair when people order different amounts.',
+            tipHi: 'अलग-अलग ऑर्डर पर हिस्से सही रखने के लिए अनुपातिक टैक्स/टिप चालू करें।'
+        },
+        discount: {
+            icon: 'bi-tags-fill',
+            title: 'Discount Calculator',
+            titleHi: 'छूट कैलकुलेटर',
+            how: '<p>Enter the MRP and the discount percentage to see the saving and the final selling price. Preset chips fill common discounts instantly.</p>',
+            howHi: '<p>MRP और छूट प्रतिशत डालें। बचत और अंतिम बिक्री कीमत दिखेगी। क्विक प्रीसेट से आम छूट तुरंत भर सकते हैं।</p>',
+            formula: 'Discount amount = MRP × Discount% / 100\nFinal price = MRP − Discount amount',
+            formulaHi: 'छूट राशि = MRP × छूट% / 100\nअंतिम कीमत = MRP − छूट राशि',
+            example: '<b>₹1,000 at 20% off</b><br>You save ₹200 → final price ₹800',
+            exampleHi: '<b>₹1,000 पर 20% छूट</b><br>बचत ₹200 → अंतिम कीमत ₹800',
+            tip: 'Two 10% discounts are not 20% — they stack on the reduced price.',
+            tipHi: 'दो बार 10% छूट, 20% नहीं होती — दूसरी छूट घटी हुई कीमत पर लगती है।'
+        },
+        compare: {
+            icon: 'bi-bar-chart-line',
+            title: 'Simple vs Compound',
+            titleHi: 'साधारण बनाम चक्रवृद्धि',
+            how: '<p>Compare both interest types side by side for the same principal, rate and time. The difference card shows how much more compound interest earns.</p>',
+            howHi: '<p>एक ही मूलधन, दर और समय पर दोनों ब्याज प्रकार साथ देखें। अंतर कार्ड बताता है कि चक्रवृद्धि से कितना ज़्यादा मिलता है।</p>',
+            formula: 'SI = P × R × T / 100\nCI = P × (1 + R/100)^T − P',
+            formulaHi: 'SI = P × R × T / 100\nCI = P × (1 + R/100)^T − P',
+            example: '<b>₹1,00,000 at 10% for 3 years</b><br>Simple interest ₹30,000 (total ₹1,30,000)<br>Compound interest ₹33,100 (total ₹1,33,100)<br>Compound earns ₹3,100 more',
+            exampleHi: '<b>₹1,00,000 पर 10% से 3 साल</b><br>साधारण ब्याज ₹30,000 (कुल ₹1,30,000)<br>चक्रवृद्धि ब्याज ₹33,100 (कुल ₹1,33,100)<br>चक्रवृद्धि से ₹3,100 ज़्यादा',
+            tip: 'The gap grows quickly as the time period increases.',
+            tipHi: 'समय बढ़ने के साथ यह अंतर तेज़ी से बढ़ता है।'
+        },
+        normal: {
+            icon: 'bi-grid-3x3-gap-fill',
+            title: 'Normal Calculator',
+            titleHi: 'सामान्य कैलकुलेटर',
+            how: '<p>Use the keypad for everyday maths with + − × ÷ and %. The save pill appears after a result so you can keep the calculation in Saved.</p>',
+            howHi: '<p>रोज़मर्रा के गणित के लिए + − × ÷ और % के साथ कीपैड इस्तेमाल करें। परिणाम आने के बाद सेव बटन दिखता है, जिससे गणना सेव हो जाती है।</p>',
+            formula: '(2,500 + 750) × 3 = 9,750',
+            formulaHi: '(2,500 + 750) × 3 = 9,750',
+            example: '<b>Shop total:</b> (2,500 + 750) × 3 = ₹9,750<br>Then tap Save and add a party, folder or tag.',
+            exampleHi: '<b>दुकान का कुल:</b> (2,500 + 750) × 3 = ₹9,750<br>फिर Save दबाएं और पार्टी, फोल्डर या टैग जोड़ें।',
+            tip: 'Long press is not needed — one tap per key. Use Clear to start over.',
+            tipHi: 'देर तक दबाने की ज़रूरत नहीं — हर बटन एक टैप। नई शुरुआत के लिए Clear दबाएं।'
+        }
+    };
+
+    const CALC_HELP_IDS = ['interest', 'emi', 'settlement', 'compare', 'split', 'discount', 'normal'];
+
+    function injectHelpButtons() {
+        CALC_HELP_IDS.forEach((id) => {
+            const section = savedEl(id);
+            if (!section || section.querySelector('.calc-help-btn')) return;
+            const row = document.createElement('div');
+            row.className = 'calc-help-row';
+            row.innerHTML = `<button type="button" class="calc-help-btn" data-help="${id}">
+                <i class="bi bi-lightbulb-fill"></i>
+                <span>${L('How it works & example', 'यह कैसे काम करता है और उदाहरण')}</span>
+                <i class="bi bi-chevron-right"></i>
+            </button>`;
+            section.insertBefore(row, section.firstChild);
+        });
+    }
+
+    function helpBlock(title, html) {
+        return `<section class="help-block"><h3>${escapeHtml(title)}</h3><div>${html}</div></section>`;
+    }
+
+    function openHelpSheet(id) {
+        const content = HELP_CONTENT[id] || HELP_CONTENT.interest;
+        const title = savedEl('help-sheet-title');
+        const body = savedEl('help-sheet-body');
+        if (!title || !body) return;
+        title.textContent = L(content.title, content.titleHi);
+        body.innerHTML =
+            `<div class="help-hero"><span><i class="bi ${content.icon}"></i></span><p>${L(content.how, content.howHi)}</p></div>` +
+            helpBlock(L('Formula', 'फॉर्मूला'), `<pre class="help-formula">${escapeHtml(L(content.formula, content.formulaHi))}</pre>`) +
+            helpBlock(L('Example', 'उदाहरण'), `<div class="help-example">${L(content.example, content.exampleHi)}</div>`) +
+            (content.extra ? `<div class="help-extra">${L(content.extra, content.extraHi)}</div>` : '') +
+            helpBlock(L('Good to know', 'अच्छी बातें'), `<p>${L(content.tip, content.tipHi)}</p>`);
+        savedEl('help-sheet-overlay').classList.remove('hidden');
+        syncSavedBodyLock();
+    }
+
+    function closeHelpSheet() {
+        const overlay = savedEl('help-sheet-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) return;
+        overlay.classList.add('hidden');
+        syncSavedBodyLock();
+    }
+
+    // ---------- first-run tour ----------
+
+    const TOUR_STEPS = [
+        {
+            icon: 'bi-calculator-fill',
+            title: 'Calculate anything',
+            titleHi: 'कुछ भी हिसाब करें',
+            text: 'Interest, EMI, settlement, split, discount, compare and a normal calculator — all offline.',
+            textHi: 'ब्याज, EMI, सेटलमेंट, स्प्लिट, छूट, तुलना और सामान्य कैलकुलेटर — सब ऑफलाइन।'
+        },
+        {
+            icon: 'bi-journal-text',
+            title: 'Save it or track udhaar',
+            titleHi: 'सेव करें या उधार ट्रैक करें',
+            text: 'The save pill keeps any calculation. Khata tracks party-wise bills, part payments and due dates.',
+            textHi: 'सेव बटन किसी भी गणना को रखता है। खाता पार्टी-वार बिल, आंशिक भुगतान और देय तिथि ट्रैक करता है।'
+        },
+        {
+            icon: 'bi-shield-lock-fill',
+            title: 'Private and portable',
+            titleHi: 'निजी और सुरक्षित',
+            text: 'Your data stays encrypted on this phone. App Lock protects it, and one password backup moves it safely.',
+            textHi: 'आपका डेटा इस फोन पर एन्क्रिप्टेड रहता है। ऐप लॉक सुरक्षा देता है और एक पासवर्ड वाला बैकअप इसे सुरक्षित ले जाता है।'
+        }
+    ];
+
+    let tourIndex = 0;
+
+    function renderTourStep() {
+        const step = TOUR_STEPS[tourIndex] || TOUR_STEPS[0];
+        const count = savedEl('tour-count');
+        const icon = savedEl('tour-icon');
+        const title = savedEl('tour-title');
+        const text = savedEl('tour-text');
+        const dots = savedEl('tour-dots');
+        const next = savedEl('tour-next');
+        if (count) count.textContent = L(`${tourIndex + 1} of ${TOUR_STEPS.length}`, `${TOUR_STEPS.length} में से ${tourIndex + 1}`);
+        if (icon) icon.innerHTML = `<i class="bi ${step.icon}"></i>`;
+        if (title) title.textContent = L(step.title, step.titleHi);
+        if (text) text.textContent = L(step.text, step.textHi);
+        if (dots) dots.innerHTML = TOUR_STEPS.map((entry, index) =>
+            `<span class="${index === tourIndex ? 'on' : ''}"></span>`
+        ).join('');
+        if (next) next.textContent = tourIndex === TOUR_STEPS.length - 1
+            ? L('Start using', 'इस्तेमाल शुरू करें')
+            : L('Next', 'आगे');
+    }
+
+    function startTour(manual) {
+        if (appLocked) return;
+        if (manual) {
+            try { localStorage.removeItem('ic_tour_done_v1'); } catch (e) {}
+        }
+        tourIndex = 0;
+        renderTourStep();
+        savedEl('app-tour')?.classList.remove('hidden');
+        syncSavedBodyLock();
+    }
+
+    function endTour() {
+        savedEl('app-tour')?.classList.add('hidden');
+        try { localStorage.setItem('ic_tour_done_v1', '1'); } catch (e) {}
+        syncSavedBodyLock();
+    }
+
+    function tourNext() {
+        if (tourIndex >= TOUR_STEPS.length - 1) {
+            endTour();
+            showAppToast(L('You are ready', 'आप तैयार हैं'));
+            return;
+        }
+        tourIndex += 1;
+        renderTourStep();
+    }
+
+    function maybeStartTour() {
+        if (appLocked) return;
+        let done = false;
+        try { done = localStorage.getItem('ic_tour_done_v1') === '1'; } catch (e) {}
+        if (done) return;
+        if (isSavedPageOpen()) return;
+        startTour(false);
+    }
+
+    function initUiLanguageFeature() {
+        savedEl('lang-row')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-lang]');
+            if (!btn) return;
+            const lang = btn.dataset.lang === 'hi' ? 'hi' : 'en';
+            if (lang === uiLang) return;
+            setUiLang(lang);
+            applyUiLanguage();
+            renderSavedLists();
+            renderLedger();
+            renderHistory();
+            updateExportPage();
+            updateBackupPage();
+            applyUiLanguage();
+            showAppToast(lang === 'hi' ? 'भाषा बदल गई' : 'Language updated');
+        });
+        savedEl('open-tour-row')?.addEventListener('click', () => {
+            playClickSound();
+            savedEl('settings-panel')?.classList.add('hidden');
+            startTour(true);
+        });
+        document.addEventListener('click', (e) => {
+            const helpBtn = e.target.closest('[data-help]');
+            if (helpBtn) {
+                playClickSound();
+                openHelpSheet(helpBtn.dataset.help);
+            }
+        });
+        savedEl('help-sheet-close')?.addEventListener('click', closeHelpSheet);
+        savedEl('help-sheet-ok')?.addEventListener('click', closeHelpSheet);
+        savedEl('help-sheet-overlay')?.addEventListener('click', (e) => {
+            if (e.target === savedEl('help-sheet-overlay')) closeHelpSheet();
+        });
+        savedEl('tour-next')?.addEventListener('click', tourNext);
+        savedEl('tour-skip')?.addEventListener('click', endTour);
+
+        applyUiLanguage();
+        injectHelpButtons();
+        setTimeout(maybeStartTour, 1400);
+    }
+
+
+
+    const LEDGER_FILTERS = ['all', 'unpaid', 'partial', 'overdue', 'paid'];
+
+    function ledgerLang() {
+        return uiLang === 'hi' ? 'hi' : 'en';
+    }
+
+    function ledgerMoney(value) {
+        const core = ledgerCore();
+        return core ? core.formatMoney(value) : String(value);
+    }
+
+    function ledgerBillById(id) {
+        id = Number(id);
+        return ledgerBills.find(bill => Number(bill.id) === id) || null;
+    }
+
+    function ledgerRelatedBills(bill) {
+        const core = ledgerCore();
+        if (!core || !bill) return [];
+        const key = core.partyKey(bill);
+        return ledgerBills.filter(entry => core.partyKey(entry) === key);
+    }
+
+    function ledgerNextId(preferred) {
+        const used = new Set(ledgerBills.map(bill => Number(bill.id)));
+        let id = Number(preferred);
+        if (!Number.isFinite(id) || id <= 0) id = Date.now();
+        let bump = 0;
+        while (used.has(id)) {
+            bump += 1;
+            id = Date.now() + bump;
+        }
+        return id;
+    }
+
+    function ledgerDueText(bill) {
+        const core = ledgerCore();
+        if (!core) return '';
+        if (!bill.dueDate) return L('No due date', 'देय तिथि नहीं');
+        const today = core.todayIso();
+        if (bill.dueDate < today && core.statusKey(bill) !== 'paid') {
+            const start = core.dateFromIso(bill.dueDate);
+            const now = core.dateFromIso(today);
+            const days = Math.max(1, Math.round((now - start) / 86400000));
+            return L(
+                `${days} day${days === 1 ? '' : 's'} overdue`,
+                `${days} दिन ओवरड्यू`
+            );
+        }
+        if (bill.dueDate === today) return L('Due today', 'आज देय');
+        return L('Due ', 'देय ') + core.formatDate(bill.dueDate, ledgerLang());
+    }
+
+    function ledgerStatusClass(bill) {
+        const core = ledgerCore();
+        return core ? core.statusKey(bill) : 'unpaid';
+    }
+
+    function ledgerStatusText(bill) {
+        const core = ledgerCore();
+        return core ? core.statusLabel(bill, ledgerLang()) : '';
+    }
+
+    function ledgerInitial(name) {
+        const text = String(name || '').trim();
+        return text ? text.charAt(0).toUpperCase() : '#';
+    }
+
+    function updateLedgerBadge() {
+        const badge = savedEl('khata-count-badge');
+        if (!badge) return;
+        const core = ledgerCore();
+        const summary = core ? core.summary(ledgerBills) : { openBills: 0, pending: 0 };
+        badge.textContent = String(summary.openBills);
+        badge.title = summary.pending > 0
+            ? L(`${ledgerMoney(summary.pending)} pending`, `${ledgerMoney(summary.pending)} बाकी`)
+            : L('No pending dues', 'कोई बकाया नहीं');
+        updateExportPage();
+    }
+
+    function ledgerFilterCounts() {
+        const core = ledgerCore();
+        const counts = { all: ledgerBills.length, unpaid: 0, partial: 0, paid: 0, overdue: 0 };
+        if (!core) return counts;
+        ledgerBills.forEach((bill) => {
+            const status = core.statusKey(bill);
+            counts[status] += 1;
+            if (core.isOverdue(bill)) counts.overdue += 1;
+        });
+        return counts;
+    }
+
+    function renderLedgerDash() {
+        const dash = savedEl('khata-dash');
+        if (!dash) return;
+        const core = ledgerCore();
+        if (!core) {
+            dash.innerHTML = '';
+            return;
+        }
+        const s = core.summary(ledgerBills);
+        const billed = s.totalBilled;
+        const pct = billed > 0 ? Math.max(0, Math.min(100, Math.round((s.collected / billed) * 100))) : 0;
+        dash.innerHTML = `
+            <button type="button" class="khata-stat wide" data-kfilter="all">
+                <span class="ks-top"><i class="bi bi-journal-text"></i><em>${L('Pending udhaar', 'बाकी उधार')}</em></span>
+                <span class="ks-value">${escapeHtml(ledgerMoney(s.pending))}</span>
+                <span class="ks-sub">${s.openBills} ${L(s.openBills === 1 ? 'open bill' : 'open bills', 'बाकी बिल')} · ${s.parties} ${L(s.parties === 1 ? 'party' : 'parties', 'पार्टी')}</span>
+                <span class="khata-bar"><span style="width:${pct}%"></span></span>
+                <span class="ks-legend"><span>${L('Collected', 'जमा')} ${escapeHtml(ledgerMoney(s.collected))}</span><span>${L('Billed', 'कुल बिल')} ${escapeHtml(ledgerMoney(billed))}</span></span>
+            </button>
+            <button type="button" class="khata-stat danger" data-kfilter="overdue">
+                <span class="ks-top"><i class="bi bi-alarm-fill"></i><em>${L('Overdue', 'ओवरड्यू')}</em></span>
+                <span class="ks-value${s.overdueAmount > 0 ? ' red' : ''}">${escapeHtml(ledgerMoney(s.overdueAmount))}</span>
+                <span class="ks-sub">${s.overdueBills} ${L(s.overdueBills === 1 ? 'bill late' : 'bills late', 'बिल देर से')}</span>
+            </button>
+            <button type="button" class="khata-stat" data-kfilter="paid">
+                <span class="ks-top"><i class="bi bi-cash-stack"></i><em>${L('Collected', 'जमा')}</em></span>
+                <span class="ks-value green">${escapeHtml(ledgerMoney(s.collected))}</span>
+                <span class="ks-sub">${s.paidCount} ${L(s.paidCount === 1 ? 'bill closed' : 'bills closed', 'बिल चुकता')}</span>
+            </button>`;
+    }
+
+    function renderLedgerFilters() {
+        const box = savedEl('khata-filters');
+        if (!box) return;
+        const counts = ledgerFilterCounts();
+        const defs = [
+            ['all', L('All', 'सभी'), 'bi-grid-3x3-gap-fill'],
+            ['unpaid', L('Unpaid', 'बाकी'), 'bi-circle'],
+            ['partial', L('Partial', 'कुछ जमा'), 'bi-circle-half'],
+            ['overdue', L('Overdue', 'ओवरड्यू'), 'bi-alarm'],
+            ['paid', L('Paid', 'चुकता'), 'bi-check2-circle']
+        ];
+        box.innerHTML = defs.map(([key, label, icon]) =>
+            `<button type="button" class="khata-filter${ledgerFilter === key ? ' on' : ''}" data-kfilter="${key}" aria-pressed="${ledgerFilter === key ? 'true' : 'false'}">
+                <i class="bi ${icon}"></i>${escapeHtml(label)}<span>${counts[key]}</span>
+            </button>`
+        ).join('');
+    }
+
+    function renderLedgerCard(bill) {
+        const core = ledgerCore();
+        if (!core) return '';
+        const total = core.toAmount(bill.total);
+        const paid = core.paidAmount(bill);
+        const remaining = core.remainingAmount(bill);
+        const status = core.statusKey(bill);
+        const statusText = ledgerStatusText(bill);
+        const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+        const dueClass = dueIsLate(bill) ? ' late' : '';
+        const number = bill.number
+            ? `<span class="khata-meta"><i class="bi bi-hash"></i>${escapeHtml(bill.number)}</span>`
+            : '';
+        const phone = bill.phone
+            ? `<small>${escapeHtml(bill.phone)}</small>`
+            : '';
+        const payCount = bill.payments.length;
+        const paySub = payCount
+            ? L(`${payCount} payment${payCount === 1 ? '' : 's'} recorded`, `${payCount} भुगतान दर्ज`)
+            : L('No payments yet', 'अभी कोई भुगतान नहीं');
+
+        return `<article class="khata-bill ${status}" data-id="${Number(bill.id)}">
+            <div class="khata-bill-head">
+                <div class="khata-party">
+                    <span class="khata-avatar" aria-hidden="true">${escapeHtml(ledgerInitial(bill.party || bill.phone))}</span>
+                    <div class="khata-party-text">
+                        <b>${escapeHtml(core.partyName(bill))}</b>
+                        ${phone}
+                    </div>
+                </div>
+                <span class="khata-status ${status}">${escapeHtml(statusText)}</span>
+            </div>
+            <div class="khata-meta-row">
+                ${number}
+                <span class="khata-meta${dueClass}"><i class="bi bi-calendar-event"></i>${escapeHtml(ledgerDueText(bill))}</span>
+                ${bill.mode ? `<span class="khata-meta"><i class="bi bi-wallet2"></i>${escapeHtml(bill.mode)}</span>` : ''}
+            </div>
+            <div class="khata-amounts">
+                <div><small>${L('Total', 'कुल')}</small><b>${escapeHtml(ledgerMoney(total))}</b></div>
+                <div><small>${L('Paid', 'जमा')}</small><b class="green">${escapeHtml(ledgerMoney(paid))}</b></div>
+                <div><small>${L('Due', 'बाकी')}</small><b class="${remaining > 0 ? 'red' : 'green'}">${escapeHtml(ledgerMoney(remaining))}</b></div>
+            </div>
+            <div class="khata-bar"><span style="width:${pct}%"></span></div>
+            <div class="khata-pay-sub"><span>${escapeHtml(paySub)}</span><span>${pct}%</span></div>
+            ${bill.notes ? `<p class="khata-notes">${escapeHtml(bill.notes)}</p>` : ''}
+            <div class="khata-actions">
+                <button type="button" data-lact="pay"${status === 'paid' ? ' disabled' : ''}><i class="bi bi-cash-coin"></i>${L('Payment', 'भुगतान')}</button>
+                <button type="button" data-lact="share"><i class="bi bi-whatsapp"></i>${L('Statement', 'स्टेटमेंट')}</button>
+                <button type="button" class="ka-icon" data-lact="edit" aria-label="${L('Edit bill', 'बिल बदलें')}"><i class="bi bi-pencil-fill"></i></button>
+                <button type="button" class="ka-icon danger" data-lact="del" aria-label="${L('Delete bill', 'बिल हटाएं')}"><i class="bi bi-trash3-fill"></i></button>
+            </div>
+        </article>`;
+    }
+
+    function dueIsLate(bill) {
+        const core = ledgerCore();
+        return !!(core && core.isOverdue(bill));
+    }
+
+    function renderLedgerList() {
+        const list = savedEl('khata-list');
+        if (!list) return;
+        const core = ledgerCore();
+        if (!core) {
+            list.innerHTML = '';
+            return;
+        }
+        const filtered = core.sortBills(core.filterBills(ledgerBills, ledgerFilter, ledgerQuery));
+        const status = savedEl('khata-filter-status');
+        if (status) {
+            const active = ledgerFilter !== 'all' || ledgerQuery.trim() !== '';
+            status.hidden = !active || ledgerBills.length === 0;
+            status.textContent = active
+                ? L(`${filtered.length} of ${ledgerBills.length} bills`, `${ledgerBills.length} में से ${filtered.length} बिल`)
+                : '';
+        }
+
+        if (!ledgerBills.length) {
+            list.innerHTML = `<div class="khata-empty">
+                <span class="khata-empty-ico"><i class="bi bi-journal-plus"></i></span>
+                <b>${L('No bills yet', 'अभी कोई बिल नहीं')}</b>
+                <small>${L('Add your first udhaar and track part payments.', 'पहला उधार जोड़ें और आंशिक भुगतान ट्रैक करें।')}</small>
+                <button type="button" class="saved-btn primary" data-lact-add><i class="bi bi-plus-lg"></i> ${L('Add bill', 'बिल जोड़ें')}</button>
+            </div>`;
+            return;
+        }
+        if (!filtered.length) {
+            list.innerHTML = `<div class="khata-empty small">
+                <b>${L('No bills match', 'कोई बिल नहीं मिला')}</b>
+                <small>${L('Try another status or search word.', 'दूसरा स्टेटस या शब्द आज़माएं।')}</small>
+                <button type="button" class="saved-btn soft" data-kclear><i class="bi bi-x-circle"></i> ${L('Clear filters', 'फ़िल्टर हटाएं')}</button>
+            </div>`;
+            return;
+        }
+        list.innerHTML = `<div class="khata-list-head"><b>${L('Bills', 'बिल')}</b><span>${filtered.length}</span></div>` +
+            filtered.map(renderLedgerCard).join('');
+    }
+
+    function renderLedger() {
+        if (appLocked) return;
+        updateLedgerBadge();
+        if (!ledgerLoaded) return;
+        renderLedgerDash();
+        renderLedgerFilters();
+        renderLedgerList();
+    }
+
+    function clearLedgerFilters() {
+        ledgerFilter = 'all';
+        ledgerQuery = '';
+        const input = savedEl('khata-search-input');
+        if (input) input.value = '';
+        renderLedger();
+    }
+
+    // ---------- bill + payment sheet ----------
+
+    function ledgerSheetError(message) {
+        const box = savedEl('ledger-sheet-error');
+        if (!box) return;
+        box.hidden = !message;
+        box.textContent = message || '';
+    }
+
+    function ledgerDraftTotal() {
+        const core = ledgerCore();
+        const input = savedEl('ledger-total');
+        return core && input ? core.toAmount(input.value) : 0;
+    }
+
+    function ledgerDraftPaid() {
+        if (!ledgerDraft) return 0;
+        const core = ledgerCore();
+        if (!core) return 0;
+        let sum = 0;
+        ledgerDraft.payments.forEach((payment) => { sum += core.toAmount(payment.amount); });
+        return core.roundMoney(sum);
+    }
+
+    function updateLedgerSheetTotals() {
+        const core = ledgerCore();
+        if (!core || !ledgerDraft) return;
+        const paid = ledgerDraftPaid();
+        const total = ledgerDraftTotal();
+        const remaining = core.roundMoney(Math.max(0, total - paid));
+        const paidEl = savedEl('ledger-paid-total');
+        const remainEl = savedEl('ledger-remaining');
+        if (paidEl) paidEl.textContent = core.formatMoney(paid);
+        if (remainEl) {
+            remainEl.textContent = core.formatMoney(remaining);
+            remainEl.classList.toggle('green', remaining === 0 && total > 0);
+            remainEl.classList.toggle('red', remaining > 0);
+        }
+    }
+
+    function renderLedgerSheetPayments() {
+        const box = savedEl('ledger-pay-list');
+        if (!box || !ledgerDraft) return;
+        const core = ledgerCore();
+        if (!core) return;
+        if (!ledgerDraft.payments.length) {
+            box.innerHTML = `<div class="ledger-pay-empty">${L('No payments yet — add the first one below.', 'अभी कोई भुगतान नहीं — नीचे पहला जोड़ें।')}</div>`;
+        } else {
+            const sorted = ledgerDraft.payments.slice().sort((a, b) => (a.at || 0) - (b.at || 0));
+            box.innerHTML = sorted.map((payment) => `<div class="ledger-pay-item" data-payid="${Number(payment.id)}">
+                <span class="lp-ico"><i class="bi ${payment.mode === 'UPI' ? 'bi-phone' : payment.mode === 'Card' ? 'bi-credit-card-2-front' : 'bi-cash'}"></i></span>
+                <span class="lp-text">
+                    <b>${escapeHtml(core.formatMoney(payment.amount))}</b>
+                    <small>${escapeHtml(core.formatDate(new Date(payment.at), ledgerLang()))} · ${escapeHtml(payment.mode)}${payment.note ? ' · ' + escapeHtml(payment.note) : ''}</small>
+                </span>
+                <button type="button" class="lp-del" data-paydel="${Number(payment.id)}" aria-label="${L('Remove payment', 'भुगतान हटाएं')}"><i class="bi bi-x-lg"></i></button>
+            </div>`).join('');
+        }
+        updateLedgerSheetTotals();
+    }
+
+    function setLedgerPayDateToday() {
+        const input = savedEl('ledger-pay-date');
+        const core = ledgerCore();
+        if (input && core) input.value = core.todayIso();
+    }
+
+    function openLedgerSheet(mode, bill, options) {
+        if (vaultReadOnly) {
+            showAppToast(L('Saved data is locked — start fresh first', 'डेटा लॉक है — पहले नई शुरुआत करें'));
+            return;
+        }
+        if (!ledgerCore()) {
+            showAppToast(L('Ledger is not available', 'खाता उपलब्ध नहीं है'));
+            return;
+        }
+        const isEdit = mode === 'edit' && bill;
+        ledgerDraft = {
+            id: isEdit ? Number(bill.id) : null,
+            party: isEdit ? bill.party : '',
+            phone: isEdit ? bill.phone : '',
+            number: isEdit ? bill.number : '',
+            total: isEdit ? bill.total : '',
+            dueDate: isEdit ? bill.dueDate : '',
+            mode: isEdit ? bill.mode : 'Cash',
+            notes: isEdit ? bill.notes : '',
+            payments: isEdit ? bill.payments.map(payment => ({ ...payment })) : [],
+            createdAt: isEdit ? bill.createdAt : Date.now(),
+            updatedAt: Date.now()
+        };
+
+        savedEl('ledger-sheet-title').textContent = isEdit
+            ? L('Edit Bill', 'बिल बदलें')
+            : L('New Bill', 'नया बिल');
+        savedEl('ledger-party').value = ledgerDraft.party;
+        savedEl('ledger-phone').value = ledgerDraft.phone;
+        savedEl('ledger-number').value = ledgerDraft.number;
+        savedEl('ledger-total').value = ledgerDraft.total === '' ? '' : String(ledgerDraft.total);
+        savedEl('ledger-due').value = ledgerDraft.dueDate || '';
+        savedEl('ledger-mode').value = ledgerDraft.mode || 'Cash';
+        savedEl('ledger-notes').value = ledgerDraft.notes;
+        savedEl('ledger-pay-amount').value = '';
+        savedEl('ledger-pay-mode').value = 'Cash';
+        savedEl('ledger-pay-note').value = '';
+        setLedgerPayDateToday();
+        ledgerSheetError('');
+
+        const foot = savedEl('ledger-sheet-foot');
+        if (foot) {
+            foot.innerHTML = (isEdit
+                ? `<button type="button" class="saved-btn soft" id="ledger-delete"><i class="bi bi-trash3-fill"></i> ${L('Delete', 'हटाएं')}</button>`
+                : `<button type="button" class="saved-btn soft" id="ledger-cancel">${L('Cancel', 'रद्द')}</button>`) +
+                `<button type="button" class="saved-btn primary grow" id="ledger-save"><i class="bi bi-check-lg"></i> ${isEdit ? L('Save changes', 'बदलाव सेव करें') : L('Save bill', 'बिल सेव करें')}</button>`;
+        }
+
+        renderLedgerSheetPayments();
+        const overlay = savedEl('ledger-sheet-overlay');
+        overlay.classList.remove('hidden');
+        syncSavedBodyLock();
+        setTimeout(() => {
+            if (options && options.focusPay) {
+                const amount = savedEl('ledger-pay-amount');
+                const form = document.querySelector('.ledger-pay-form');
+                if (form && form.scrollIntoView) form.scrollIntoView({ block: 'center' });
+                if (amount) amount.focus();
+            } else {
+                savedEl('ledger-party')?.focus();
+            }
+        }, 250);
+    }
+
+    function closeLedgerSheet() {
+        const overlay = savedEl('ledger-sheet-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) return;
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#ledger-sheet-overlay')) active.blur();
+        overlay.classList.add('hidden');
+        ledgerDraft = null;
+        ledgerSheetError('');
+        syncSavedBodyLock();
+    }
+
+    function addLedgerPaymentFromForm() {
+        const core = ledgerCore();
+        if (!core || !ledgerDraft) return;
+        const amountInput = savedEl('ledger-pay-amount');
+        const amount = core.toAmount(amountInput ? amountInput.value : '');
+        if (!(amount > 0)) {
+            ledgerSheetError(L('Enter a payment amount', 'भुगतान राशि डालें'));
+            amountInput?.focus();
+            return;
+        }
+        const total = ledgerDraftTotal();
+        const already = ledgerDraftPaid();
+        if (total > 0 && core.roundMoney(already + amount) > core.roundMoney(total + 0.009)) {
+            ledgerSheetError(L('Payment is more than the remaining due', 'भुगतान बाकी राशि से ज़्यादा है'));
+            amountInput?.focus();
+            return;
+        }
+        const dateValue = savedEl('ledger-pay-date')?.value || core.todayIso();
+        const date = core.dateFromIso(dateValue);
+        const note = (savedEl('ledger-pay-note')?.value || '').trim();
+        ledgerDraft.payments.push({
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            amount,
+            at: date ? date.getTime() : Date.now(),
+            mode: core.normalizeMode(savedEl('ledger-pay-mode')?.value),
+            note: note.slice(0, 160)
+        });
+        if (amountInput) amountInput.value = '';
+        const noteEl = savedEl('ledger-pay-note');
+        if (noteEl) noteEl.value = '';
+        ledgerSheetError('');
+        renderLedgerSheetPayments();
+        playClickSound();
+        vibrate(8);
+        amountInput?.focus();
+    }
+
+    function removeLedgerDraftPayment(id) {
+        if (!ledgerDraft) return;
+        id = Number(id);
+        ledgerDraft.payments = ledgerDraft.payments.filter(payment => Number(payment.id) !== id);
+        renderLedgerSheetPayments();
+        showAppToast(L('Payment removed — save the bill', 'भुगतान हटाया — बिल सेव करें'));
+    }
+
+    async function saveLedgerBill() {
+        const core = ledgerCore();
+        if (!core || !ledgerDraft || ledgerSaving) return;
+        const party = (savedEl('ledger-party')?.value || '').trim();
+        const total = ledgerDraftTotal();
+        if (!party) {
+            ledgerSheetError(L('Party name is required', 'पार्टी का नाम ज़रूरी है'));
+            savedEl('ledger-party')?.focus();
+            return;
+        }
+        if (!(total > 0)) {
+            ledgerSheetError(L('Enter a bill total greater than zero', 'शून्य से ज़्यादा बिल राशि डालें'));
+            savedEl('ledger-total')?.focus();
+            return;
+        }
+        const paid = ledgerDraftPaid();
+        if (core.roundMoney(paid) > core.roundMoney(total + 0.009)) {
+            ledgerSheetError(L('Payments are more than the bill total', 'भुगतान बिल की कुल राशि से ज़्यादा है'));
+            return;
+        }
+
+        const normalized = core.normalizeBill({
+            id: ledgerDraft.id || Date.now(),
+            party,
+            phone: savedEl('ledger-phone')?.value || '',
+            number: savedEl('ledger-number')?.value || '',
+            total,
+            dueDate: savedEl('ledger-due')?.value || '',
+            mode: savedEl('ledger-mode')?.value || 'Cash',
+            notes: savedEl('ledger-notes')?.value || '',
+            payments: ledgerDraft.payments,
+            createdAt: ledgerDraft.createdAt,
+            updatedAt: Date.now()
+        });
+        if (!normalized) {
+            ledgerSheetError(L('Could not read this bill', 'यह बिल पढ़ा नहीं जा सका'));
+            return;
+        }
+
+        ledgerSaving = true;
+        const before = ledgerBills.slice();
+        if (ledgerDraft.id) {
+            const index = ledgerBills.findIndex(bill => Number(bill.id) === Number(ledgerDraft.id));
+            if (index !== -1) ledgerBills[index] = normalized;
+            else ledgerBills.push(normalized);
+        } else {
+            normalized.id = ledgerNextId(normalized.id);
+            ledgerBills.push(normalized);
+        }
+        const saved = await persistLedgerNow();
+        ledgerSaving = false;
+        if (!saved) {
+            ledgerBills = before;
+            showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
+            return;
+        }
+        closeLedgerSheet();
+        renderLedger();
+        showAppToast(L('Bill saved', 'बिल सेव हो गया'));
+    }
+
+    async function deleteLedgerBill(bill, fromSheet) {
+        if (!bill) return;
+        const core = ledgerCore();
+        const ok = await showConfirmModal(
+            L('Delete this bill and its payment history? You can undo right after.',
+                'यह बिल और भुगतान इतिहास हटाएं? तुरंत बाद अनडू कर सकते हैं।'),
+            L('Delete', 'हटाएं')
+        );
+        if (!ok) return;
+        const before = ledgerBills.slice();
+        ledgerBills = ledgerBills.filter(entry => Number(entry.id) !== Number(bill.id));
+        const saved = await persistLedgerNow();
+        if (!saved) {
+            ledgerBills = before;
+            showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
+            return;
+        }
+        if (fromSheet) closeLedgerSheet();
+        renderLedger();
+        showAppToast(L('Bill deleted', 'बिल हट गया'), L('Undo', 'अनडू'), async () => {
+            ledgerBills = before;
+            await persistLedgerNow();
+            renderLedger();
+            showAppToast(L('Restored', 'वापस आ गया'));
+        });
+    }
+
+    async function shareLedgerStatement(bill) {
+        const core = ledgerCore();
+        if (!core || !bill) return;
+        const related = ledgerRelatedBills(bill);
+        const statement = core.statementText(related.length ? related : [bill], {
+            lang: ledgerLang(),
+            party: core.partyName(bill),
+            phone: bill.phone,
+            now: Date.now()
+        });
+        const url = core.whatsappUrl(bill.phone, statement);
+        try {
+            const opened = window.open(url, '_blank');
+            if (!opened) throw new Error('blocked');
+            showAppToast(L('Opening WhatsApp…', 'WhatsApp खुल रहा है…'));
+        } catch (e) {
+            await copyTextSecurely(statement, L('Statement copied', 'स्टेटमेंट कॉपी हो गया'));
+        }
+    }
+
+    async function exportLedgerCsv() {
+        if (!ledgerBills.length || !ledgerCore()) return;
+        const core = ledgerCore();
+        const confirmed = await showConfirmModal(
+            L('CSV file is not encrypted. Anyone who gets this file can read it.',
+                'CSV फाइल एन्क्रिप्ट नहीं है। जिसके पास होगी वह पढ़ सकता है।'),
+            L('Export', 'एक्सपोर्ट')
+        );
+        if (!confirmed) return;
+
+        const columns = [
+            'bill_id', 'party', 'phone', 'bill_number', 'total', 'paid', 'remaining',
+            'status', 'due_date', 'payment_mode', 'notes', 'payments', 'created_at'
+        ];
+        const rows = ledgerBills.slice().map((bill) => ({
+            bill_id: bill.id,
+            party: bill.party,
+            phone: bill.phone,
+            bill_number: bill.number,
+            total: core.roundMoney(bill.total),
+            paid: core.paidAmount(bill),
+            remaining: core.remainingAmount(bill),
+            status: core.statusKey(bill),
+            due_date: bill.dueDate,
+            payment_mode: bill.mode,
+            notes: bill.notes,
+            payments: (bill.payments || []).map(payment =>
+                `${new Date(payment.at).toISOString().slice(0, 10)} ${payment.amount} ${payment.mode}` +
+                (payment.note ? ` (${payment.note})` : '')
+            ).join(' | '),
+            created_at: csvIsoDate(bill.createdAt)
+        }));
+        const numeric = new Set(['bill_id', 'total', 'paid', 'remaining']);
+        const csv = buildCsvWithColumns(rows, columns, numeric);
+        const filename = csvFileName('khata-ledger');
+        const cap = window.Capacitor;
+        const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+        const share = cap && cap.Plugins && cap.Plugins.Share;
+        let written = false;
+        try {
+            if (fs && fs.writeFile && share && share.share) {
+                const result = await fs.writeFile({
+                    path: filename, data: csv, directory: 'CACHE', encoding: 'utf8'
+                });
+                written = true;
+                await share.share({ title: 'Khata / Ledger', files: [result.uri] });
+                showAppToast(L('CSV shared', 'CSV शेयर हो गई'));
+                return;
+            }
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            showAppToast(L('CSV downloaded', 'CSV डाउनलोड हो गई'));
+        } catch (e) {
+            const msg = String((e && e.message) || '');
+            if (!/abort|cancel/i.test(msg)) showAppToast(L('Could not export CSV', 'CSV एक्सपोर्ट नहीं हो सकी'));
+        } finally {
+            if (written) {
+                try { await fs.deleteFile({ path: filename, directory: 'CACHE' }); } catch (e) {}
+            }
+        }
+    }
+
+    function toggleLedgerFilters() {
+        const box = savedEl('khata-filters');
+        const btn = savedEl('khata-filters-toggle');
+        if (!box) return;
+        const show = box.classList.contains('hidden');
+        box.classList.toggle('hidden', !show);
+        btn?.classList.toggle('active', show);
+        btn?.setAttribute('aria-expanded', show ? 'true' : 'false');
+    }
+
+    function initLedgerFeature() {
+        savedEl('open-khata-page')?.addEventListener('click', () => {
+            playClickSound();
+            openSavedPage('khata-page');
+            loadLedger().then(renderLedger);
+        });
+        savedEl('khata-add')?.addEventListener('click', () => {
+            playClickSound();
+            openLedgerSheet('new');
+        });
+        savedEl('khata-search-input')?.addEventListener('input', (e) => {
+            ledgerQuery = e.target.value;
+            clearTimeout(ledgerSearchTimer);
+            ledgerSearchTimer = setTimeout(renderLedger, 140);
+        });
+        savedEl('khata-search-input')?.addEventListener('search', (e) => {
+            ledgerQuery = e.target.value;
+            renderLedger();
+        });
+        savedEl('khata-filters-toggle')?.addEventListener('click', () => {
+            const box = savedEl('khata-filters');
+            const btn = savedEl('khata-filters-toggle');
+            if (!box) return;
+            const show = box.classList.contains('hidden');
+            box.classList.toggle('hidden', !show);
+            btn?.classList.toggle('active', show);
+            btn?.setAttribute('aria-expanded', show ? 'true' : 'false');
+        });
+        savedEl('khata-dash')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-kfilter]');
+            if (!btn) return;
+            ledgerFilter = btn.dataset.kfilter;
+            if (LEDGER_FILTERS.indexOf(ledgerFilter) === -1) ledgerFilter = 'all';
+            renderLedger();
+        });
+        savedEl('khata-filters')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-kfilter]');
+            if (!btn) return;
+            ledgerFilter = btn.dataset.kfilter;
+            if (LEDGER_FILTERS.indexOf(ledgerFilter) === -1) ledgerFilter = 'all';
+            renderLedger();
+        });
+        savedEl('khata-list')?.addEventListener('click', (e) => {
+            if (e.target.closest('[data-kclear]')) {
+                clearLedgerFilters();
+                return;
+            }
+            if (e.target.closest('[data-lact-add]')) {
+                openLedgerSheet('new');
+                return;
+            }
+            const card = e.target.closest('.khata-bill');
+            if (!card) return;
+            const bill = ledgerBillById(card.dataset.id);
+            if (!bill) return;
+            const btn = e.target.closest('[data-lact]');
+            if (!btn || btn.disabled) return;
+            const action = btn.dataset.lact;
+            if (action === 'pay') openLedgerSheet('edit', bill, { focusPay: true });
+            else if (action === 'edit') openLedgerSheet('edit', bill);
+            else if (action === 'share') shareLedgerStatement(bill);
+            else if (action === 'del') deleteLedgerBill(bill, false);
+        });
+
+        // Sheet close
+        savedEl('ledger-sheet-close')?.addEventListener('click', closeLedgerSheet);
+        savedEl('ledger-sheet-overlay')?.addEventListener('click', (e) => {
+            if (e.target === savedEl('ledger-sheet-overlay')) closeLedgerSheet();
+        });
+        savedEl('ledger-total')?.addEventListener('input', () => {
+            ledgerSheetError('');
+            updateLedgerSheetTotals();
+        });
+        savedEl('ledger-pay-add')?.addEventListener('click', addLedgerPaymentFromForm);
+        savedEl('ledger-pay-list')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-paydel]');
+            if (btn) removeLedgerDraftPayment(btn.dataset.paydel);
+        });
+        savedEl('ledger-pay-amount')?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                addLedgerPaymentFromForm();
+            }
+        });
+        savedEl('ledger-sheet-foot')?.addEventListener('click', (e) => {
+            if (e.target.closest('#ledger-save')) {
+                saveLedgerBill();
+                return;
+            }
+            if (e.target.closest('#ledger-cancel') || e.target.closest('#ledger-delete')) {
+                const deleteBtn = e.target.closest('#ledger-delete');
+                if (deleteBtn) {
+                    const bill = ledgerDraft && ledgerDraft.id ? ledgerBillById(ledgerDraft.id) : null;
+                    if (bill) deleteLedgerBill(bill, true);
+                    return;
+                }
+                closeLedgerSheet();
+            }
+        });
+        savedEl('export-khata-btn')?.addEventListener('click', () => {
+            playClickSound();
+            exportLedgerCsv();
         });
     }
 
@@ -6628,6 +8319,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const BACKUP_REMINDER_MS = 7 * 24 * 60 * 60 * 1000;
     const BACKUP_MAX_FILE_BYTES = 25 * 1024 * 1024;
     const BACKUP_MAX_SAVED = 20000;
+    const BACKUP_MAX_LEDGER = 20000;
     const BACKUP_MAX_HISTORY = 500;
     const BACKUP_MAX_HISTORY_KEPT = 50;
     const BACKUP_RESULT_KEYS = [
@@ -6659,7 +8351,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function backupHasData() {
-        return savedItems.length > 0 || (appState.history && appState.history.length > 0);
+        return savedItems.length > 0 || ledgerBills.length > 0 ||
+            (appState.history && appState.history.length > 0);
     }
 
     function backupDue() {
@@ -6671,7 +8364,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function backupStatusLabel() {
         const last = backupLastAt();
-        return last ? `Last backup: ${savedFormatDateTime(last)}` : 'Never backed up';
+        return last
+            ? L(`Last backup: ${savedFormatDateTime(last)}`, `आखिरी बैकअप: ${savedFormatDateTime(last)}`)
+            : L('Never backed up', 'अभी बैकअप नहीं');
     }
 
     function updateBackupReminder() {
@@ -6688,18 +8383,19 @@ document.addEventListener('DOMContentLoaded', () => {
             if (vaultReadOnly) {
                 status.classList.add('warn');
                 status.innerHTML = `<i class="bi bi-shield-exclamation"></i>` +
-                    `<div><b>Saved data is locked</b>` +
-                    `<small>Start fresh, then restore your encrypted backup.</small></div>` +
-                    `<button type="button" class="backup-status-reset" data-vault-reset>Start fresh</button>`;
+                    `<div><b>${L('Saved data is locked', 'सेव डेटा लॉक है')}</b>` +
+                    `<small>${L('Start fresh, then restore your encrypted backup.', 'नई शुरुआत करें, फिर एन्क्रिप्टेड बैकअप रिस्टोर करें।')}</small></div>` +
+                    `<button type="button" class="backup-status-reset" data-vault-reset>${L('Start fresh', 'नई शुरुआत')}</button>`;
             } else {
                 const last = backupLastAt();
-                const total = savedItems.length;
+                const total = savedItems.length + ledgerBills.length;
                 status.classList.toggle('warn', !last);
                 status.innerHTML = `<i class="bi ${last ? 'bi-shield-check' : 'bi-shield-exclamation'}"></i>` +
-                    `<div><b>${last ? escapeHtml(backupStatusLabel()) : 'No backup yet'}</b>` +
+                    `<div><b>${last ? escapeHtml(backupStatusLabel()) : L('No backup yet', 'अभी बैकअप नहीं')}</b>` +
                     `<small>${total
-                        ? `${total} item${total === 1 ? '' : 's'} stored only on this phone`
-                        : 'Nothing saved yet'}</small></div>`;
+                        ? L(`${total} item${total === 1 ? '' : 's'} stored only on this phone`,
+                            `${total} आइटम सिर्फ इस फोन पर सेव ${total === 1 ? 'है' : 'हैं'}`)
+                        : L('Nothing saved yet', 'अभी कुछ सेव नहीं')}</small></div>`;
             }
         }
     }
@@ -6718,7 +8414,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (label) {
             label.textContent = backupRestoreName
                 ? backupRestoreName
-                : (backupRestoreText ? 'Backup file ready' : 'From Files or Google Drive');
+                : (backupRestoreText
+                    ? L('Backup file ready', 'बैकअप फाइल तैयार')
+                    : L('From Files or Google Drive', 'Files या Google Drive से'));
         }
     }
 
@@ -6728,13 +8426,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const restoreBtn = savedEl('backup-restore-btn');
         if (createBtn) {
             createBtn.innerHTML = busy && action === 'create'
-                ? '<i class="bi bi-hourglass-split"></i> Encrypting…'
-                : '<i class="bi bi-shield-lock-fill"></i> Create encrypted backup';
+                ? `<i class="bi bi-hourglass-split"></i> ${L('Encrypting…', 'एन्क्रिप्ट हो रहा है…')}`
+                : `<i class="bi bi-shield-lock-fill"></i> ${L('Create encrypted backup', 'एन्क्रिप्टेड बैकअप बनाएं')}`;
         }
         if (restoreBtn) {
             restoreBtn.innerHTML = busy && action === 'restore'
-                ? '<i class="bi bi-hourglass-split"></i> Decrypting…'
-                : '<i class="bi bi-arrow-counterclockwise"></i> Restore backup';
+                ? `<i class="bi bi-hourglass-split"></i> ${L('Decrypting…', 'डिक्रिप्ट हो रहा है…')}`
+                : `<i class="bi bi-arrow-counterclockwise"></i> ${L('Restore backup', 'बैकअप रिस्टोर करें')}`;
         }
         updateBackupPage();
     }
@@ -6746,6 +8444,7 @@ document.addEventListener('DOMContentLoaded', () => {
             exportedAt: new Date().toISOString(),
             data: {
                 saved: savedItems.map(item => ({ ...item })),
+                ledger: ledgerBills.map(bill => JSON.parse(JSON.stringify(bill))),
                 history: (appState.history || []).map(entry => ({ ...entry })),
                 results: vaultResults ? JSON.parse(JSON.stringify(vaultResults)) : null,
                 settings: {
@@ -6776,29 +8475,29 @@ document.addEventListener('DOMContentLoaded', () => {
     function showBackupError(error) {
         const code = error && error.code;
         if (code === 'UNSUPPORTED_VERSION') {
-            showAppToast('This backup needs a newer app version');
+            showAppToast(L('This backup needs a newer app version', 'यह बैकअप नए ऐप वर्जन के लिए है'));
         } else if (code === 'INVALID_FORMAT' || code === 'INVALID_PAYLOAD') {
-            showAppToast('Not a valid .icbackup file');
+            showAppToast(L('Not a valid .icbackup file', 'यह सही .icbackup फाइल नहीं है'));
         } else if (code === 'WRONG_PASSWORD_OR_CORRUPT') {
-            showAppToast('Wrong password or damaged backup');
+            showAppToast(L('Wrong password or damaged backup', 'पासवर्ड गलत है या बैकअप खराब है'));
         } else {
-            showAppToast((error && error.message) || 'Could not read backup');
+            showAppToast((error && error.message) || L('Could not read backup', 'बैकअप पढ़ा नहीं जा सका'));
         }
     }
 
     async function createBackup() {
         if (backupBusy) return;
         if (vaultReadOnly) {
-            showAppToast('Saved data is locked — start fresh first');
+            showAppToast(L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
             return;
         }
         const crypto = backupCrypto();
         if (!crypto) {
-            showAppToast('Encryption is not available on this device');
+            showAppToast(L('Encryption is not available on this device', 'इस डिवाइस पर एन्क्रिप्शन उपलब्ध नहीं है'));
             return;
         }
         if (!backupHasData()) {
-            showAppToast('Nothing to back up yet');
+            showAppToast(L('Nothing to back up yet', 'अभी बैकअप के लिए कुछ नहीं'));
             return;
         }
 
@@ -6807,12 +8506,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const password = passwordEl ? passwordEl.value : '';
         const confirm = confirmEl ? confirmEl.value : '';
         if (password.length < crypto.MIN_PASSWORD_LENGTH) {
-            showAppToast(`Use at least ${crypto.MIN_PASSWORD_LENGTH} characters`);
+            showAppToast(L(`Use at least ${crypto.MIN_PASSWORD_LENGTH} characters`,
+                `कम से कम ${crypto.MIN_PASSWORD_LENGTH} अक्षर इस्तेमाल करें`));
             passwordEl?.focus();
             return;
         }
         if (password !== confirm) {
-            showAppToast('Passwords do not match');
+            showAppToast(L('Passwords do not match', 'पासवर्ड मेल नहीं खाते'));
             confirmEl?.focus();
             return;
         }
@@ -6840,7 +8540,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     encoding: 'utf8'
                 });
                 written = true;
-                await share.share({ title: 'Interest Calculator backup', files: [result.uri] });
+                await share.share({ title: L('Interest Calculator backup', 'इंटरेस्ट कैलकुलेटर बैकअप'), files: [result.uri] });
             } else {
                 const blob = new Blob([fileText], { type: 'application/octet-stream' });
                 const url = URL.createObjectURL(blob);
@@ -6857,15 +8557,15 @@ document.addEventListener('DOMContentLoaded', () => {
             if (passwordEl) passwordEl.value = '';
             if (confirmEl) confirmEl.value = '';
             updateBackupPage();
-            showAppToast('Encrypted backup created');
+            showAppToast(L('Encrypted backup created', 'एन्क्रिप्टेड बैकअप बन गया'));
         } catch (e) {
             const msg = String((e && e.message) || '');
             if (!/abort|cancel/i.test(msg)) {
                 showAppToast(e && e.code === 'NO_CRYPTO'
-                    ? 'Encryption is not available on this device'
+                    ? L('Encryption is not available on this device', 'इस डिवाइस पर एन्क्रिप्शन उपलब्ध नहीं है')
                     : e && e.code === 'BACKUP_TOO_LARGE'
-                        ? 'Too much data for one backup file'
-                        : 'Could not create backup');
+                        ? L('Too much data for one backup file', 'एक बैकअप फाइल के लिए डेटा बहुत ज़्यादा है')
+                        : L('Could not create backup', 'बैकअप नहीं बन सका'));
             }
         } finally {
             if (written && filename) {
@@ -6883,11 +8583,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!file) return;
         const crypto = backupCrypto();
         if (!crypto) {
-            showAppToast('Encryption is not available on this device');
+            showAppToast(L('Encryption is not available on this device', 'इस डिवाइस पर एन्क्रिप्शन उपलब्ध नहीं है'));
             return;
         }
         if (file.size > BACKUP_MAX_FILE_BYTES) {
-            showAppToast('Backup file is too large');
+            showAppToast(L('Backup file is too large', 'बैकअप फाइल बहुत बड़ी है'));
             return;
         }
         const reader = new FileReader();
@@ -6905,10 +8605,10 @@ document.addEventListener('DOMContentLoaded', () => {
             backupRestoreText = text;
             backupRestoreName = file.name || 'backup.icbackup';
             updateBackupPage();
-            showAppToast('Backup file ready');
+            showAppToast(L('Backup file ready', 'बैकअप फाइल तैयार'));
             savedEl('restore-password')?.focus();
         };
-        reader.onerror = () => showAppToast('Could not read backup file');
+        reader.onerror = () => showAppToast(L('Could not read backup file', 'बैकअप फाइल पढ़ी नहीं जा सकी'));
         reader.readAsText(file);
     }
 
@@ -6958,6 +8658,60 @@ document.addEventListener('DOMContentLoaded', () => {
             used.add(id);
             item.id = id;
             out.push(item);
+        });
+        return out;
+    }
+
+    function ledgerFingerprint(bill) {
+        return [
+            bill.party, bill.phone, bill.number, bill.total, bill.dueDate, bill.createdAt,
+            (bill.payments || []).map(payment =>
+                [payment.amount, payment.at, payment.mode, payment.note].join('~')
+            ).join(';')
+        ].join('|');
+    }
+
+    function backupLedgerList(raw) {
+        if (!Array.isArray(raw)) return [];
+        const out = [];
+        const used = new Set();
+        const seen = new Set();
+        let bump = 0;
+        raw.slice(0, BACKUP_MAX_LEDGER).forEach((entry) => {
+            const bill = normalizeLedgerBill(entry);
+            if (!bill) return;
+            const fingerprint = ledgerFingerprint(bill);
+            if (seen.has(fingerprint)) return;
+            seen.add(fingerprint);
+            let id = Number(bill.id);
+            while (used.has(id)) {
+                bump += 1;
+                id = Date.now() + bump;
+            }
+            used.add(id);
+            bill.id = id;
+            out.push(bill);
+        });
+        return out;
+    }
+
+    function backupMergeLedger(existing, imported) {
+        const out = existing.slice();
+        const used = new Set(out.map(bill => Number(bill.id)));
+        const seen = new Set(out.map(ledgerFingerprint));
+        let bump = 0;
+        imported.forEach((bill) => {
+            const fingerprint = ledgerFingerprint(bill);
+            if (seen.has(fingerprint)) return;
+            seen.add(fingerprint);
+            let id = Number(bill.id);
+            while (used.has(id)) {
+                bump += 1;
+                id = Date.now() + bump;
+            }
+            used.add(id);
+            bill.id = id;
+            out.push(bill);
         });
         return out;
     }
@@ -7030,22 +8784,22 @@ document.addEventListener('DOMContentLoaded', () => {
     async function restoreBackup() {
         if (backupBusy) return;
         if (!backupRestoreText) {
-            showAppToast('Choose a backup file first');
+            showAppToast(L('Choose a backup file first', 'पहले बैकअप फाइल चुनें'));
             return;
         }
         if (vaultReadOnly) {
-            showAppToast('Saved data is locked — start fresh first');
+            showAppToast(L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
             return;
         }
         const crypto = backupCrypto();
         if (!crypto) {
-            showAppToast('Encryption is not available on this device');
+            showAppToast(L('Encryption is not available on this device', 'इस डिवाइस पर एन्क्रिप्शन उपलब्ध नहीं है'));
             return;
         }
         const passwordEl = savedEl('restore-password');
         const password = passwordEl ? passwordEl.value : '';
         if (!password) {
-            showAppToast('Enter the backup password');
+            showAppToast(L('Enter the backup password', 'बैकअप पासवर्ड डालें'));
             passwordEl?.focus();
             return;
         }
@@ -7069,6 +8823,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let beforeSaved = null;
         let beforeHistory = null;
         let beforeResults = null;
+        let beforeLedger = null;
         try {
             if (!payload || payload.app !== 'interest-calculator' ||
                 !payload.data || typeof payload.data !== 'object') {
@@ -7079,26 +8834,47 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? payload.data.saved.slice(0, BACKUP_MAX_SAVED)
                 : [];
             const imported = backupUniqueSaved(rawSaved);
+            const importedLedger = backupLedgerList(payload.data.ledger);
             const importedHistory = backupHistory(payload.data.history);
             const importedResults = backupResults(payload.data.results);
             const savedCount = imported.filter(item => item.clearedAt == null).length;
             const billCount = imported.length - savedCount;
+            const ledgerCount = importedLedger.length;
             const historyCount = importedHistory.length;
 
-            if (!imported.length && !importedHistory.length) {
-                showAppToast('This backup has no saved calculations or history');
+            if (!imported.length && !importedLedger.length && !importedHistory.length) {
+                showAppToast(L('This backup has no saved calculations, bills or history',
+                    'इस बैकअप में कोई सेव कैलकुलेशन, बिल या हिस्ट्री नहीं है'));
                 setBackupBusy(false);
                 return;
             }
 
             const parts = [];
-            if (savedCount) parts.push(`${savedCount} saved calculation${savedCount === 1 ? '' : 's'}`);
-            if (billCount) parts.push(`${billCount} cleared bill${billCount === 1 ? '' : 's'}`);
-            if (historyCount) parts.push(`${historyCount} history entr${historyCount === 1 ? 'y' : 'ies'}`);
+            const partsHi = [];
+            if (savedCount) {
+                parts.push(`${savedCount} saved calculation${savedCount === 1 ? '' : 's'}`);
+                partsHi.push(`${savedCount} सेव कैलकुलेशन`);
+            }
+            if (billCount) {
+                parts.push(`${billCount} cleared bill${billCount === 1 ? '' : 's'}`);
+                partsHi.push(`${billCount} क्लियर बिल`);
+            }
+            if (ledgerCount) {
+                parts.push(`${ledgerCount} khata bill${ledgerCount === 1 ? '' : 's'}`);
+                partsHi.push(`${ledgerCount} खाता बिल`);
+            }
+            if (historyCount) {
+                parts.push(`${historyCount} history entr${historyCount === 1 ? 'y' : 'ies'}`);
+                partsHi.push(`${historyCount} हिस्ट्री एंट्री`);
+            }
             const message = mode === 'replace'
-                ? `Replace all data on this phone with ${parts.join(', ')}? This cannot be undone.`
-                : `Add ${parts.join(', ')} to this phone? Existing items are kept.`;
-            const confirmed = await showConfirmModal(message, mode === 'replace' ? 'Replace' : 'Merge');
+                ? L(`Replace all data on this phone with ${parts.join(', ')}? This cannot be undone.`,
+                    `इस फोन का सारा डेटा ${partsHi.join(', ')} से बदलें? इसे वापस नहीं लाया जा सकता।`)
+                : L(`Add ${parts.join(', ')} to this phone? Existing items are kept.`,
+                    `इस फोन पर ${partsHi.join(', ')} जोड़ें? मौजूदा आइटम बने रहेंगे।`);
+            const confirmed = await showConfirmModal(message, mode === 'replace'
+                ? L('Replace', 'रीप्लेस करें')
+                : L('Merge', 'जोड़ें'));
             if (!confirmed) {
                 setBackupBusy(false);
                 return;
@@ -7107,29 +8883,37 @@ document.addEventListener('DOMContentLoaded', () => {
             beforeSaved = savedItems.slice();
             beforeHistory = appState.history.slice();
             beforeResults = vaultResults ? JSON.parse(JSON.stringify(vaultResults)) : null;
+            beforeLedger = ledgerBills.slice();
 
             let nextSaved;
             let nextHistory;
             let nextResults;
+            let nextLedger;
             if (mode === 'replace') {
                 nextSaved = imported;
                 nextHistory = importedHistory;
                 nextResults = importedResults;
+                nextLedger = importedLedger;
             } else {
                 nextSaved = backupMergeSaved(beforeSaved, imported);
                 nextHistory = backupHistory(beforeHistory.concat(importedHistory));
                 nextResults = backupMergeResults(beforeResults, importedResults);
+                nextLedger = backupMergeLedger(beforeLedger, importedLedger);
             }
 
             savedItems = nextSaved;
             appState.history = nextHistory;
             vaultResults = nextResults;
+            ledgerBills = nextLedger;
             const writes = await Promise.all([
                 vaultSetNow('saved', savedItems),
                 vaultSetNow('history', appState.history),
-                vaultSetNow('results', vaultResults || {})
+                vaultSetNow('results', vaultResults || {}),
+                vaultSetNow('ledger', ledgerBills)
             ]);
-            if (writes.some(ok => !ok)) throw new Error('Could not write restored data');
+            if (writes.some(ok => !ok)) {
+                throw new Error(L('Restored data could not be saved', 'रिस्टोर डेटा सेव नहीं हो सका'));
+            }
 
             try { applyBackupSettings(payload.data.settings); } catch (e) {}
 
@@ -7146,6 +8930,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (fileInput) fileInput.value = '';
 
             renderSavedLists();
+            renderLedger();
             renderHistory();
             if (vaultResults) restoreResultsFromStorage(vaultResults);
 
@@ -7163,24 +8948,30 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             updateBackupPage();
-            showAppToast(`Restored ${nextSaved.length} item${nextSaved.length === 1 ? '' : 's'}`);
+            const restoredTotal = nextSaved.length + nextLedger.length;
+            showAppToast(L(
+                `Restored ${restoredTotal} item${restoredTotal === 1 ? '' : 's'}${nextLedger.length ? ` (${nextLedger.length} khata)` : ''}`,
+                `${restoredTotal} आइटम रिस्टोर हुए${nextLedger.length ? ` (${nextLedger.length} खाता)` : ''}`));
         } catch (e) {
             if (beforeSaved) {
                 savedItems = beforeSaved;
                 appState.history = beforeHistory;
                 vaultResults = beforeResults;
+                if (beforeLedger) ledgerBills = beforeLedger;
                 try {
                     await Promise.all([
                         vaultSetNow('saved', savedItems),
                         vaultSetNow('history', appState.history),
-                        vaultSetNow('results', vaultResults || {})
+                        vaultSetNow('results', vaultResults || {}),
+                        vaultSetNow('ledger', ledgerBills)
                     ]);
                 } catch (ignored) {}
                 renderSavedLists();
+                renderLedger();
                 renderHistory();
                 if (vaultResults) restoreResultsFromStorage(vaultResults);
             }
-            showAppToast((e && e.message) || 'Could not restore backup');
+            showAppToast((e && e.message) || L('Could not restore backup', 'बैकअप रिस्टोर नहीं हो सका'));
         } finally {
             setBackupBusy(false);
         }
@@ -7189,9 +8980,11 @@ document.addEventListener('DOMContentLoaded', () => {
     function maybeShowBackupReminder() {
         if (backupReminderShown || appLocked || !backupDue()) return;
         backupReminderShown = true;
-        showAppToast('Your data is only on this phone — back it up', 'Back up', () => {
-            openSavedPage('backup-page');
-        });
+        showAppToast(
+            L('Your data is only on this phone — back it up', 'आपका डेटा सिर्फ इस फोन पर है — बैकअप लें'),
+            L('Back up', 'बैकअप'),
+            () => { openSavedPage('backup-page'); }
+        );
     }
 
     function initBackupFeature() {
@@ -7230,7 +9023,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     localStorage.setItem(BACKUP_SNOOZE_KEY, String(Date.now() + BACKUP_REMINDER_MS));
                 } catch (err) {}
                 updateBackupReminder();
-                showAppToast('Backup reminder paused for 7 days');
+                showAppToast(L('Backup reminder paused for 7 days', 'बैकअप रिमाइंडर 7 दिन के लिए रुका'));
             }
         });
 
@@ -7239,7 +9032,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     initSecurityFeatures();
     initSavedFeature();
+    initLedgerFeature();
+    initUiLanguageFeature();
     initBackupFeature();
+    applyUiLanguage();
     cleanupLegacyMirrors();
     sweepExportCache();
 
