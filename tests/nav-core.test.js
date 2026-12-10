@@ -5,7 +5,7 @@ const nav = require('../web/static/js/nav-core.js');
 test('nav: default quick set keeps the five primary calculators', () => {
     const state = nav.defaultState();
     assert.deepEqual(state.quick, ['interest', 'emi', 'settlement', 'split', 'discount']);
-    assert.deepEqual(nav.menuTabs(state), ['compare', 'normal']);
+    assert.deepEqual(nav.menuTabs(state), ['invoice', 'compare', 'normal']);
     assert.equal(state.counts.interest, 0);
 });
 
@@ -25,7 +25,7 @@ test('nav: normalizeState trims an overlong quick list to the first five canonic
         quick: ['compare', 'normal', 'discount', 'split', 'settlement', 'emi', 'interest']
     });
     assert.deepEqual(state.quick, ['interest', 'emi', 'settlement', 'split', 'discount']);
-    assert.deepEqual(nav.menuTabs(state), ['compare', 'normal']);
+    assert.deepEqual(nav.menuTabs(state), ['invoice', 'compare', 'normal']);
 });
 
 test('nav: using a quick tab only increments its counter', () => {
@@ -49,7 +49,7 @@ test('nav: menu tab is promoted once it clears uses and margin', () => {
     state = nav.recordUsage(state, 'compare');
     assert.equal(state.counts.compare, 3);
     assert.deepEqual(state.quick, ['emi', 'settlement', 'split', 'discount', 'compare']);
-    assert.deepEqual(nav.menuTabs(state), ['interest', 'normal']);
+    assert.deepEqual(nav.menuTabs(state), ['interest', 'invoice', 'normal']);
 });
 
 test('nav: margin prevents a busy but not-dominant tab from displacing one', () => {
@@ -105,7 +105,7 @@ test('nav: hysteresis stops a demoted tab bouncing back immediately', () => {
     assert.deepEqual(state.quick, ['emi', 'settlement', 'split', 'discount', 'compare']);
 });
 
-test('nav: the two menu-only calculators can both reach the bar', () => {
+test('nav: the menu-only calculators can all reach the bar', () => {
     let state = nav.defaultState();
     state.counts = {
         interest: 0,
@@ -125,7 +125,7 @@ test('nav: the two menu-only calculators can both reach the bar', () => {
     state = nav.recordUsage(state, 'normal');
     state = nav.recordUsage(state, 'normal');
     assert.deepEqual(state.quick, ['settlement', 'split', 'discount', 'compare', 'normal']);
-    assert.deepEqual(nav.menuTabs(state), ['interest', 'emi']);
+    assert.deepEqual(nav.menuTabs(state), ['interest', 'emi', 'invoice']);
 });
 
 test('nav: quick tabs stay in canonical order regardless of use order', () => {
@@ -145,6 +145,7 @@ test('nav: history types map to calculator tabs', () => {
     assert.equal(nav.historyKey('Settlement'), 'settlement');
     assert.equal(nav.historyKey('Bill Split'), 'split');
     assert.equal(nav.historyKey('Discount'), 'discount');
+    assert.equal(nav.historyKey('Invoice'), 'invoice');
     assert.equal(nav.historyKey('Comparison'), 'compare');
     assert.equal(nav.historyKey('Calculator'), 'normal');
     assert.equal(nav.historyKey('Something else'), null);

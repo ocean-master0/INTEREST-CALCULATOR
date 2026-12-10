@@ -5094,14 +5094,25 @@ document.addEventListener('DOMContentLoaded', () => {
         flushVault('saved');
     }
 
+    function invoiceCore() {
+        return window.ICInvoiceCore || null;
+    }
+
     function normalizeSavedItem(raw) {
         if (!raw || typeof raw !== 'object') return null;
         const id = Math.floor(Number(raw.id));
         if (!Number.isFinite(id)) return null;
         const result = Number(raw.result);
         const savedAt = Number(raw.savedAt) || Date.now();
+        // Invoices reuse the saved-item schema: `kind: 'invoice'` carries the
+        // GST payload so Saved/Bill Clear, backup, merge and undo keep working
+        // exactly as they do for ordinary calculations.
+        const core = invoiceCore();
+        const invoice = raw.kind === 'invoice' && core ? core.normalizeInvoice(raw.invoice) : null;
         return {
             id,
+            kind: invoice ? 'invoice' : '',
+            invoice: invoice,
             title: String(raw.title || '').slice(0, 80),
             expr: String(raw.expr || '').slice(0, 500),
             result: Number.isFinite(result) ? result : 0,
@@ -5453,6 +5464,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function savedCardHtml(item, isBill) {
+        if (item.kind === 'invoice' && item.invoice) {
+            return savedInvoiceCardHtml(item, isBill);
+        }
         const tokens = savedQueryTokens();
         const reminderTime = item.reminder ? new Date(item.reminder).getTime() : NaN;
         const hasReminder = Number.isFinite(reminderTime);
@@ -5495,6 +5509,52 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="saved-result">= ${savedHighlight(formatNumber(item.result), tokens)}</div>
             ${item.desc ? `<p class="saved-desc">${savedHighlight(item.desc, tokens)}</p>` : ''}
             <div>${pinChip}${folderChip}${partyChip}${tagChips}${reminderChip}</div>
+            <small>${L('Saved:', 'सेव:')} ${escapeHtml(savedFormatDateTime(item.savedAt))}</small>
+        </article>`;
+    }
+
+    function savedInvoiceCardHtml(item, isBill) {
+        const core = invoiceCore();
+        const inv = core ? core.normalizeInvoice(item.invoice) : null;
+        const totals = inv ? core.calculateInvoice(inv) : null;
+        if (!inv || !totals || totals.error) return '';
+        const tokens = savedQueryTokens();
+        const selected = savedSelectMode && savedSelection.has(Number(item.id));
+        const business = inv.business.name || L('GST Invoice', 'जीएसटी बिल');
+        const customer = inv.customer.name;
+        const dateLabel = invoiceDateDisplay(inv.date || item.savedAt);
+        const actions = isBill
+            ? savedActionButton('edit', L('Open', 'खोलें'), 'bi-pencil-fill') +
+              savedActionButton('share', L('Share', 'शेयर'), 'bi-share-fill') +
+              savedActionButton('back', L('Move back to Saved', 'सेव में वापस'), 'bi-arrow-counterclockwise') +
+              savedActionButton('del', L('Delete', 'हटाएं'), 'bi-trash3-fill')
+            : savedActionButton('edit', L('Open', 'खोलें'), 'bi-pencil-fill') +
+              savedActionButton('share', L('Share', 'शेयर'), 'bi-share-fill') +
+              savedActionButton('paid', L('Mark as Paid', 'भुगतान हुआ'), 'bi-check2-circle') +
+              savedActionButton('del', L('Delete', 'हटाएं'), 'bi-trash3-fill');
+        const check = savedSelectMode
+            ? `<span class="saved-check${selected ? ' on' : ''}" aria-hidden="true"><i class="bi bi-check-lg"></i></span>`
+            : '';
+        const itemCount = (inv.items || []).length;
+        const gstChip = totals.tax > 0
+            ? `<span class="saved-chip inv"><i class="bi bi-percent"></i>GST ${escapeHtml(String(totals.gstRate))}%</span>`
+            : '';
+        const upiChip = inv.business.upi
+            ? `<span class="saved-chip inv"><i class="bi bi-qr-code"></i>UPI</span>`
+            : '';
+
+        return `<article class="saved-item invoice${isBill ? ' bill' : ''}${selected ? ' selected' : ''}${savedSelectMode ? ' selectable' : ''}" data-id="${Number(item.id)}">
+            <div class="saved-acts">${actions}</div>
+            ${check}
+            ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>${L('Paid', 'भुगतान')} · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
+            <h3>${savedHighlight(business, tokens)}</h3>
+            <p class="saved-expr">${savedHighlight(inv.number || L('No bill number', 'बिल नंबर नहीं'), tokens)} · ${escapeHtml(dateLabel)}</p>
+            <div class="saved-result">= ${escapeHtml(core.money(totals.total))}</div>
+            ${customer ? `<p class="saved-desc">${L('Bill to', 'ग्राहक')}: ${savedHighlight(customer, tokens)}</p>` : ''}
+            <div>
+                <span class="saved-chip inv"><i class="bi bi-receipt-cutoff"></i>${escapeHtml(String(itemCount))} ${L(itemCount === 1 ? 'item' : 'items', 'आइटम')}</span>
+                ${gstChip}${upiChip}
+            </div>
             <small>${L('Saved:', 'सेव:')} ${escapeHtml(savedFormatDateTime(item.savedAt))}</small>
         </article>`;
     }
@@ -5575,6 +5635,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (item.pinned) parts.push('pinned');
         if (item.reminder) parts.push(savedFormatDateTime(item.reminder));
         if (item.clearedAt != null) parts.push(savedFormatDate(item.clearedAt));
+        if (item.kind === 'invoice' && item.invoice) {
+            const inv = item.invoice;
+            parts.push('invoice', 'gst', 'bill');
+            if (inv.number) parts.push(inv.number);
+            if (inv.date) parts.push(inv.date, invoiceDateDisplay(inv.date));
+            if (inv.business && inv.business.name) parts.push(inv.business.name);
+            if (inv.business && inv.business.upi) parts.push(inv.business.upi);
+            if (inv.customer) {
+                parts.push(inv.customer.name, inv.customer.phone, inv.customer.gstin);
+            }
+            (inv.items || []).forEach((line) => { if (line.desc) parts.push(line.desc); });
+        }
         return parts.join(' ').toLowerCase();
     }
 
@@ -6862,6 +6934,13 @@ document.addEventListener('DOMContentLoaded', () => {
     function moveSavedBackToSaved(item) {
         item.clearedAt = null;
         item.updatedAt = Date.now();
+        if (item.kind === 'invoice' && invoiceSavedId === item.id) {
+            invoicePaid = false;
+            if (invoiceCurrent) {
+                invoiceRenderPaper();
+                invoicePaidSync();
+            }
+        }
         scheduleSavedPersist();
         renderSavedLists();
         showAppToast(L('Moved back to Saved Calculations', 'सेव कैलकुलेशन में वापस भेजा'));
@@ -6926,12 +7005,1574 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function onSavedAction(action, item) {
+        if (item.kind === 'invoice' && item.invoice) {
+            if (action === 'edit') { openInvoiceFromSaved(item); return; }
+            if (action === 'share') { shareInvoiceSavedItem(item); return; }
+            if (action === 'paid') { markInvoiceSavedItemPaid(item); return; }
+        }
         if (action === 'edit') openSavedSheet('edit', item);
         else if (action === 'del') confirmDeleteSaved(item);
         else if (action === 'back') moveSavedBackToSaved(item);
         else if (action === 'share') shareSavedItem(item);
         else if (action === 'pin') toggleSavedPin(item);
         else if (action === 'dup') duplicateSavedItem(item);
+    }
+
+    // ============================================================
+    // GST Invoice / Bill
+    // ============================================================
+
+    let invoiceCurrent = null;
+    let invoiceTotals = null;
+    let invoiceSavedId = null;
+    let invoicePaid = false;
+    let invoiceLogoData = '';
+    let invoiceAutoNumber = '';
+
+    function invoiceEl(id) {
+        return document.getElementById(id);
+    }
+
+    function invoicePad(value, width) {
+        let out = String(value);
+        while (out.length < width) out = '0' + out;
+        return out;
+    }
+
+    function invoiceMoney(value) {
+        const core = invoiceCore();
+        return core ? core.money(value) : '\u20B9' + Number(value || 0).toFixed(2);
+    }
+
+    function invoiceDateDisplay(value) {
+        if (value == null || value === '') return '';
+        const raw = String(value);
+        const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+        if (!iso) return raw;
+        const d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+        if (isNaN(d.getTime())) return iso[1] + '-' + iso[2] + '-' + iso[3];
+        try {
+            return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+        } catch (e) {
+            return iso[1] + '-' + iso[2] + '-' + iso[3];
+        }
+    }
+
+    function invoiceNumberForToday() {
+        const core = invoiceCore();
+        const iso = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+        const prefix = 'INV-' + iso.slice(2).replace(/-/g, '') + '-';
+        const safePrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const pattern = new RegExp('^' + safePrefix + '(\\d{1,5})$');
+        let max = 0;
+        savedItems.forEach((item) => {
+            if (!item || item.kind !== 'invoice' || !item.invoice || !item.invoice.number) return;
+            const match = pattern.exec(String(item.invoice.number));
+            if (match) max = Math.max(max, Number(match[1]) || 0);
+        });
+        return prefix + invoicePad(max + 1, 3);
+    }
+
+    function invoiceReadNumberInput() {
+        const input = invoiceEl('inv-number');
+        return input ? input.value.trim() : '';
+    }
+
+    function invoiceFormValues() {
+        const valueOf = (id) => {
+            const el = invoiceEl(id);
+            return el ? el.value : '';
+        };
+        const gstModeBtn = document.querySelector('#inv-gst-mode .on');
+        const gstTypeBtn = document.querySelector('#inv-gst-type .on');
+        const roundToggle = invoiceEl('inv-round-toggle');
+        return {
+            number: invoiceReadNumberInput(),
+            date: valueOf('inv-date'),
+            business: {
+                name: valueOf('inv-biz-name'),
+                phone: valueOf('inv-biz-phone'),
+                address: valueOf('inv-biz-address'),
+                gstin: valueOf('inv-biz-gstin'),
+                upi: valueOf('inv-biz-upi'),
+                logo: invoiceLogoData
+            },
+            customer: {
+                name: valueOf('inv-customer'),
+                phone: valueOf('inv-customer-phone'),
+                address: valueOf('inv-customer-address'),
+                gstin: valueOf('inv-customer-gstin')
+            },
+            items: invoiceCollectItems(),
+            gstRate: valueOf('inv-gst-rate'),
+            gstMode: gstModeBtn ? gstModeBtn.dataset.mode : 'exclusive',
+            gstType: gstTypeBtn ? gstTypeBtn.dataset.type : 'cgst_sgst',
+            discount: valueOf('inv-discount'),
+            roundOff: !!(roundToggle && roundToggle.getAttribute('aria-checked') === 'true'),
+            notes: valueOf('inv-notes')
+        };
+    }
+
+    function invoiceCollectItems() {
+        const rows = document.querySelectorAll('#inv-items .inv-item');
+        const items = [];
+        Array.prototype.forEach.call(rows, (row) => {
+            const desc = row.querySelector('[data-inv-desc]');
+            const qty = row.querySelector('[data-inv-qty]');
+            const rate = row.querySelector('[data-inv-rate]');
+            items.push({
+                desc: desc ? desc.value : '',
+                qty: qty ? qty.value : '',
+                rate: rate ? rate.value : ''
+            });
+        });
+        return items;
+    }
+
+    function invoiceAppendItem(item, box) {
+        const row = document.createElement('div');
+        row.className = 'inv-item';
+        row.innerHTML =
+            `<div class="inv-item-top">` +
+                `<input type="text" data-inv-desc maxlength="120" autocomplete="off">` +
+                `<button type="button" class="inv-item-del" data-inv-del aria-label="${escapeHtml(L('Remove item', 'आइटम हटाएं'))}"><i class="bi bi-x-lg"></i></button>` +
+            `</div>` +
+            `<div class="inv-item-fields">` +
+                `<label><span>${escapeHtml(L('Qty', 'मात्रा'))}</span><input type="text" inputmode="decimal" data-inv-qty autocomplete="off"></label>` +
+                `<label><span>${escapeHtml(L('Rate', 'दर'))} \u20B9</span><input type="text" inputmode="decimal" data-inv-rate autocomplete="off" placeholder="0"></label>` +
+                `<div class="inv-item-amount"><span>${escapeHtml(L('Amount', 'रकम'))}</span><b>\u20B90.00</b></div>` +
+            `</div>`;
+        const desc = row.querySelector('[data-inv-desc]');
+        const qty = row.querySelector('[data-inv-qty]');
+        const rate = row.querySelector('[data-inv-rate]');
+        if (desc) {
+            desc.value = item && item.desc ? item.desc : '';
+            desc.placeholder = L('Item name', 'आइटम का नाम');
+        }
+        if (qty) qty.value = item && item.qty != null && item.qty !== '' ? item.qty : '1';
+        if (rate) rate.value = item && item.rate != null && item.rate !== '' ? item.rate : '';
+        box.appendChild(row);
+    }
+
+    function invoiceRenderItems(items) {
+        const box = invoiceEl('inv-items');
+        if (!box) return;
+        box.innerHTML = '';
+        const list = Array.isArray(items) && items.length ? items : [{ desc: '', qty: 1, rate: '' }];
+        list.forEach((item) => invoiceAppendItem(item, box));
+        invoiceRefreshItemAmounts();
+        invoiceUpdateLive();
+    }
+
+    function invoiceRefreshItemAmounts() {
+        const core = invoiceCore();
+        const rows = document.querySelectorAll('#inv-items .inv-item');
+        Array.prototype.forEach.call(rows, (row) => {
+            const qty = Number(String(row.querySelector('[data-inv-qty]').value || '').replace(/,/g, ''));
+            const rate = Number(String(row.querySelector('[data-inv-rate]').value || '').replace(/,/g, ''));
+            const amount = Number.isFinite(qty) && Number.isFinite(rate) ? core.round2(qty * rate) : 0;
+            const out = row.querySelector('.inv-item-amount b');
+            if (out) out.textContent = invoiceMoney(amount);
+        });
+    }
+
+    function invoiceCalculateDraft() {
+        const core = invoiceCore();
+        if (!core) return null;
+        const raw = invoiceFormValues();
+        if (!raw.date) raw.date = core.todayIso();
+        const invoice = core.normalizeInvoice(raw);
+        const totals = core.calculateInvoice(raw);
+        return { invoice, totals };
+    }
+
+    function invoiceUpdateLive() {
+        const live = invoiceEl('invoice-live-totals');
+        if (!live) return;
+        const core = invoiceCore();
+        const parsed = invoiceCalculateDraft();
+        if (!core || !parsed || !parsed.totals || parsed.totals.error) {
+            live.innerHTML = `<div class="inv-live-empty">${escapeHtml(L('Add an item to see the bill total', 'बिल टोटल देखने के लिए आइटम जोड़ें'))}</div>`;
+            return;
+        }
+        const t = parsed.totals;
+        let html =
+            `<div class="inv-live-item"><span>${escapeHtml(L('Subtotal', 'सबटोटल'))}</span><b>${escapeHtml(invoiceMoney(t.subtotal))}</b></div>`;
+        if (t.discount > 0) {
+            html += `<div class="inv-live-item"><span>${escapeHtml(L('Discount', 'छूट'))}</span><b>- ${escapeHtml(invoiceMoney(t.discount))}</b></div>`;
+        }
+        if (t.tax > 0) {
+            const label = t.gstType === 'igst' ? 'IGST' : 'GST';
+            html += `<div class="inv-live-item"><span>${label} ${escapeHtml(String(t.gstRate))}%</span><b>${escapeHtml(invoiceMoney(t.tax))}</b></div>`;
+        }
+        if (t.roundOff !== 0) {
+            html += `<div class="inv-live-item"><span>${escapeHtml(L('Round off', 'राउंड ऑफ'))}</span><b>${t.roundOff > 0 ? '+' : ''}${escapeHtml(invoiceMoney(t.roundOff))}</b></div>`;
+        }
+        html += `<div class="inv-live-item total"><span>${escapeHtml(L('Total', 'कुल'))}</span><b>${escapeHtml(invoiceMoney(t.total))}</b></div>`;
+        live.innerHTML = html;
+    }
+
+    function invoiceSyncRateChip() {
+        const input = invoiceEl('inv-gst-rate');
+        if (!input) return;
+        const rate = Number(String(input.value || '').replace(/,/g, ''));
+        const chips = document.querySelectorAll('#inv-gst-rates .inv-chip');
+        Array.prototype.forEach.call(chips, (chip) => {
+            chip.classList.toggle('on', Number(chip.dataset.rate) === rate);
+        });
+    }
+
+    function invoiceSetSegment(containerId, dataKey, value) {
+        const box = invoiceEl(containerId);
+        if (!box) return;
+        const buttons = box.querySelectorAll('button[data-' + dataKey + ']');
+        Array.prototype.forEach.call(buttons, (btn) => {
+            btn.classList.toggle('on', btn.dataset[dataKey] === value);
+        });
+    }
+
+    function invoiceRoundButtonSync() {
+        const toggle = invoiceEl('inv-round-toggle');
+        if (!toggle) return;
+        const on = toggle.getAttribute('aria-checked') === 'true';
+        toggle.classList.toggle('on', on);
+        const pill = toggle.querySelector('.toggle-pill');
+        if (pill) pill.classList.toggle('on', on);
+    }
+
+    function invoiceBuildQr(invoice, amount) {
+        const core = invoiceCore();
+        if (!core || !invoice) return '';
+        const uri = core.upiUri(invoice, amount);
+        if (!uri || typeof qrcode === 'undefined') return '';
+        try {
+            const qr = qrcode(0, 'M');
+            qr.addData(uri);
+            qr.make();
+            return qr.createDataURL(5, 8);
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function invoicePaidSync() {
+        const paidBtn = invoiceEl('inv-paid');
+        if (paidBtn) {
+            paidBtn.disabled = invoicePaid;
+            paidBtn.innerHTML = invoicePaid
+                ? `<i class="bi bi-check2-circle"></i> ${escapeHtml(L('Paid', 'भुगतान हो गया'))}`
+                : `<i class="bi bi-check2-circle"></i> ${escapeHtml(L('Mark as Paid', 'भुगतान हुआ'))}`;
+        }
+        const saveBtn = invoiceEl('inv-save');
+        if (saveBtn) {
+            saveBtn.innerHTML = invoiceSavedId
+                ? `<i class="bi bi-pencil-square"></i> ${escapeHtml(L('Update Bill', 'बिल अपडेट करें'))}`
+                : `<i class="bi bi-bookmark-plus-fill"></i> ${escapeHtml(L('Save Bill', 'बिल सेव करें'))}`;
+        }
+    }
+
+    function invoiceRenderPaper() {
+        const paper = invoiceEl('invoice-paper');
+        const result = invoiceEl('invoice-result');
+        if (!paper || !result || !invoiceCurrent || !invoiceTotals || invoiceTotals.error) return;
+        const core = invoiceCore();
+        const inv = invoiceCurrent;
+        const t = invoiceTotals;
+        const business = inv.business || {};
+        const customer = inv.customer || {};
+        const businessName = business.name || L('Your Business', 'आपका व्यवसाय');
+        const docTitle = t.tax > 0 ? L('TAX INVOICE', 'जीएसटी बिल') : L('INVOICE', 'बिल');
+        const customerName = customer.name || L('Walk-in customer', 'ग्राहक');
+        const logo = business.logo
+            ? `<img class="inv-brand-logo" src="${escapeHtml(business.logo)}" alt="">`
+            : '';
+        const qr = invoiceBuildQr(inv, t.total);
+        const qrHtml = qr
+            ? `<div class="inv-qr"><img src="${escapeHtml(qr)}" alt="${escapeHtml(L('UPI payment QR', 'UPI भुगतान QR'))}"><small>${escapeHtml(L('Scan to pay', 'भुगतान के लिए स्कैन करें'))}</small><span>${escapeHtml(business.upi || '')}</span></div>`
+            : `<div class="inv-qr"><div class="inv-qr-empty">${escapeHtml(L('Add a UPI ID to show the payment QR', 'भुगतान QR के लिए UPI ID जोड़ें'))}</div></div>`;
+
+        const itemRows = t.items.map((line, index) =>
+            `<tr>
+                <td>${escapeHtml(line.desc)}</td>
+                <td class="num">${escapeHtml(String(line.qty))}</td>
+                <td class="num">${escapeHtml(core.money(line.rate))}</td>
+                <td class="num">${escapeHtml(core.money(line.amount))}</td>
+            </tr>`
+        ).join('');
+
+        const totalRows = [];
+        totalRows.push(`<div class="inv-total-row"><span>${escapeHtml(L('Subtotal', 'सबटोटल'))}</span><b>${escapeHtml(core.money(t.subtotal))}</b></div>`);
+        if (t.discount > 0) {
+            totalRows.push(`<div class="inv-total-row"><span>${escapeHtml(L('Discount', 'छूट'))}</span><b>- ${escapeHtml(core.money(t.discount))}</b></div>`);
+        }
+        if (t.tax > 0) {
+            if (t.gstType === 'igst') {
+                totalRows.push(`<div class="inv-total-row"><span>IGST (${escapeHtml(String(t.gstRate))}%)</span><b>${escapeHtml(core.money(t.igst))}</b></div>`);
+            } else {
+                totalRows.push(`<div class="inv-total-row"><span>CGST (${escapeHtml(String(t.gstRate / 2))}%)</span><b>${escapeHtml(core.money(t.cgst))}</b></div>`);
+                totalRows.push(`<div class="inv-total-row"><span>SGST (${escapeHtml(String(t.gstRate / 2))}%)</span><b>${escapeHtml(core.money(t.sgst))}</b></div>`);
+            }
+        }
+        if (t.roundOff !== 0) {
+            totalRows.push(`<div class="inv-total-row"><span>${escapeHtml(L('Round off', 'राउंड ऑफ'))}</span><b>${t.roundOff > 0 ? '+' : ''}${escapeHtml(core.money(t.roundOff))}</b></div>`);
+        }
+        totalRows.push(`<div class="inv-total-row grand"><span>${escapeHtml(L('Total', 'कुल'))}</span><b>${escapeHtml(core.money(t.total))}</b></div>`);
+
+        const businessMeta = [business.address, business.phone, business.gstin ? 'GSTIN: ' + business.gstin : '']
+            .filter(Boolean).map(escapeHtml).join(' · ');
+        const customerMeta = [customer.phone, customer.address, customer.gstin ? 'GSTIN: ' + customer.gstin : '']
+            .filter(Boolean).map(escapeHtml).join(' · ');
+
+        paper.innerHTML =
+            `<div class="inv-paper-head">
+                <div class="inv-brand">
+                    ${logo}
+                    <div class="inv-brand-copy">
+                        <h3>${escapeHtml(businessName)}</h3>
+                        ${businessMeta ? `<p>${businessMeta}</p>` : ''}
+                    </div>
+                </div>
+                <div class="inv-doc">
+                    <span class="inv-doc-title">${escapeHtml(docTitle)}</span>
+                    <b>${escapeHtml(inv.number || '')}</b>
+                    <small>${escapeHtml(invoiceDateDisplay(inv.date) || L('No date', 'तारीख नहीं'))}</small>
+                </div>
+            </div>
+            <div class="inv-billto">
+                <div>
+                    <small>${escapeHtml(L('Bill to', 'ग्राहक'))}</small>
+                    <b>${escapeHtml(customerName)}</b>
+                    ${customerMeta ? `<p>${customerMeta}</p>` : ''}
+                </div>
+                ${invoicePaid
+                    ? `<span class="inv-paid-stamp">${escapeHtml(L('PAID', 'भुगतान'))}</span>`
+                    : `<span class="inv-unpaid-stamp">${escapeHtml(L('PAYMENT DUE', 'बाकी'))}</span>`}
+            </div>
+            <table class="inv-table">
+                <thead><tr>
+                    <th class="inv-col-desc">${escapeHtml(L('Item', 'आइटम'))}</th>
+                    <th class="inv-col-qty num">${escapeHtml(L('Qty', 'मात्रा'))}</th>
+                    <th class="inv-col-rate num">${escapeHtml(L('Rate', 'दर'))}</th>
+                    <th class="inv-col-amt num">${escapeHtml(L('Amount', 'रकम'))}</th>
+                </tr></thead>
+                <tbody>${itemRows || `<tr class="inv-empty-row"><td colspan="4">${escapeHtml(L('No items', 'कोई आइटम नहीं'))}</td></tr>`}</tbody>
+            </table>
+            <div class="inv-bottom">
+                ${qrHtml}
+                <div class="inv-totals">${totalRows.join('')}</div>
+            </div>
+            ${inv.notes ? `<div class="inv-notes">${escapeHtml(inv.notes)}</div>` : ''}
+            <div class="inv-paper-foot">${escapeHtml(L('Computer-generated invoice · Thank you!', 'कंप्यूटर से बना बिल · धन्यवाद!'))}</div>`;
+
+        result.classList.remove('hidden');
+        invoicePaidSync();
+    }
+
+    function invoiceGenerate() {
+        const core = invoiceCore();
+        const numberInput = invoiceEl('inv-number');
+        if (numberInput && !numberInput.value.trim()) {
+            invoiceAutoNumber = invoiceNumberForToday();
+            numberInput.value = invoiceAutoNumber;
+        }
+        const parsed = invoiceCalculateDraft();
+        if (!core || !parsed || !parsed.invoice) {
+            showAppToast(L('Invoice tools are not ready yet', 'बिल टूल अभी तैयार नहीं है'));
+            return;
+        }
+        if (parsed.totals.error) {
+            showAppToast(L('Add at least one item with quantity and rate',
+                'कम से कम एक आइटम मात्रा और दर के साथ जोड़ें'));
+            return;
+        }
+        invoiceCurrent = parsed.invoice;
+        invoiceTotals = parsed.totals;
+        let savedItem = null;
+        if (invoiceSavedId) {
+            savedItem = savedItems.find((item) => item.id === invoiceSavedId) || null;
+        }
+        invoicePaid = !!(savedItem && savedItem.clearedAt != null);
+        invoiceRenderPaper();
+        invoiceSyncRateChip();
+        invoiceUpdateLive();
+        recordNavUsage('Invoice');
+        vibrate(10);
+        const result = invoiceEl('invoice-result');
+        if (result) {
+            setTimeout(() => {
+                try { result.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+            }, 80);
+        }
+    }
+
+    // Keep the generated bill in sync when the merchant edits a field after
+    // pressing Generate (Save / PDF / Image / Share should never use stale data).
+    function invoiceSyncFormDraft() {
+        const parsed = invoiceCalculateDraft();
+        if (!parsed || !parsed.invoice || !parsed.totals || parsed.totals.error) {
+            showAppToast(L('Add at least one item with quantity and rate',
+                'कम से कम एक आइटम मात्रा और दर के साथ जोड़ें'));
+            return false;
+        }
+        invoiceCurrent = parsed.invoice;
+        invoiceTotals = parsed.totals;
+        invoiceRenderPaper();
+        return true;
+    }
+
+    function invoiceProfileFromForm() {
+        return {
+            name: (invoiceEl('inv-biz-name') || {}).value || '',
+            phone: (invoiceEl('inv-biz-phone') || {}).value || '',
+            address: (invoiceEl('inv-biz-address') || {}).value || '',
+            gstin: (invoiceEl('inv-biz-gstin') || {}).value || '',
+            upi: (invoiceEl('inv-biz-upi') || {}).value || '',
+            logo: invoiceLogoData
+        };
+    }
+
+    function invoiceApplyLogo(dataUrl, previewOnly) {
+        invoiceLogoData = dataUrl || '';
+        const preview = invoiceEl('inv-logo-preview');
+        const remove = invoiceEl('inv-logo-remove');
+        if (preview) {
+            preview.innerHTML = invoiceLogoData
+                ? `<img src="${escapeHtml(invoiceLogoData)}" alt="">`
+                : '<i class="bi bi-image"></i>';
+        }
+        if (remove) remove.classList.toggle('hidden', !invoiceLogoData);
+        if (!previewOnly && invoiceCurrent) {
+            invoiceCurrent.business = invoiceCurrent.business || {};
+            invoiceCurrent.business.logo = invoiceLogoData;
+        }
+    }
+
+    function invoiceApplyProfile(profile) {
+        if (!profile) return;
+        const set = (id, value) => {
+            const el = invoiceEl(id);
+            if (el) el.value = value == null ? '' : value;
+        };
+        set('inv-biz-name', profile.name);
+        set('inv-biz-phone', profile.phone);
+        set('inv-biz-address', profile.address);
+        set('inv-biz-gstin', profile.gstin);
+        set('inv-biz-upi', profile.upi);
+        invoiceApplyLogo(profile.logo || '', true);
+    }
+
+    function invoicePrefillFromSaved() {
+        if (!invoiceEl('invoice-form')) return;
+        const latest = savedItems
+            .filter((item) => item && item.kind === 'invoice' && item.invoice)
+            .sort((a, b) => (b.updatedAt || b.savedAt || 0) - (a.updatedAt || a.savedAt || 0))[0];
+        if (latest && latest.invoice && latest.invoice.business) {
+            const nameInput = invoiceEl('inv-biz-name');
+            if (!nameInput || !nameInput.value.trim()) {
+                invoiceApplyProfile(latest.invoice.business);
+            }
+            if (latest.invoice.gstRate >= 0 && invoiceEl('inv-gst-rate') &&
+                !invoiceEl('inv-gst-rate').value.trim()) {
+                invoiceEl('inv-gst-rate').value = String(latest.invoice.gstRate);
+            }
+            invoiceSyncRateChip();
+        }
+        const numberInput = invoiceEl('inv-number');
+        if (numberInput && (!numberInput.value.trim() || numberInput.value === invoiceAutoNumber)) {
+            invoiceAutoNumber = invoiceNumberForToday();
+            numberInput.value = invoiceAutoNumber;
+        }
+    }
+
+    async function invoiceSaveCurrent(options) {
+        const opts = options || {};
+        if (!invoiceCurrent || !invoiceTotals || invoiceTotals.error) {
+            if (!opts.silent) showAppToast(L('Generate the bill first', 'पहले बिल बनाएं'));
+            return null;
+        }
+        if (!invoiceSyncFormDraft()) return null;
+        if (vaultReadOnly) {
+            showAppToast(L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
+            return null;
+        }
+        const inv = invoiceCurrent;
+        const now = Date.now();
+        let item = invoiceSavedId
+            ? savedItems.find((entry) => entry.id === invoiceSavedId) || null
+            : null;
+        const isNew = !item;
+        if (!item) {
+            item = {
+                id: nextSavedId(),
+                kind: 'invoice',
+                invoice: null,
+                title: '',
+                expr: '',
+                result: 0,
+                desc: '',
+                reminder: '',
+                tags: [],
+                folder: '',
+                party: '',
+                pinned: false,
+                savedAt: now,
+                updatedAt: now,
+                clearedAt: null
+            };
+        }
+        const count = inv.items.length;
+        item.kind = 'invoice';
+        item.invoice = inv;
+        item.title = ('Bill ' + (inv.number || '') + (inv.customer.name ? ' · ' + inv.customer.name : '')).slice(0, 80);
+        item.expr = 'GST ' + inv.gstRate + '% · ' + count + (count === 1 ? ' item' : ' items');
+        item.result = invoiceTotals.total;
+        item.desc = inv.customer.name ? 'Bill to ' + inv.customer.name : '';
+        item.party = inv.customer.name || '';
+        item.updatedAt = now;
+        if (invoicePaid && item.clearedAt == null) item.clearedAt = now;
+        if (isNew) savedItems.push(item);
+        const saved = await persistSavedNow();
+        if (!saved) {
+            if (isNew) {
+                const index = savedItems.indexOf(item);
+                if (index !== -1) savedItems.splice(index, 1);
+            }
+            showAppToast(L('Could not save securely', 'सुरक्षित सेव नहीं हो सका'));
+            return null;
+        }
+        invoiceSavedId = item.id;
+        invoiceAutoNumber = invoiceNumberForToday();
+        renderSavedLists();
+        updateSavedCounts();
+        invoicePaidSync();
+        if (!opts.silent) {
+            showAppToast(
+                L(isNew ? 'Bill saved' : 'Bill updated', isNew ? 'बिल सेव हो गया' : 'बिल अपडेट हो गया'),
+                L('View', 'देखें'),
+                () => openSavedPage('saved-page')
+            );
+        }
+        return item;
+    }
+
+    async function invoiceMarkPaid() {
+        if (!invoiceCurrent || !invoiceTotals || invoiceTotals.error) {
+            showAppToast(L('Generate the bill first', 'पहले बिल बनाएं'));
+            return;
+        }
+        if (invoicePaid) {
+            showAppToast(L('This bill is already marked paid', 'यह बिल पहले ही भुगतान हो चुका है'));
+            return;
+        }
+        let item = invoiceSavedId
+            ? savedItems.find((entry) => entry.id === invoiceSavedId) || null
+            : null;
+        if (!item) item = await invoiceSaveCurrent({ silent: true });
+        if (!item) return;
+        item.clearedAt = Date.now();
+        item.updatedAt = item.clearedAt;
+        const saved = await persistSavedNow();
+        if (!saved) {
+            item.clearedAt = null;
+            showAppToast(L('Could not update the bill', 'बिल अपडेट नहीं हो सका'));
+            return;
+        }
+        invoicePaid = true;
+        invoiceRenderPaper();
+        renderSavedLists();
+        updateSavedCounts();
+        showAppToast(
+            L('Payment received — moved to Bill Clear', 'भुगतान मिला — बिल क्लियर में भेजा'),
+            L('Undo', 'अनडू'),
+            async () => {
+                item.clearedAt = null;
+                item.updatedAt = Date.now();
+                if (invoiceSavedId === item.id) invoicePaid = invoiceCurrent ? false : invoicePaid;
+                await persistSavedNow();
+                renderSavedLists();
+                updateSavedCounts();
+                if (invoiceSavedId === item.id && invoiceCurrent) invoiceRenderPaper();
+                showAppToast(L('Moved back to Saved', 'सेव में वापस'));
+            }
+        );
+    }
+
+    function invoiceShareText(inv, totals) {
+        const core = invoiceCore();
+        if (!core || !inv || !totals || totals.error) return;
+        const text = core.invoiceText(inv, totals, uiLang);
+        if (!text) return;
+        const title = 'Bill ' + (inv.number || '');
+        const cap = window.Capacitor;
+        const capShare = cap && cap.Plugins && cap.Plugins.Share;
+        (async () => {
+            try {
+                if (capShare && capShare.share) {
+                    await capShare.share({ title, text });
+                    return;
+                }
+                if (navigator.share) {
+                    await navigator.share({ title, text });
+                    return;
+                }
+                await copyTextSecurely(text, L('Bill copied', 'बिल कॉपी हो गया'));
+            } catch (e) {
+                const msg = String((e && e.message) || '');
+                if (/abort|cancel/i.test(msg)) return;
+                copyTextSecurely(text, L('Bill copied', 'बिल कॉपी हो गया'));
+            }
+        })();
+    }
+
+    function invoiceFileName(number, extension) {
+        const safe = String(number || 'bill')
+            .replace(/[^A-Za-z0-9_-]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 48) || 'bill';
+        return 'invoice-' + safe + '.' + extension;
+    }
+
+    async function invoiceShareFile(filename, base64, mime, title) {
+        const cap = window.Capacitor;
+        const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+        const share = cap && cap.Plugins && cap.Plugins.Share;
+        let written = false;
+        try {
+            if (fs && fs.writeFile && share && share.share) {
+                const result = await fs.writeFile({
+                    path: filename,
+                    data: base64,
+                    directory: 'CACHE'
+                });
+                written = true;
+                await share.share({ title, files: [result.uri] });
+                return;
+            }
+            const link = document.createElement('a');
+            link.href = 'data:' + mime + ';base64,' + base64;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            showAppToast(L('File downloaded', 'फाइल डाउनलोड हो गई'));
+        } catch (e) {
+            const msg = String((e && e.message) || '');
+            if (!/abort|cancel/i.test(msg)) {
+                showAppToast(L('Could not share the file', 'फाइल शेयर नहीं हो सकी'));
+            }
+        } finally {
+            if (written) {
+                try { await fs.deleteFile({ path: filename, directory: 'CACHE' }); } catch (e) {}
+            }
+        }
+    }
+
+    function invoiceDocMoney(value) {
+        const n = Number(value || 0);
+        return 'Rs. ' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function invoiceLogoImageType(dataUrl) {
+        return /^data:image\/png/i.test(String(dataUrl || '')) ? 'PNG' : 'JPEG';
+    }
+
+    async function invoiceSharePdf(inv, totals) {
+        if (!inv || !totals || totals.error) {
+            showAppToast(L('Generate the bill first', 'पहले बिल बनाएं'));
+            return;
+        }
+        if (typeof window.jspdf === 'undefined' && typeof jspdf === 'undefined') {
+            try {
+                await loadVendor('jspdf');
+            } catch (e) {
+                showAppToast(L('PDF library could not be loaded', 'PDF लाइब्रेरी लोड नहीं हो सकी'));
+                return;
+            }
+        }
+        const lib = window.jspdf || (typeof jspdf !== 'undefined' ? jspdf : null);
+        if (!lib || !lib.jsPDF) {
+            showAppToast(L('PDF library could not be loaded', 'PDF लाइब्रेरी लोड नहीं हो सकी'));
+            return;
+        }
+        try {
+            const doc = new lib.jsPDF({ unit: 'mm', format: 'a4' });
+            const M = 14;
+            const PW = 210;
+            const PH = doc.internal.pageSize.height;
+            const copper = [169, 112, 63];
+            const dark = [90, 59, 34];
+            const green = [47, 125, 91];
+            const muted = [124, 100, 78];
+            const lineColor = [224, 205, 182];
+            const paper = [255, 253, 247];
+
+            doc.setFillColor(paper[0], paper[1], paper[2]);
+            doc.rect(0, 0, PW, PH, 'F');
+            doc.setFillColor(dark[0], dark[1], dark[2]);
+            doc.rect(0, 0, PW, 42, 'F');
+            doc.setFillColor(copper[0], copper[1], copper[2]);
+            doc.rect(0, 42, PW, 2.5, 'F');
+
+            const business = inv.business || {};
+            const customer = inv.customer || {};
+            const businessName = business.name || 'Your Business';
+            const logo = business.logo || '';
+            let brandX = M;
+            if (logo) {
+                try {
+                    doc.addImage(logo, invoiceLogoImageType(logo), M, 10, 22, 22);
+                    brandX = M + 27;
+                } catch (e) { brandX = M; }
+            } else {
+                doc.setFillColor(255, 248, 236);
+                doc.roundedRect(M, 10, 22, 22, 4, 4, 'F');
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(15);
+                doc.text(String(businessName).slice(0, 1).toUpperCase(), M + 11, 25, { align: 'center' });
+                brandX = M + 27;
+            }
+
+            doc.setTextColor(255, 248, 236);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(15);
+            doc.text(String(businessName).slice(0, 40), brandX, 18);
+            const meta = [business.address, business.phone, business.gstin ? 'GSTIN: ' + business.gstin : '']
+                .filter(Boolean).join('  ·  ');
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(236, 220, 200);
+            if (meta) {
+                const metaLines = doc.splitTextToSize(meta, PW - brandX - M - 38).slice(0, 3);
+                metaLines.forEach((line, index) => doc.text(line, brandX, 24 + index * 3.6));
+            }
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(14);
+            doc.setTextColor(242, 211, 164);
+            doc.text(totals.tax > 0 ? 'TAX INVOICE' : 'INVOICE', PW - M, 16, { align: 'right' });
+            doc.setFontSize(8);
+            doc.setTextColor(255, 248, 236);
+            doc.text('No: ' + (inv.number || '-'), PW - M, 23, { align: 'right' });
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8);
+            doc.text('Date: ' + (invoiceDateDisplay(inv.date) || '-'), PW - M, 28, { align: 'right' });
+            if (invoicePaid) {
+                doc.setFont('helvetica', 'bold');
+                doc.setTextColor(126, 219, 174);
+                doc.text('PAID', PW - M, 36, { align: 'right' });
+            }
+
+            let y = 52;
+            doc.setFillColor(252, 247, 238);
+            doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+            doc.roundedRect(M, y, 106, 27, 3, 3, 'FD');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.5);
+            doc.setTextColor(copper[0], copper[1], copper[2]);
+            doc.text('BILL TO', M + 5, y + 6.5);
+            doc.setFontSize(10.5);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
+            doc.text(String(customer.name || 'Walk-in customer').slice(0, 40), M + 5, y + 13);
+            const customerMeta = [customer.phone, customer.address, customer.gstin ? 'GSTIN: ' + customer.gstin : '']
+                .filter(Boolean).join('  ·  ');
+            if (customerMeta) {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7);
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                const lines = doc.splitTextToSize(customerMeta, 96).slice(0, 2);
+                lines.forEach((line, index) => doc.text(line, M + 5, y + 18 + index * 3.4));
+            }
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.5);
+            doc.setTextColor(copper[0], copper[1], copper[2]);
+            doc.text('BILL DATE', PW - M - 58, y + 6.5);
+            doc.setFontSize(9);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
+            doc.text(invoiceDateDisplay(inv.date) || '-', PW - M, y + 7, { align: 'right' });
+            if (inv.dueDate) {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7);
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                doc.text('Due: ' + invoiceDateDisplay(inv.dueDate), PW - M, y + 12, { align: 'right' });
+            }
+            y += 34;
+
+            const descWidth = 98;
+            const colQty = 128;
+            const colRate = 158;
+            const colAmount = PW - M;
+            const tableHead = () => {
+                doc.setFillColor(copper[0], copper[1], copper[2]);
+                doc.rect(M, y, PW - M * 2, 8.5, 'F');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(7);
+                doc.setTextColor(255, 248, 236);
+                doc.text('ITEM', M + 3, y + 5.8);
+                doc.text('QTY', colQty, y + 5.8, { align: 'right' });
+                doc.text('RATE', colRate, y + 5.8, { align: 'right' });
+                doc.text('AMOUNT', colAmount, y + 5.8, { align: 'right' });
+                y += 8.5;
+            };
+            tableHead();
+
+            totals.items.forEach((line, index) => {
+                const descLines = doc.splitTextToSize(String(line.desc || 'Item'), descWidth);
+                const rowHeight = Math.max(8.5, descLines.length * 3.8 + 4.5);
+                if (y + rowHeight > 252) {
+                    doc.addPage();
+                    doc.setFillColor(paper[0], paper[1], paper[2]);
+                    doc.rect(0, 0, PW, PH, 'F');
+                    y = 18;
+                    tableHead();
+                }
+                if (index % 2 === 1) {
+                    doc.setFillColor(250, 245, 235);
+                    doc.rect(M, y, PW - M * 2, rowHeight, 'F');
+                }
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(8);
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                descLines.forEach((textLine, li) => {
+                    doc.text(textLine, M + 3, y + 5.4 + li * 3.8);
+                });
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                doc.text(String(line.qty), colQty, y + 5.4, { align: 'right' });
+                doc.text(invoiceDocMoney(line.rate), colRate, y + 5.4, { align: 'right' });
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                doc.text(invoiceDocMoney(line.amount), colAmount, y + 5.4, { align: 'right' });
+                y += rowHeight;
+            });
+            doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+            doc.setLineWidth(0.3);
+            doc.line(M, y, PW - M, y);
+            y += 7;
+
+            if (y > 215) {
+                doc.addPage();
+                doc.setFillColor(paper[0], paper[1], paper[2]);
+                doc.rect(0, 0, PW, PH, 'F');
+                y = 20;
+            }
+
+            const qr = invoiceBuildQr(inv, totals.total);
+            const qrTop = y;
+            if (qr) {
+                try {
+                    // qrcode-generator returns a GIF data URL; jsPDF decodes
+                    // GIF87a/89a itself, but the format hint must match.
+                    doc.addImage(qr, /^data:image\/gif/i.test(qr) ? 'GIF' : 'PNG', M, y, 33, 33);
+                } catch (e) {}
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(6.5);
+                doc.setTextColor(green[0], green[1], green[2]);
+                doc.text('SCAN TO PAY', M, y + 38);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.5);
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                doc.text(String(business.upi || ''), M, y + 42);
+            }
+
+            const tx = 112;
+            let ty = y;
+            const totalLine = (label, value, bold) => {
+                doc.setFont('helvetica', bold ? 'bold' : 'normal');
+                doc.setFontSize(bold ? 9 : 8);
+                doc.setTextColor(bold ? dark[0] : muted[0], bold ? dark[1] : muted[1], bold ? dark[2] : muted[2]);
+                doc.text(label, tx, ty);
+                doc.setFont('helvetica', 'bold');
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                doc.text(value, PW - M, ty, { align: 'right' });
+                ty += bold ? 6 : 5.2;
+            };
+            totalLine('Subtotal', invoiceDocMoney(totals.subtotal));
+            if (totals.discount > 0) totalLine('Discount', '- ' + invoiceDocMoney(totals.discount));
+            if (totals.tax > 0) {
+                if (totals.gstType === 'igst') {
+                    totalLine('IGST (' + totals.gstRate + '%)', invoiceDocMoney(totals.igst));
+                } else {
+                    totalLine('CGST (' + (totals.gstRate / 2) + '%)', invoiceDocMoney(totals.cgst));
+                    totalLine('SGST (' + (totals.gstRate / 2) + '%)', invoiceDocMoney(totals.sgst));
+                }
+            }
+            if (totals.roundOff !== 0) {
+                totalLine('Round off', (totals.roundOff > 0 ? '+ ' : '- ') + invoiceDocMoney(Math.abs(totals.roundOff)));
+            }
+            ty += 1.5;
+            doc.setFillColor(dark[0], dark[1], dark[2]);
+            doc.roundedRect(tx, ty - 5, PW - M - tx, 11, 2, 2, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.5);
+            doc.setTextColor(242, 211, 164);
+            doc.text('TOTAL', tx + 3, ty + 2);
+            doc.setFontSize(10);
+            doc.setTextColor(255, 248, 236);
+            doc.text(invoiceDocMoney(totals.total), PW - M - 3, ty + 2, { align: 'right' });
+            ty += 11;
+
+            y = Math.max(qrTop + (qr ? 44 : 0), ty) + 6;
+
+            if (inv.notes) {
+                if (y > 258) {
+                    doc.addPage();
+                    doc.setFillColor(paper[0], paper[1], paper[2]);
+                    doc.rect(0, 0, PW, PH, 'F');
+                    y = 20;
+                }
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(6.5);
+                doc.setTextColor(copper[0], copper[1], copper[2]);
+                doc.text('NOTES', M, y);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7.5);
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                const noteLines = doc.splitTextToSize(String(inv.notes), PW - M * 2);
+                noteLines.forEach((textLine, index) => doc.text(textLine, M, y + 4 + index * 3.6));
+                y += 4 + noteLines.length * 3.6;
+            }
+
+            const pageCount = doc.getNumberOfPages();
+            for (let p = 1; p <= pageCount; p++) {
+                doc.setPage(p);
+                const footerY = doc.internal.pageSize.height - 12;
+                doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+                doc.setLineWidth(0.3);
+                doc.line(M, footerY - 3, PW - M, footerY - 3);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.5);
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                doc.text('Computer-generated invoice  ·  ' + businessName, M, footerY + 1);
+                doc.text('Page ' + p + ' of ' + pageCount, PW - M, footerY + 1, { align: 'right' });
+            }
+
+            const dataUri = doc.output('datauristring');
+            const base64 = dataUri.slice(dataUri.indexOf('base64,') + 7);
+            await invoiceShareFile(
+                invoiceFileName(inv.number, 'pdf'),
+                base64,
+                'application/pdf',
+                'Bill ' + (inv.number || '')
+            );
+        } catch (e) {
+            showAppToast(L('Could not create the PDF', 'PDF नहीं बन सका'));
+        }
+    }
+
+    function invoiceLoadImage(src) {
+        return new Promise((resolve) => {
+            if (!src) { resolve(null); return; }
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = src;
+        });
+    }
+
+    function invoiceCanvasWrap(ctx, text, maxWidth, maxLines) {
+        const words = String(text == null ? '' : text).split(/\s+/).filter(Boolean);
+        const lines = [];
+        let current = '';
+        words.forEach((word) => {
+            const next = current ? current + ' ' + word : word;
+            if (ctx.measureText(next).width <= maxWidth || !current) {
+                current = next;
+            } else {
+                lines.push(current);
+                current = word;
+            }
+        });
+        if (current) lines.push(current);
+        if (maxLines && lines.length > maxLines) {
+            const trimmed = lines.slice(0, maxLines);
+            trimmed[maxLines - 1] = trimmed[maxLines - 1].replace(/\s+$/, '') + '…';
+            return trimmed;
+        }
+        return lines;
+    }
+
+    function invoiceCanvasRoundRect(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+    }
+
+    async function invoiceCreateCanvas(inv, totals) {
+        const W = 1080;
+        const M = 64;
+        const core = invoiceCore();
+        const business = inv.business || {};
+        const customer = inv.customer || {};
+        const businessName = business.name || 'Your Business';
+        const contentWidth = W - M * 2;
+        const measure = document.createElement('canvas').getContext('2d');
+        const sans = 'Manrope, "Segoe UI", sans-serif';
+        const serif = 'Georgia, "Times New Roman", serif';
+
+        measure.font = '600 26px ' + sans;
+        const prepared = totals.items.map((line) => {
+            measure.font = '600 26px ' + sans;
+            const descLines = invoiceCanvasWrap(measure, line.desc || 'Item', 560, 4);
+            return { line, descLines, height: Math.max(62, descLines.length * 34 + 24) };
+        });
+        const itemHeight = prepared.reduce((sum, row) => sum + row.height, 0);
+        measure.font = '500 24px ' + sans;
+        const noteLines = inv.notes ? invoiceCanvasWrap(measure, inv.notes, contentWidth - 40, 5) : [];
+        const totalsRows = 1 +
+            (totals.discount > 0 ? 1 : 0) +
+            (totals.tax > 0 ? (totals.gstType === 'igst' ? 1 : 2) : 0) +
+            (totals.roundOff !== 0 ? 1 : 0);
+        const qrBlockHeight = business.upi ? 330 : 0;
+        const totalsHeight = totalsRows * 40 + 80;
+        const bottomHeight = Math.max(qrBlockHeight, totalsHeight);
+        const height = 300 + 150 + 60 + itemHeight + 40 + bottomHeight + (noteLines.length ? noteLines.length * 36 + 70 : 0) + 110;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = Math.ceil(height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFDF7';
+        ctx.fillRect(0, 0, W, canvas.height);
+
+        ctx.fillStyle = '#5A3B22';
+        ctx.fillRect(0, 0, W, 210);
+        ctx.fillStyle = '#A9703F';
+        ctx.fillRect(0, 210, W, 8);
+
+        const logo = await invoiceLoadImage(business.logo || '');
+        let brandX = M;
+        if (logo) {
+            ctx.fillStyle = '#FFF8EC';
+            invoiceCanvasRoundRect(ctx, M, 38, 118, 118, 18);
+            ctx.fill();
+            ctx.save();
+            invoiceCanvasRoundRect(ctx, M + 6, 44, 106, 106, 14);
+            ctx.clip();
+            ctx.drawImage(logo, M + 6, 44, 106, 106);
+            ctx.restore();
+            brandX = M + 142;
+        } else {
+            ctx.fillStyle = '#FFF8EC';
+            invoiceCanvasRoundRect(ctx, M, 38, 118, 118, 18);
+            ctx.fill();
+            ctx.fillStyle = '#5A3B22';
+            ctx.font = '700 62px ' + serif;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(businessName).slice(0, 1).toUpperCase(), M + 59, 100);
+            brandX = M + 142;
+        }
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#FFF8EC';
+        ctx.font = '700 48px ' + serif;
+        const brandLines = invoiceCanvasWrap(ctx, businessName, 600, 2);
+        brandLines.forEach((textLine, index) => ctx.fillText(textLine, brandX, 82 + index * 52));
+
+        const meta = [business.address, business.phone, business.gstin ? 'GSTIN: ' + business.gstin : '']
+            .filter(Boolean).join('  ·  ');
+        if (meta) {
+            ctx.fillStyle = '#EADCC8';
+            ctx.font = '500 22px ' + sans;
+            const metaLines = invoiceCanvasWrap(ctx, meta, 600, 3);
+            metaLines.forEach((textLine, index) => ctx.fillText(textLine, brandX, 150 + index * 28));
+        }
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#F2D3A4';
+        ctx.font = '700 30px ' + sans;
+        ctx.fillText(totals.tax > 0 ? 'TAX INVOICE' : 'INVOICE', W - M, 66);
+        ctx.fillStyle = '#FFF8EC';
+        ctx.font = '600 26px ' + sans;
+        ctx.fillText(inv.number || '', W - M, 106);
+        ctx.fillStyle = '#EADCC8';
+        ctx.font = '500 24px ' + sans;
+        ctx.fillText(invoiceDateDisplay(inv.date) || '', W - M, 142);
+        if (invoicePaid) {
+            ctx.fillStyle = '#2F7D5B';
+            invoiceCanvasRoundRect(ctx, W - M - 96, 160, 96, 34, 10);
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '700 20px ' + sans;
+            ctx.textAlign = 'center';
+            ctx.fillText('PAID', W - M - 48, 184);
+            ctx.textAlign = 'right';
+        }
+
+        let y = 262;
+        ctx.fillStyle = '#FBF5EA';
+        invoiceCanvasRoundRect(ctx, M, y, contentWidth, 132, 18);
+        ctx.fill();
+        ctx.fillStyle = '#A9703F';
+        ctx.font = '700 20px ' + sans;
+        ctx.textAlign = 'left';
+        ctx.fillText('BILL TO', M + 24, y + 34);
+        ctx.fillStyle = '#2A1A0E';
+        ctx.font = '700 32px ' + sans;
+        ctx.fillText(String(customer.name || 'Walk-in customer').slice(0, 44), M + 24, y + 74);
+        const customerMeta = [customer.phone, customer.address, customer.gstin ? 'GSTIN: ' + customer.gstin : '']
+            .filter(Boolean).join('  ·  ');
+        if (customerMeta) {
+            ctx.fillStyle = '#7C6450';
+            ctx.font = '500 21px ' + sans;
+            const customerLines = invoiceCanvasWrap(ctx, customerMeta, contentWidth - 60, 2);
+            customerLines.forEach((textLine, index) => ctx.fillText(textLine, M + 24, y + 104 + index * 25));
+        }
+        y += 156;
+
+        ctx.fillStyle = '#A9703F';
+        ctx.fillRect(M, y, contentWidth, 54);
+        ctx.fillStyle = '#FFF8EC';
+        ctx.font = '700 20px ' + sans;
+        ctx.fillText('ITEM', M + 18, y + 34);
+        ctx.textAlign = 'right';
+        ctx.fillText('QTY', 708, y + 34);
+        ctx.fillText('RATE', 860, y + 34);
+        ctx.fillText('AMOUNT', W - M - 18, y + 34);
+        y += 54;
+
+        prepared.forEach((row, index) => {
+            if (index % 2 === 1) {
+                ctx.fillStyle = '#FAF5EB';
+                ctx.fillRect(M, y, contentWidth, row.height);
+            }
+            ctx.fillStyle = '#2A1A0E';
+            ctx.font = '600 25px ' + sans;
+            ctx.textAlign = 'left';
+            row.descLines.forEach((textLine, li) => {
+                ctx.fillText(textLine, M + 18, y + 40 + li * 32);
+            });
+            ctx.fillStyle = '#6F5640';
+            ctx.font = '500 24px ' + sans;
+            ctx.textAlign = 'right';
+            ctx.fillText(String(row.line.qty), 708, y + 40);
+            ctx.fillText(invoiceMoney(row.line.rate), 860, y + 40);
+            ctx.fillStyle = '#2A1A0E';
+            ctx.font = '600 24px ' + sans;
+            ctx.fillText(invoiceMoney(row.line.amount), W - M - 18, y + 40);
+            y += row.height;
+        });
+
+        ctx.strokeStyle = '#E0CDB6';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(M, y);
+        ctx.lineTo(W - M, y);
+        ctx.stroke();
+        y += 30;
+
+        const qr = invoiceBuildQr(inv, totals.total);
+        const qrImg = qr ? await invoiceLoadImage(qr) : null;
+        if (qrImg) {
+            ctx.fillStyle = '#FFFFFF';
+            invoiceCanvasRoundRect(ctx, M, y, 250, 250, 14);
+            ctx.fill();
+            ctx.drawImage(qrImg, M + 10, y + 10, 230, 230);
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#2F7D5B';
+            ctx.font = '700 20px ' + sans;
+            ctx.fillText('SCAN TO PAY', M, y + 278);
+            ctx.fillStyle = '#7C6450';
+            ctx.font = '500 20px ' + sans;
+            ctx.fillText(String(business.upi || ''), M, y + 304);
+        }
+
+        let ty = y + 16;
+        const row = (label, value, strong) => {
+            ctx.textAlign = 'left';
+            ctx.fillStyle = strong ? '#5A3B22' : '#7C6450';
+            ctx.font = (strong ? '700 ' : '500 ') + (strong ? 28 : 24) + 'px ' + sans;
+            ctx.fillText(label, 620, ty);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = strong ? '#5A3B22' : '#2A1A0E';
+            ctx.font = (strong ? '700 ' : '600 ') + (strong ? 28 : 24) + 'px ' + sans;
+            ctx.fillText(value, W - M, ty);
+            ty += strong ? 46 : 36;
+        };
+        row('Subtotal', invoiceMoney(totals.subtotal));
+        if (totals.discount > 0) row('Discount', '- ' + invoiceMoney(totals.discount));
+        if (totals.tax > 0) {
+            if (totals.gstType === 'igst') {
+                row('IGST (' + totals.gstRate + '%)', invoiceMoney(totals.igst));
+            } else {
+                row('CGST (' + (totals.gstRate / 2) + '%)', invoiceMoney(totals.cgst));
+                row('SGST (' + (totals.gstRate / 2) + '%)', invoiceMoney(totals.sgst));
+            }
+        }
+        if (totals.roundOff !== 0) {
+            row('Round off', (totals.roundOff > 0 ? '+ ' : '- ') + invoiceMoney(Math.abs(totals.roundOff)));
+        }
+        ty += 8;
+        ctx.fillStyle = '#5A3B22';
+        invoiceCanvasRoundRect(ctx, 604, ty - 32, W - M - 604, 56, 12);
+        ctx.fill();
+        ctx.fillStyle = '#F2D3A4';
+        ctx.font = '700 20px ' + sans;
+        ctx.textAlign = 'left';
+        ctx.fillText('TOTAL', 624, ty + 3);
+        ctx.fillStyle = '#FFF8EC';
+        ctx.font = '700 28px ' + sans;
+        ctx.textAlign = 'right';
+        ctx.fillText(invoiceMoney(totals.total), W - M - 20, ty + 3);
+        ty += 44;
+
+        y = Math.max(y + (qrImg ? 320 : 0), ty) + 18;
+
+        if (noteLines.length) {
+            ctx.fillStyle = '#A9703F';
+            ctx.font = '700 20px ' + sans;
+            ctx.textAlign = 'left';
+            ctx.fillText('NOTES', M, y);
+            ctx.fillStyle = '#7C6450';
+            ctx.font = '500 23px ' + sans;
+            noteLines.forEach((textLine, index) => ctx.fillText(textLine, M, y + 32 + index * 34));
+            y += 32 + noteLines.length * 34;
+        }
+
+        const footerY = canvas.height - 42;
+        ctx.strokeStyle = '#E0CDB6';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(M, footerY - 22);
+        ctx.lineTo(W - M, footerY - 22);
+        ctx.stroke();
+        ctx.fillStyle = '#A08A72';
+        ctx.font = '500 19px ' + sans;
+        ctx.textAlign = 'center';
+        ctx.fillText('Computer-generated invoice  ·  Thank you!', W / 2, footerY + 4);
+        return canvas;
+    }
+
+    async function invoiceShareImage(inv, totals) {
+        if (!inv || !totals || totals.error) {
+            showAppToast(L('Generate the bill first', 'पहले बिल बनाएं'));
+            return;
+        }
+        try {
+            const canvas = await invoiceCreateCanvas(inv, totals);
+            const dataUrl = canvas.toDataURL('image/png');
+            const base64 = dataUrl.slice(dataUrl.indexOf('base64,') + 7);
+            await invoiceShareFile(
+                invoiceFileName(inv.number, 'png'),
+                base64,
+                'image/png',
+                'Bill ' + (inv.number || '')
+            );
+        } catch (e) {
+            showAppToast(L('Could not create the image', 'इमेज नहीं बन सकी'));
+        }
+    }
+
+    function openInvoiceFromSaved(item) {
+        const core = invoiceCore();
+        if (!core || !item || !item.invoice) {
+            showAppToast(L('This saved item has no invoice data', 'इस सेव आइटम में बिल डेटा नहीं है'));
+            return;
+        }
+        const inv = core.normalizeInvoice(item.invoice);
+        const totals = core.calculateInvoice(inv);
+        if (!inv || !totals || totals.error) {
+            showAppToast(L('This bill has no items to edit', 'इस बिल में एडिट करने के लिए आइटम नहीं हैं'));
+            return;
+        }
+        const set = (id, value) => {
+            const el = invoiceEl(id);
+            if (el) el.value = value == null ? '' : value;
+        };
+        const business = inv.business || {};
+        set('inv-biz-name', business.name);
+        set('inv-biz-phone', business.phone);
+        set('inv-biz-address', business.address);
+        set('inv-biz-gstin', business.gstin);
+        set('inv-biz-upi', business.upi);
+        invoiceApplyLogo(business.logo || '', true);
+        set('inv-customer', inv.customer.name);
+        set('inv-customer-phone', inv.customer.phone);
+        set('inv-customer-address', inv.customer.address);
+        set('inv-customer-gstin', inv.customer.gstin);
+        set('inv-number', inv.number);
+        set('inv-date', inv.date || core.todayIso());
+        set('inv-gst-rate', String(inv.gstRate));
+        set('inv-discount', inv.discount ? String(inv.discount) : '');
+        set('inv-notes', inv.notes);
+        invoiceRenderItems(inv.items);
+        invoiceSyncRateChip();
+        invoiceSetSegment('inv-gst-mode', 'mode', inv.gstMode);
+        invoiceSetSegment('inv-gst-type', 'type', inv.gstType);
+        const roundToggle = invoiceEl('inv-round-toggle');
+        if (roundToggle) roundToggle.setAttribute('aria-checked', inv.roundOff ? 'true' : 'false');
+        invoiceRoundButtonSync();
+
+        invoiceCurrent = inv;
+        invoiceTotals = totals;
+        invoiceSavedId = item.id;
+        invoicePaid = item.clearedAt != null;
+        invoiceRenderPaper();
+        invoiceUpdateLive();
+
+        while (isSavedPageOpen()) closeSavedPage();
+        activateTab('invoice');
+        scrollToTop();
+    }
+
+    function shareInvoiceSavedItem(item) {
+        const core = invoiceCore();
+        const inv = core && item ? core.normalizeInvoice(item.invoice) : null;
+        const totals = inv ? core.calculateInvoice(inv) : null;
+        if (!inv || !totals || totals.error) {
+            showAppToast(L('This bill cannot be shared', 'यह बिल शेयर नहीं हो सकता'));
+            return;
+        }
+        invoiceShareText(inv, totals);
+    }
+
+    async function markInvoiceSavedItemPaid(item) {
+        if (!item) return;
+        if (item.clearedAt != null) {
+            showAppToast(L('This bill is already marked paid', 'यह बिल पहले ही भुगतान हो चुका है'));
+            return;
+        }
+        item.clearedAt = Date.now();
+        item.updatedAt = item.clearedAt;
+        const saved = await persistSavedNow();
+        if (!saved) {
+            item.clearedAt = null;
+            showAppToast(L('Could not update the bill', 'बिल अपडेट नहीं हो सका'));
+            return;
+        }
+        if (invoiceSavedId === item.id) {
+            invoicePaid = true;
+            if (invoiceCurrent) invoiceRenderPaper();
+        }
+        renderSavedLists();
+        updateSavedCounts();
+        showAppToast(
+            L('Payment received — moved to Bill Clear', 'भुगतान मिला — बिल क्लियर में भेजा'),
+            L('Undo', 'अनडू'),
+            async () => {
+                item.clearedAt = null;
+                item.updatedAt = Date.now();
+                if (invoiceSavedId === item.id && invoiceCurrent) {
+                    invoicePaid = false;
+                    invoiceRenderPaper();
+                }
+                await persistSavedNow();
+                renderSavedLists();
+                updateSavedCounts();
+                showAppToast(L('Moved back to Saved', 'सेव में वापस'));
+            }
+        );
+    }
+
+    function invoiceReset() {
+        const core = invoiceCore();
+        invoiceCurrent = null;
+        invoiceTotals = null;
+        invoiceSavedId = null;
+        invoicePaid = false;
+        const result = invoiceEl('invoice-result');
+        if (result) result.classList.add('hidden');
+        ['inv-customer', 'inv-customer-phone', 'inv-customer-address', 'inv-customer-gstin',
+            'inv-discount', 'inv-notes'].forEach((id) => {
+            const el = invoiceEl(id);
+            if (el) el.value = '';
+        });
+        const dateInput = invoiceEl('inv-date');
+        if (dateInput) dateInput.value = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+        invoiceAutoNumber = invoiceNumberForToday();
+        const numberInput = invoiceEl('inv-number');
+        if (numberInput) numberInput.value = invoiceAutoNumber;
+        invoiceRenderItems([]);
+        invoicePaidSync();
+    }
+
+    function initInvoiceFeature() {
+        if (!invoiceEl('invoice-form')) return;
+        const core = invoiceCore();
+        const dateInput = invoiceEl('inv-date');
+        if (dateInput && !dateInput.value) {
+            dateInput.value = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+        }
+        invoiceAutoNumber = invoiceNumberForToday();
+        const numberInput = invoiceEl('inv-number');
+        if (numberInput && !numberInput.value) numberInput.value = invoiceAutoNumber;
+        invoiceRenderItems([]);
+        invoicePaidSync();
+
+        const form = invoiceEl('invoice-form');
+        form.addEventListener('input', (e) => {
+            if (e.target && e.target.id === 'inv-gst-rate') invoiceSyncRateChip();
+            if (e.target && e.target.closest && e.target.closest('#inv-items')) {
+                invoiceRefreshItemAmounts();
+            }
+            invoiceUpdateLive();
+        });
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            playClickSound();
+            invoiceGenerate();
+        });
+
+        invoiceEl('inv-add-item')?.addEventListener('click', () => {
+            const box = invoiceEl('inv-items');
+            if (!box) return;
+            playClickSound();
+            invoiceAppendItem({ desc: '', qty: 1, rate: '' }, box);
+            invoiceUpdateLive();
+            const rows = box.querySelectorAll('.inv-item');
+            const last = rows[rows.length - 1];
+            const desc = last ? last.querySelector('[data-inv-desc]') : null;
+            if (desc) desc.focus();
+        });
+
+        invoiceEl('inv-items')?.addEventListener('click', (e) => {
+            const del = e.target.closest('[data-inv-del]');
+            if (!del) return;
+            const box = invoiceEl('inv-items');
+            const rows = box.querySelectorAll('.inv-item');
+            if (rows.length <= 1) {
+                const desc = rows[0] && rows[0].querySelector('[data-inv-desc]');
+                const qty = rows[0] && rows[0].querySelector('[data-inv-qty]');
+                const rate = rows[0] && rows[0].querySelector('[data-inv-rate]');
+                if (desc) desc.value = '';
+                if (qty) qty.value = '1';
+                if (rate) rate.value = '';
+            } else {
+                del.closest('.inv-item').remove();
+            }
+            invoiceRefreshItemAmounts();
+            invoiceUpdateLive();
+        });
+
+        invoiceEl('inv-gst-rates')?.addEventListener('click', (e) => {
+            const chip = e.target.closest('[data-rate]');
+            if (!chip) return;
+            const input = invoiceEl('inv-gst-rate');
+            if (input) input.value = chip.dataset.rate;
+            invoiceSyncRateChip();
+            invoiceUpdateLive();
+        });
+
+        invoiceEl('inv-gst-mode')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-mode]');
+            if (!btn) return;
+            invoiceSetSegment('inv-gst-mode', 'mode', btn.dataset.mode);
+            invoiceUpdateLive();
+        });
+
+        invoiceEl('inv-gst-type')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-type]');
+            if (!btn) return;
+            invoiceSetSegment('inv-gst-type', 'type', btn.dataset.type);
+            invoiceUpdateLive();
+        });
+
+        invoiceEl('inv-round-toggle')?.addEventListener('click', () => {
+            const toggle = invoiceEl('inv-round-toggle');
+            if (!toggle) return;
+            toggle.setAttribute('aria-checked',
+                toggle.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+            invoiceRoundButtonSync();
+            invoiceUpdateLive();
+        });
+
+        invoiceEl('inv-logo-input')?.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            e.target.value = '';
+            if (!file) return;
+            if (!/^image\//.test(file.type)) {
+                showAppToast(L('Choose an image file', 'इमेज फाइल चुनें'));
+                return;
+            }
+            if (file.size > 6 * 1024 * 1024) {
+                showAppToast(L('Logo is too large — use an image under 6 MB', 'लोगो बहुत बड़ा है — 6 MB से कम इमेज चुनें'));
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                const img = new Image();
+                img.onload = () => {
+                    let max = 320;
+                    let quality = 0.85;
+                    let dataUrl = '';
+                    for (let attempt = 0; attempt < 3; attempt++) {
+                        const scale = Math.min(1, max / Math.max(img.width, img.height));
+                        const w = Math.max(1, Math.round(img.width * scale));
+                        const h = Math.max(1, Math.round(img.height * scale));
+                        const canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext('2d');
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(0, 0, w, h);
+                        ctx.drawImage(img, 0, 0, w, h);
+                        dataUrl = canvas.toDataURL('image/jpeg', quality);
+                        if (dataUrl.length <= 150000) break;
+                        max = Math.max(120, Math.round(max * 0.75));
+                        quality = Math.max(0.6, quality - 0.1);
+                    }
+                    invoiceApplyLogo(dataUrl, false);
+                    showAppToast(L('Logo added', 'लोगो जुड़ गया'));
+                };
+                img.onerror = () => showAppToast(L('Could not read the image', 'इमेज पढ़ी नहीं जा सकी'));
+                img.src = reader.result;
+            };
+            reader.onerror = () => showAppToast(L('Could not read the image', 'इमेज पढ़ी नहीं जा सकी'));
+            reader.readAsDataURL(file);
+        });
+
+        invoiceEl('inv-logo-remove')?.addEventListener('click', () => {
+            invoiceApplyLogo('', false);
+        });
+
+        invoiceEl('inv-clear')?.addEventListener('click', () => {
+            playClickSound();
+            invoiceReset();
+        });
+
+        invoiceEl('inv-save')?.addEventListener('click', () => {
+            playClickSound();
+            invoiceSaveCurrent();
+        });
+
+        invoiceEl('inv-paid')?.addEventListener('click', () => {
+            playClickSound();
+            invoiceMarkPaid();
+        });
+
+        invoiceEl('inv-pdf')?.addEventListener('click', () => {
+            playClickSound();
+            if (!invoiceSyncFormDraft()) return;
+            invoiceSharePdf(invoiceCurrent, invoiceTotals);
+        });
+
+        invoiceEl('inv-image')?.addEventListener('click', () => {
+            playClickSound();
+            if (!invoiceSyncFormDraft()) return;
+            invoiceShareImage(invoiceCurrent, invoiceTotals);
+        });
+
+        invoiceEl('inv-share')?.addEventListener('click', () => {
+            playClickSound();
+            if (!invoiceSyncFormDraft()) return;
+            invoiceShareText(invoiceCurrent, invoiceTotals);
+        });
+
+        invoiceEl('open-invoice-tab')?.addEventListener('click', () => {
+            playClickSound();
+            invoiceEl('settings-panel')?.classList.add('hidden');
+            activateTab('invoice');
+        });
+
+        loadSavedItems().then(() => {
+            invoicePrefillFromSaved();
+        });
     }
 
     // ---------- save pill ----------
@@ -7542,7 +9183,43 @@ document.addEventListener('DOMContentLoaded', () => {
         'Wrong password, a damaged file and a tampered file all fail safely. Nothing is changed until the backup decrypts successfully.': 'गलत पासवर्ड, खराब फाइल और छेड़छाड़ की गई फाइल सुरक्षित रूप से विफल होती हैं। बैकअप सफल होने तक कुछ नहीं बदलता।',
         'Open WhatsApp statement': 'WhatsApp स्टेटमेंट खोलें',
         'Add your first udhaar and track part payments.': 'पहला उधार जोड़ें और आंशिक भुगतान ट्रैक करें।',
-        'Try another status or search word.': 'दूसरा स्टेटस या शब्द आज़माएं।'
+        'Try another status or search word.': 'दूसरा स्टेटस या शब्द आज़माएं।',
+        'Invoice / Bill': 'बिल / इनवॉइस',
+        'GST bill, UPI QR & share': 'जीएसटी बिल, UPI QR और शेयर',
+        'GST Invoice / Bill': 'जीएसटी बिल / इनवॉइस',
+        'Customer bill, UPI QR, PDF & image — all offline': 'ग्राहक बिल, UPI QR, PDF और इमेज — सब ऑफलाइन',
+        'OFFLINE': 'ऑफलाइन',
+        'Business details': 'दुकान की जानकारी',
+        'Business name': 'दुकान का नाम',
+        'GSTIN': 'GSTIN',
+        '(for QR)': '(QR के लिए)',
+        'UPI ID': 'UPI ID',
+        'Address': 'पता',
+        'Add logo': 'लोगो जोड़ें',
+        'Remove': 'हटाएं',
+        'Bill details': 'बिल की जानकारी',
+        'Bill to': 'ग्राहक',
+        'Customer name': 'ग्राहक का नाम',
+        'Customer GSTIN': 'ग्राहक GSTIN',
+        'Customer address': 'ग्राहक का पता',
+        'Add item': 'आइटम जोड़ें',
+        'GST & charges': 'जीएसटी और चार्ज',
+        'GST rate %': 'जीएसटी दर %',
+        'Bill discount (₹)': 'बिल छूट (₹)',
+        'GST extra': 'जीएसटी अलग',
+        'GST included': 'जीएसटी शामिल',
+        'CGST + SGST': 'CGST + SGST',
+        'IGST': 'IGST',
+        'Round off total': 'कुल राउंड ऑफ करें',
+        'Nearest rupee for cash bills': 'नकद बिल के लिए नज़दीकी रुपया',
+        'Terms / notes': 'नियम / नोट्स',
+        'Generate Bill': 'बिल बनाएं',
+        'PDF': 'PDF',
+        'Image': 'इमेज',
+        'Save Bill': 'बिल सेव करें',
+        'Mark as Paid': 'भुगतान हुआ',
+        'Bill details stay encrypted on this phone.': 'बिल की जानकारी इस फोन पर एन्क्रिप्टेड रहती है।',
+        'No bill number': 'बिल नंबर नहीं'
     };
 
     const UI_HI_PLACEHOLDER = {
@@ -7568,7 +9245,15 @@ document.addEventListener('DOMContentLoaded', () => {
         'Password used when creating the backup': 'बैकअप बनाते समय इस्तेमाल किया पासवर्ड',
         'Tax %': 'टैक्स %',
         'Tip %': 'टिप %',
-        'Discount': 'छूट'
+        'Discount': 'छूट',
+        'e.g., Sharma Traders': 'जैसे शर्मा ट्रेडर्स',
+        '22AAAAA0000A1Z5': '22AAAAA0000A1Z5',
+        'shop@upi': 'shop@upi',
+        'Shop address': 'दुकान का पता',
+        'Walk-in customer': 'ग्राहक',
+        'GSTIN': 'GSTIN',
+        'Address': 'पता',
+        'e.g., Goods once sold will not be taken back.': 'जैसे बिका हुआ माल वापस नहीं होगा।'
     };
 
     const UI_HI_ARIA = {
@@ -7603,7 +9288,11 @@ document.addEventListener('DOMContentLoaded', () => {
         'Clear all filters': 'सभी फ़िल्टर हटाएं',
         'Dismiss backup reminder': 'बैकअप रिमाइंडर बंद करें',
         'Edit bill': 'बिल बदलें',
-        'Delete bill': 'बिल हटाएं'
+        'Delete bill': 'बिल हटाएं',
+        'GST invoice form': 'जीएसटी बिल फॉर्म',
+        'GST rate presets': 'जीएसटी दर प्रीसेट',
+        'GST mode': 'जीएसटी मोड',
+        'GST type': 'जीएसटी प्रकार'
     };
 
     const uiTextOriginals = new WeakMap();
@@ -7678,6 +9367,14 @@ document.addEventListener('DOMContentLoaded', () => {
         // the new language instead of relying on cached text-node originals.
         renderBottomNav();
         updateAutoLockUi();
+        if (invoiceEl('invoice-form')) {
+            invoiceRenderItems(invoiceCollectItems());
+            invoiceRoundButtonSync();
+            if (invoiceCurrent) {
+                invoiceRenderPaper();
+                invoicePaidSync();
+            }
+        }
     }
 
     // ---------- per-calculator help ----------
@@ -7752,6 +9449,21 @@ document.addEventListener('DOMContentLoaded', () => {
             tip: 'Two 10% discounts are not 20% — they stack on the reduced price.',
             tipHi: 'दो बार 10% छूट, 20% नहीं होती — दूसरी छूट घटी हुई कीमत पर लगती है।'
         },
+        invoice: {
+            icon: 'bi-receipt-cutoff',
+            title: 'GST Invoice / Bill',
+            titleHi: 'जीएसटी बिल / इनवॉइस',
+            how: '<p>Add your shop details once, then enter items for each sale. Choose whether GST is extra or already included, pick CGST + SGST (same state) or IGST (other state), and the bill is ready to share.</p><p>Add a UPI ID to print a payment QR on the bill. Save the bill, or mark it paid to move it straight into Bill Clear.</p>',
+            howHi: '<p>अपनी दुकान की जानकारी एक बार भरें, फिर हर बिक्री के आइटम डालें। चुनें कि जीएसटी अलग है या कीमत में शामिल है, और CGST + SGST (उसी राज्य) या IGST (दूसरा राज्य) चुनें।</p><p>UPI ID जोड़ने पर बिल पर भुगतान QR बनता है। बिल सेव करें या भुगतान हुआ दबाकर सीधे बिल क्लियर में भेजें।</p>',
+            formula: 'Taxable = Subtotal − Discount\nGST extra: Total = Taxable + GST\nGST included: Taxable = Total × 100 / (100 + GST%)\nCGST = SGST = GST / 2',
+            formulaHi: 'कर योग्य = सबटोटल − छूट\nजीएसटी अलग: कुल = कर योग्य + जीएसटी\nजीएसटी शामिल: कर योग्य = कुल × 100 / (100 + जीएसटी%)\nCGST = SGST = जीएसटी / 2',
+            example: '<b>2 kg rice at ₹100, GST 18% extra</b><br>Subtotal ₹200 → CGST ₹18 + SGST ₹18<br>Total ₹236<br>With round-off → ₹236',
+            exampleHi: '<b>2 किलो चावल ₹100 प्रति किलो, जीएसटी 18% अलग</b><br>सबटोटल ₹200 → CGST ₹18 + SGST ₹18<br>कुल ₹236<br>राउंड ऑफ के साथ → ₹236',
+            extra: '<b>GST included example</b><br>Customer pays ₹236 with 18% included → taxable ₹200, GST ₹36',
+            extraHi: '<b>जीएसटी शामिल उदाहरण</b><br>ग्राहक ₹236 देता है जिसमें 18% शामिल है → कर योग्य ₹200, जीएसटी ₹36',
+            tip: 'Use CGST + SGST for sales inside your state and IGST for inter-state sales. Check the GSTIN before sharing a tax invoice.',
+            tipHi: 'अपने राज्य के अंदर बिक्री पर CGST + SGST और दूसरे राज्य की बिक्री पर IGST चुनें। टैक्स इनवॉइस शेयर करने से पहले GSTIN जांचें।'
+        },
         compare: {
             icon: 'bi-bar-chart-line',
             title: 'Simple vs Compound',
@@ -7780,7 +9492,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const CALC_HELP_IDS = ['interest', 'emi', 'settlement', 'compare', 'split', 'discount', 'normal'];
+    const CALC_HELP_IDS = ['interest', 'emi', 'settlement', 'compare', 'split', 'discount', 'invoice', 'normal'];
 
     function injectHelpButtons() {
         CALC_HELP_IDS.forEach((id) => {
@@ -8991,7 +10703,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function backupFingerprint(item) {
-        return [item.title, item.expr, item.result, item.savedAt, item.clearedAt].join('|');
+        const invoicePart = item.kind === 'invoice' && item.invoice
+            ? `|${item.invoice.number || ''}|${item.invoice.date || ''}|${item.invoice.total || ''}`
+            : '';
+        return [item.title, item.expr, item.result, item.savedAt,
+            item.clearedAt].join('|') + invoicePart;
     }
 
     function backupUniqueSaved(list) {
@@ -9411,6 +11127,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initSecurityFeatures();
     initSavedFeature();
     initLedgerFeature();
+    initInvoiceFeature();
     initUiLanguageFeature();
     initBackupFeature();
     applyUiLanguage();

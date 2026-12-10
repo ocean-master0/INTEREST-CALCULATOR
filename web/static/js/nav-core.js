@@ -21,6 +21,7 @@
         { key: 'settlement', en: 'Settle', hi: '\u0938\u0947\u091F\u0932', icon: 'bi-wallet2' },
         { key: 'split', en: 'Split', hi: '\u0938\u094D\u092A\u094D\u0932\u093F\u091F', icon: 'bi-people-fill' },
         { key: 'discount', en: 'Discount', hi: '\u091B\u0942\u091F', icon: 'bi-tags-fill' },
+        { key: 'invoice', en: 'Invoice', hi: '\u092C\u093F\u0932', icon: 'bi-receipt-cutoff' },
         { key: 'compare', en: 'Compare', hi: '\u0924\u0941\u0932\u0928\u093E', icon: 'bi-bar-chart-line' },
         { key: 'normal', en: 'Calc', hi: '\u0915\u0948\u0932\u094D\u0915', icon: 'bi-calculator' }
     ];
@@ -51,6 +52,7 @@
         'Settlement': 'settlement',
         'Bill Split': 'split',
         'Discount': 'discount',
+        'Invoice': 'invoice',
         'Comparison': 'compare',
         'Calculator': 'normal',
         'interest': 'interest',
@@ -58,6 +60,7 @@
         'settlement': 'settlement',
         'split': 'split',
         'discount': 'discount',
+        'invoice': 'invoice',
         'compare': 'compare',
         'normal': 'normal'
     };

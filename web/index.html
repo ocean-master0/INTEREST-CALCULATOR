@@ -106,6 +106,11 @@
             </div>
             <div id="settings-panel" class="settings-panel hidden">
                 <div class="settings-links">
+                    <button type="button" class="settings-link settings-link-invoice" id="open-invoice-tab">
+                        <span class="settings-link-icon"><i class="bi bi-receipt-cutoff"></i></span>
+                        <span class="settings-link-text"><b>Invoice / Bill</b><small>GST bill, UPI QR &amp; share</small></span>
+                        <span class="settings-link-count"><i class="bi bi-chevron-right"></i></span>
+                    </button>
                     <button type="button" class="settings-link" id="open-saved-page">
                         <span class="settings-link-icon"><i class="bi bi-bookmark-star-fill"></i></span>
                         <span class="settings-link-text"><b>Saved Calculations</b><small>View, edit, share &amp; delete</small></span>
@@ -934,6 +939,179 @@
         </section>
 
         <!-- ============================================================
+             GST Invoice / Bill Tab
+             ============================================================ -->
+        <section id="invoice" class="tab-content">
+            <div class="inv-hero">
+                <span class="inv-hero-icon"><i class="bi bi-receipt-cutoff"></i></span>
+                <div class="inv-hero-copy">
+                    <b>GST Invoice / Bill</b>
+                    <small>Customer bill, UPI QR, PDF &amp; image — all offline</small>
+                </div>
+                <span class="inv-hero-badge">OFFLINE</span>
+            </div>
+
+            <form id="invoice-form" aria-label="GST invoice form" novalidate>
+                <div class="input-group">
+                    <div class="input-label"><i class="bi bi-shop"></i> Business details</div>
+                    <div class="inv-grid">
+                        <label class="inv-field">
+                            <span>Business name</span>
+                            <input id="inv-biz-name" maxlength="80" placeholder="e.g., Sharma Traders" autocomplete="off">
+                        </label>
+                        <label class="inv-field">
+                            <span>Phone</span>
+                            <input id="inv-biz-phone" type="tel" inputmode="tel" maxlength="24" placeholder="98765 43210" autocomplete="off">
+                        </label>
+                    </div>
+                    <div class="inv-grid">
+                        <label class="inv-field">
+                            <span>GSTIN <em>(optional)</em></span>
+                            <input id="inv-biz-gstin" maxlength="20" placeholder="22AAAAA0000A1Z5" autocomplete="off">
+                        </label>
+                        <label class="inv-field">
+                            <span>UPI ID <em>(for QR)</em></span>
+                            <input id="inv-biz-upi" maxlength="80" placeholder="shop@upi" autocomplete="off" inputmode="email">
+                        </label>
+                    </div>
+                    <label class="inv-field">
+                        <span>Address</span>
+                        <textarea id="inv-biz-address" rows="2" maxlength="200" placeholder="Shop address"></textarea>
+                    </label>
+                    <div class="inv-logo-row">
+                        <div class="inv-logo-preview" id="inv-logo-preview" aria-hidden="true"><i class="bi bi-image"></i></div>
+                        <label class="inv-logo-btn" for="inv-logo-input">
+                            <i class="bi bi-upload"></i> Add logo
+                        </label>
+                        <input id="inv-logo-input" type="file" accept="image/*" class="hidden">
+                        <button type="button" id="inv-logo-remove" class="inv-logo-remove hidden">
+                            <i class="bi bi-x-lg"></i> Remove
+                        </button>
+                    </div>
+
+                    <div class="input-label inv-gap-top"><i class="bi bi-receipt"></i> Bill details</div>
+                    <div class="inv-grid">
+                        <label class="inv-field">
+                            <span>Bill no.</span>
+                            <input id="inv-number" maxlength="40" autocomplete="off">
+                        </label>
+                        <label class="inv-field">
+                            <span>Date</span>
+                            <input id="inv-date" type="date">
+                        </label>
+                    </div>
+                </div>
+
+                <div class="input-group">
+                    <div class="input-label"><i class="bi bi-person-badge"></i> Bill to</div>
+                    <div class="inv-grid">
+                        <label class="inv-field">
+                            <span>Customer name</span>
+                            <input id="inv-customer" maxlength="80" placeholder="Walk-in customer" autocomplete="off">
+                        </label>
+                        <label class="inv-field">
+                            <span>Phone</span>
+                            <input id="inv-customer-phone" type="tel" inputmode="tel" maxlength="24" placeholder="98765 43210" autocomplete="off">
+                        </label>
+                    </div>
+                    <div class="inv-grid">
+                        <label class="inv-field">
+                            <span>Customer GSTIN <em>(optional)</em></span>
+                            <input id="inv-customer-gstin" maxlength="20" placeholder="GSTIN" autocomplete="off">
+                        </label>
+                        <label class="inv-field">
+                            <span>Customer address <em>(optional)</em></span>
+                            <input id="inv-customer-address" maxlength="200" placeholder="Address" autocomplete="off">
+                        </label>
+                    </div>
+                </div>
+
+                <div class="input-group">
+                    <div class="input-label"><i class="bi bi-basket"></i> Items</div>
+                    <div id="inv-items" class="inv-items"></div>
+                    <button type="button" id="inv-add-item" class="add-item-btn">
+                        <i class="bi bi-plus-circle"></i> Add item
+                    </button>
+                </div>
+
+                <div class="input-group">
+                    <div class="input-label"><i class="bi bi-percent"></i> GST &amp; charges</div>
+                    <div class="inv-chips" id="inv-gst-rates" role="group" aria-label="GST rate presets">
+                        <button type="button" class="inv-chip" data-rate="0">0%</button>
+                        <button type="button" class="inv-chip" data-rate="5">5%</button>
+                        <button type="button" class="inv-chip" data-rate="12">12%</button>
+                        <button type="button" class="inv-chip on" data-rate="18">18%</button>
+                        <button type="button" class="inv-chip" data-rate="28">28%</button>
+                    </div>
+                    <div class="inv-grid">
+                        <label class="inv-field">
+                            <span>GST rate %</span>
+                            <input id="inv-gst-rate" inputmode="decimal" placeholder="18" value="18" autocomplete="off">
+                        </label>
+                        <label class="inv-field">
+                            <span>Bill discount (₹)</span>
+                            <input id="inv-discount" inputmode="decimal" placeholder="0" autocomplete="off">
+                        </label>
+                    </div>
+                    <div class="inv-seg" id="inv-gst-mode" role="group" aria-label="GST mode">
+                        <button type="button" data-mode="exclusive" class="on">GST extra</button>
+                        <button type="button" data-mode="inclusive">GST included</button>
+                    </div>
+                    <div class="inv-seg" id="inv-gst-type" role="group" aria-label="GST type">
+                        <button type="button" data-type="cgst_sgst" class="on">CGST + SGST</button>
+                        <button type="button" data-type="igst">IGST</button>
+                    </div>
+                    <div class="round-toggle-row on" id="inv-round-toggle" role="switch" aria-checked="true">
+                        <div class="rtl">
+                            <div class="rt-icon"><i class="bi bi-arrow-up-short"></i></div>
+                            <div>
+                                <div class="rt-text">Round off total</div>
+                                <div class="rt-sub">Nearest rupee for cash bills</div>
+                            </div>
+                        </div>
+                        <div class="toggle-pill on"><div class="toggle-knob"></div></div>
+                    </div>
+                </div>
+
+                <div class="input-group">
+                    <label class="inv-field">
+                        <span>Terms / notes <em>(optional)</em></span>
+                        <textarea id="inv-notes" rows="2" maxlength="300" placeholder="e.g., Goods once sold will not be taken back."></textarea>
+                    </label>
+                </div>
+
+                <div class="inv-live" id="invoice-live-totals" aria-live="polite"></div>
+
+                <div class="button-group">
+                    <button type="submit"><i class="bi bi-receipt-cutoff"></i> Generate Bill</button>
+                    <button type="button" id="inv-clear"><i class="bi bi-x-circle"></i> Clear</button>
+                </div>
+            </form>
+
+            <div id="invoice-result" class="inv-result hidden">
+                <div class="inv-paper" id="invoice-paper"></div>
+                <div class="inv-actions">
+                    <button type="button" id="inv-pdf" class="action-btn">
+                        <i class="bi bi-file-earmark-pdf-fill"></i> PDF
+                    </button>
+                    <button type="button" id="inv-image" class="action-btn">
+                        <i class="bi bi-image-fill"></i> Image
+                    </button>
+                    <button type="button" id="inv-share" class="action-btn">
+                        <i class="bi bi-share-fill"></i> Share
+                    </button>
+                    <button type="button" id="inv-save" class="action-btn">
+                        <i class="bi bi-bookmark-plus-fill"></i> Save Bill
+                    </button>
+                    <button type="button" id="inv-paid" class="action-btn inv-paid-btn">
+                        <i class="bi bi-check2-circle"></i> Mark as Paid
+                    </button>
+                </div>
+                <p class="inv-hint"><i class="bi bi-shield-lock-fill"></i> Bill details stay encrypted on this phone.</p>
+            </div>
+        </section>
+
+        <!-- ============================================================
              Normal Calculator Tab
              ============================================================ -->
         <section id="normal" class="tab-content">
@@ -1527,6 +1705,8 @@
          shared by the app and the Node test suite. -->
     <script src="static/js/calc-core.js"></script>
     <script src="static/js/ledger-core.js"></script>
+    <script src="static/vendor/qrcode.js"></script>
+    <script src="static/js/invoice-core.js"></script>
     <script src="static/js/nav-core.js"></script>
     <script src="static/js/backup-crypto.js"></script>
 
