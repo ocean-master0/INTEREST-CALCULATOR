@@ -1036,15 +1036,21 @@
 
                 <div class="input-group">
                     <div class="input-label"><i class="bi bi-percent"></i> GST &amp; charges</div>
-                    <div class="inv-chips" id="inv-gst-rates" role="group" aria-label="GST rate presets">
-                        <button type="button" class="inv-chip" data-rate="0">0%</button>
-                        <button type="button" class="inv-chip" data-rate="5">5%</button>
-                        <button type="button" class="inv-chip" data-rate="12">12%</button>
-                        <button type="button" class="inv-chip on" data-rate="18">18%</button>
-                        <button type="button" class="inv-chip" data-rate="28">28%</button>
+                    <div class="inv-seg inv-scope-seg" id="inv-gst-scope" role="group" aria-label="GST applies to">
+                        <button type="button" data-scope="bill" class="on" aria-pressed="true">Whole bill</button>
+                        <button type="button" data-scope="item" aria-pressed="false">Per item</button>
                     </div>
-                    <div class="inv-grid">
-                        <label class="inv-field">
+                    <div class="inv-bill-gst-only">
+                        <div class="inv-chips" id="inv-gst-rates" role="group" aria-label="GST rate presets">
+                            <button type="button" class="inv-chip" data-rate="0">0%</button>
+                            <button type="button" class="inv-chip" data-rate="5">5%</button>
+                            <button type="button" class="inv-chip" data-rate="12">12%</button>
+                            <button type="button" class="inv-chip on" data-rate="18">18%</button>
+                            <button type="button" class="inv-chip" data-rate="28">28%</button>
+                        </div>
+                    </div>
+                    <div class="inv-grid inv-gst-discount-grid">
+                        <label class="inv-field inv-bill-gst-only">
                             <span>GST rate %</span>
                             <input id="inv-gst-rate" inputmode="decimal" placeholder="18" value="18" autocomplete="off">
                         </label>
@@ -1054,12 +1060,12 @@
                         </label>
                     </div>
                     <div class="inv-seg" id="inv-gst-mode" role="group" aria-label="GST mode">
-                        <button type="button" data-mode="exclusive" class="on">GST extra</button>
-                        <button type="button" data-mode="inclusive">GST included</button>
+                        <button type="button" data-mode="exclusive" class="on" aria-pressed="true">GST extra</button>
+                        <button type="button" data-mode="inclusive" aria-pressed="false">GST included</button>
                     </div>
                     <div class="inv-seg" id="inv-gst-type" role="group" aria-label="GST type">
-                        <button type="button" data-type="cgst_sgst" class="on">CGST + SGST</button>
-                        <button type="button" data-type="igst">IGST</button>
+                        <button type="button" data-type="cgst_sgst" class="on" aria-pressed="true">CGST + SGST</button>
+                        <button type="button" data-type="igst" aria-pressed="false">IGST</button>
                     </div>
                     <div class="round-toggle-row on" id="inv-round-toggle" role="switch" aria-checked="true">
                         <div class="rtl">

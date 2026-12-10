@@ -129,3 +129,177 @@ test('invoice: share text includes totals and items', () => {
     assert.match(text, /Rice/);
     assert.match(text, /Total: \u20B9236/);
 });
+
+test('invoice: item-wise GST taxes every line at its own rate', () => {
+    const result = core.calculateInvoice(invoice({
+        gstScope: 'item',
+        items: [
+            { desc: 'Rice', qty: 1, rate: 100, gstRate: 5 },
+            { desc: 'Soap', qty: 1, rate: 100, gstRate: 12 }
+        ]
+    }));
+    assert.equal(result.error, null);
+    assert.equal(result.subtotal, 200);
+    assert.equal(result.taxable, 200);
+    assert.equal(result.tax, 17);
+    assert.equal(result.cgst, 8.5);
+    assert.equal(result.sgst, 8.5);
+    assert.equal(result.total, 217);
+    assert.deepEqual(result.gstRates, [5, 12]);
+    assert.equal(result.mixedGst, true);
+    assert.equal(result.gstScope, 'item');
+    assert.equal(result.groups[0].tax, 5);
+    assert.equal(result.groups[1].tax, 12);
+});
+
+test('invoice: item-wise inclusive GST is extracted per rate', () => {
+    const result = core.calculateInvoice(invoice({
+        gstScope: 'item',
+        gstMode: 'inclusive',
+        items: [
+            { desc: '5% item', qty: 1, rate: 105, gstRate: 5 },
+            { desc: '12% item', qty: 1, rate: 112, gstRate: 12 }
+        ]
+    }));
+    assert.equal(result.subtotal, 217);
+    assert.equal(result.taxable, 200);
+    assert.equal(result.tax, 17);
+    assert.equal(result.total, 217);
+    assert.equal(result.groups[0].taxable, 100);
+    assert.equal(result.groups[1].taxable, 100);
+});
+
+test('invoice: bill discount is shared across item GST rates by value', () => {
+    const result = core.calculateInvoice(invoice({
+        gstScope: 'item',
+        discount: 40,
+        items: [
+            { desc: '5% item', qty: 1, rate: 100, gstRate: 5 },
+            { desc: '12% item', qty: 1, rate: 300, gstRate: 12 }
+        ]
+    }));
+    assert.equal(result.discount, 40);
+    assert.equal(result.groups[0].discount, 10);
+    assert.equal(result.groups[1].discount, 30);
+    assert.equal(result.taxable, 360);
+    assert.equal(result.tax, 36.9);
+    assert.equal(result.cgst, 18.45);
+    assert.equal(result.sgst, 18.45);
+    assert.equal(result.total, 396.9);
+});
+
+test('invoice: a near-total discount is allocated down to the last paisa', () => {
+    const result = core.calculateInvoice(invoice({
+        gstScope: 'item',
+        discount: 99.99,
+        items: [
+            { desc: 'A', qty: 1, rate: 33.33, gstRate: 5 },
+            { desc: 'B', qty: 1, rate: 33.33, gstRate: 12 },
+            { desc: 'C', qty: 1, rate: 33.34, gstRate: 18 }
+        ]
+    }));
+    const allocated = result.groups.reduce((sum, group) => sum + group.discount, 0);
+    assert.equal(result.subtotal, 100);
+    assert.equal(result.discount, 99.99);
+    assert.equal(Math.round(allocated * 100) / 100, 99.99);
+    assert.equal(result.taxable, 0.01);
+    assert.equal(result.total, 0.01);
+    result.groups.forEach((group) => {
+        assert.ok(group.discount <= group.amount);
+    });
+});
+
+test('invoice: item-wise IGST stays in one tax bucket per rate', () => {
+    const result = core.calculateInvoice(invoice({
+        gstScope: 'item',
+        gstType: 'igst',
+        items: [
+            { desc: '5% item', qty: 1, rate: 100, gstRate: 5 },
+            { desc: '12% item', qty: 1, rate: 100, gstRate: 12 }
+        ]
+    }));
+    assert.equal(result.igst, 17);
+    assert.equal(result.cgst, 0);
+    assert.equal(result.sgst, 0);
+    assert.equal(result.total, 217);
+});
+
+test('invoice: a missing item rate falls back to the bill rate, explicit 0% stays 0%', () => {
+    const result = core.calculateInvoice(invoice({
+        gstScope: 'item',
+        gstRate: 18,
+        items: [
+            { desc: 'Default rate', qty: 1, rate: 100 },
+            { desc: 'Zero rate', qty: 1, rate: 100, gstRate: 0 }
+        ]
+    }));
+    assert.equal(result.taxable, 200);
+    assert.equal(result.tax, 18);
+    assert.equal(result.total, 218);
+    assert.deepEqual(result.gstRates, [18]);
+    assert.equal(result.groups.length, 2);
+});
+
+test('invoice: item-wise mixed rates still round off the grand total exactly', () => {
+    const result = core.calculateInvoice(invoice({
+        gstScope: 'item',
+        roundOff: true,
+        items: [
+            { desc: '5% item', qty: 1, rate: 99.99, gstRate: 5 },
+            { desc: '12% item', qty: 1, rate: 99.99, gstRate: 12 }
+        ]
+    }));
+    assert.equal(result.subtotal, 199.98);
+    assert.equal(result.tax, 17);
+    assert.equal(result.totalBeforeRound, 216.98);
+    assert.equal(result.total, 217);
+    assert.equal(result.roundOff, 0.02);
+});
+
+test('invoice: normalizeInvoice keeps item GST scope and per-item rates', () => {
+    const next = core.normalizeInvoice({
+        items: [
+            { desc: 'A', qty: 1, rate: 100, gstRate: '12.5' },
+            { desc: 'B', qty: 1, rate: 100 }
+        ],
+        gstScope: 'item'
+    });
+    assert.equal(next.version, 2);
+    assert.equal(next.gstScope, 'item');
+    assert.equal(next.items[0].gstRate, 12.5);
+    assert.equal(next.items[1].gstRate, null);
+
+    const legacy = core.normalizeInvoice({
+        items: [{ desc: 'A', qty: 1, rate: 100 }]
+    });
+    assert.equal(legacy.gstScope, 'bill');
+    assert.equal(legacy.items[0].gstRate, null);
+});
+
+test('invoice: single-rate bill keeps the old tax and total path', () => {
+    const bill = invoice({ discount: 20 });
+    const result = core.calculateInvoice(bill);
+    assert.equal(result.subtotal, 200);
+    assert.equal(result.discount, 20);
+    assert.equal(result.taxable, 180);
+    assert.equal(result.tax, 32.4);
+    assert.equal(result.total, 212.4);
+    assert.equal(result.groups.length, 1);
+    assert.deepEqual(result.gstRates, [18]);
+    assert.equal(result.mixedGst, false);
+});
+
+test('invoice: mixed-rate share text lists each CGST and SGST slab', () => {
+    const bill = invoice({
+        gstScope: 'item',
+        items: [
+            { desc: 'Rice', qty: 1, rate: 100, gstRate: 5 },
+            { desc: 'Soap', qty: 1, rate: 100, gstRate: 12 }
+        ]
+    });
+    const text = core.invoiceText(bill, core.calculateInvoice(bill), 'en');
+    assert.match(text, /GST 5%/);
+    assert.match(text, /CGST \(2\.5%\)/);
+    assert.match(text, /SGST \(6%\)/);
+    assert.match(text, /Total: \u20B9217/);
+});

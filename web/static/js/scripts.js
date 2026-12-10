@@ -5501,9 +5501,9 @@ document.addEventListener('DOMContentLoaded', () => {
             : '';
 
         return `<article class="saved-item${isBill ? ' bill' : ''}${pinned ? ' pinned' : ''}${selected ? ' selected' : ''}${savedSelectMode ? ' selectable' : ''}" data-id="${Number(item.id)}">
+            ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>${L('Cleared', 'क्लियर')} · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
             <div class="saved-acts">${actions}</div>
             ${check}
-            ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>${L('Cleared', 'क्लियर')} · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
             <h3>${savedHighlight(item.title, tokens)}</h3>
             <p class="saved-expr">${savedHighlight(formatExpression(item.expr), tokens)}</p>
             <div class="saved-result">= ${savedHighlight(formatNumber(item.result), tokens)}</div>
@@ -5537,16 +5537,16 @@ document.addEventListener('DOMContentLoaded', () => {
             : '';
         const itemCount = (inv.items || []).length;
         const gstChip = totals.tax > 0
-            ? `<span class="saved-chip inv"><i class="bi bi-percent"></i>GST ${escapeHtml(String(totals.gstRate))}%</span>`
+            ? `<span class="saved-chip inv"><i class="bi bi-percent"></i>GST ${escapeHtml(invoiceRateLabel(totals))}%</span>`
             : '';
         const upiChip = inv.business.upi
             ? `<span class="saved-chip inv"><i class="bi bi-qr-code"></i>UPI</span>`
             : '';
 
         return `<article class="saved-item invoice${isBill ? ' bill' : ''}${selected ? ' selected' : ''}${savedSelectMode ? ' selectable' : ''}" data-id="${Number(item.id)}">
+            ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>${L('Paid', 'भुगतान')} · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
             <div class="saved-acts">${actions}</div>
             ${check}
-            ${isBill ? `<span class="saved-chip ok"><i class="bi bi-check2-circle"></i>${L('Paid', 'भुगतान')} · ${escapeHtml(savedFormatDate(item.clearedAt))}</span>` : ''}
             <h3>${savedHighlight(business, tokens)}</h3>
             <p class="saved-expr">${savedHighlight(inv.number || L('No bill number', 'बिल नंबर नहीं'), tokens)} · ${escapeHtml(dateLabel)}</p>
             <div class="saved-result">= ${escapeHtml(core.money(totals.total))}</div>
@@ -7078,6 +7078,91 @@ document.addEventListener('DOMContentLoaded', () => {
         return input ? input.value.trim() : '';
     }
 
+    function invoiceGstScope() {
+        const btn = document.querySelector('#inv-gst-scope .on');
+        return btn && btn.dataset.scope === 'item' ? 'item' : 'bill';
+    }
+
+    function invoiceGstOptions(selected) {
+        const core = invoiceCore();
+        const rates = core && core.GST_RATES ? core.GST_RATES.slice() : [0, 5, 12, 18, 28];
+        const wanted = Number(selected);
+        if (Number.isFinite(wanted) && rates.indexOf(wanted) === -1) rates.push(wanted);
+        rates.sort((a, b) => a - b);
+        return rates.map((rate) => {
+            const on = Number(selected) === rate ? ' selected' : '';
+            return `<option value="${rate}"${on}>${rate}%</option>`;
+        }).join('');
+    }
+
+    function invoiceSetItemGstValue(select, rate) {
+        if (!select) return;
+        const value = String(rate == null || rate === '' ? 18 : rate);
+        const exists = Array.prototype.some.call(select.options, (option) => option.value === value);
+        if (!exists) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = value + '%';
+            select.appendChild(option);
+        }
+        select.value = value;
+    }
+
+    function invoiceRateLabel(totals) {
+        if (!totals) return '';
+        if (totals.mixedGst && totals.gstRates && totals.gstRates.length) {
+            return totals.gstRates.join('/');
+        }
+        if (totals.gstRates && totals.gstRates.length) return String(totals.gstRates[0]);
+        return String(totals.gstRate == null ? 0 : totals.gstRate);
+    }
+
+    // One place for the tax rows shown on the paper, PDF, image and share text.
+    // Mixed-rate bills list CGST/SGST for every slab so the split always adds
+    // up to the total tax exactly.
+    function invoiceTaxRows(totals) {
+        const rows = [];
+        if (!totals || !(totals.tax > 0)) return rows;
+        if (totals.mixedGst) {
+            (totals.groups || []).forEach((group) => {
+                if (!(group.tax > 0)) return;
+                if (totals.gstType === 'igst') {
+                    rows.push({ label: 'IGST (' + group.rate + '%)', value: group.igst });
+                } else {
+                    rows.push({ label: 'CGST (' + (group.rate / 2) + '%)', value: group.cgst });
+                    rows.push({ label: 'SGST (' + (group.rate / 2) + '%)', value: group.sgst });
+                }
+            });
+        } else if (totals.gstType === 'igst') {
+            rows.push({ label: 'IGST (' + totals.gstRate + '%)', value: totals.igst });
+        } else {
+            rows.push({ label: 'CGST (' + (totals.gstRate / 2) + '%)', value: totals.cgst });
+            rows.push({ label: 'SGST (' + (totals.gstRate / 2) + '%)', value: totals.sgst });
+        }
+        return rows;
+    }
+
+    function invoiceApplyGstScope(scope, skipRows) {
+        const next = scope === 'item' ? 'item' : 'bill';
+        invoiceSetSegment('inv-gst-scope', 'scope', next);
+        const form = invoiceEl('invoice-form');
+        if (form) form.classList.toggle('inv-per-item', next === 'item');
+        if (next === 'item' && !skipRows) {
+            const rateInput = invoiceEl('inv-gst-rate');
+            const fallback = rateInput && String(rateInput.value).trim() !== ''
+                ? Number(String(rateInput.value).replace(/,/g, ''))
+                : 18;
+            const rows = document.querySelectorAll('#inv-items .inv-item');
+            Array.prototype.forEach.call(rows, (row) => {
+                const select = row.querySelector('[data-inv-gst]');
+                if (select && select.dataset.custom !== '1') {
+                    invoiceSetItemGstValue(select, Number.isFinite(fallback) ? fallback : 18);
+                }
+            });
+        }
+        if (!skipRows) invoiceUpdateLive();
+    }
+
     function invoiceFormValues() {
         const valueOf = (id) => {
             const el = invoiceEl(id);
@@ -7105,6 +7190,7 @@ document.addEventListener('DOMContentLoaded', () => {
             },
             items: invoiceCollectItems(),
             gstRate: valueOf('inv-gst-rate'),
+            gstScope: invoiceGstScope(),
             gstMode: gstModeBtn ? gstModeBtn.dataset.mode : 'exclusive',
             gstType: gstTypeBtn ? gstTypeBtn.dataset.type : 'cgst_sgst',
             discount: valueOf('inv-discount'),
@@ -7120,16 +7206,25 @@ document.addEventListener('DOMContentLoaded', () => {
             const desc = row.querySelector('[data-inv-desc]');
             const qty = row.querySelector('[data-inv-qty]');
             const rate = row.querySelector('[data-inv-rate]');
+            const gst = row.querySelector('[data-inv-gst]');
             items.push({
                 desc: desc ? desc.value : '',
                 qty: qty ? qty.value : '',
-                rate: rate ? rate.value : ''
+                rate: rate ? rate.value : '',
+                gstRate: gst ? gst.value : ''
             });
         });
         return items;
     }
 
     function invoiceAppendItem(item, box) {
+        const billRateInput = invoiceEl('inv-gst-rate');
+        const billRate = billRateInput && String(billRateInput.value).trim() !== ''
+            ? billRateInput.value
+            : '18';
+        const itemRate = item && item.gstRate != null && item.gstRate !== ''
+            ? item.gstRate
+            : billRate;
         const row = document.createElement('div');
         row.className = 'inv-item';
         row.innerHTML =
@@ -7141,22 +7236,39 @@ document.addEventListener('DOMContentLoaded', () => {
                 `<label><span>${escapeHtml(L('Qty', 'मात्रा'))}</span><input type="text" inputmode="decimal" data-inv-qty autocomplete="off"></label>` +
                 `<label><span>${escapeHtml(L('Rate', 'दर'))} \u20B9</span><input type="text" inputmode="decimal" data-inv-rate autocomplete="off" placeholder="0"></label>` +
                 `<div class="inv-item-amount"><span>${escapeHtml(L('Amount', 'रकम'))}</span><b>\u20B90.00</b></div>` +
+            `</div>` +
+            `<div class="inv-item-gst-row">` +
+                `<label class="inv-item-gst"><span>${escapeHtml(L('GST %', 'GST %'))}</span><select data-inv-gst>${invoiceGstOptions(itemRate)}</select></label>` +
+                `<small>${escapeHtml(L('Tax rate on this item', 'इस आइटम पर टैक्स दर'))}</small>` +
             `</div>`;
         const desc = row.querySelector('[data-inv-desc]');
         const qty = row.querySelector('[data-inv-qty]');
         const rate = row.querySelector('[data-inv-rate]');
+        const gst = row.querySelector('[data-inv-gst]');
         if (desc) {
             desc.value = item && item.desc ? item.desc : '';
             desc.placeholder = L('Item name', 'आइटम का नाम');
         }
         if (qty) qty.value = item && item.qty != null && item.qty !== '' ? item.qty : '1';
         if (rate) rate.value = item && item.rate != null && item.rate !== '' ? item.rate : '';
+        if (gst) {
+            invoiceSetItemGstValue(gst, itemRate);
+            // A stored per-item rate is a deliberate choice only when the
+            // invoice itself is in per-item mode. Whole-bill invoices keep
+            // following the bill rate when switched to per-item mode.
+            if (invoiceGstScope() === 'item' &&
+                item && item.gstRate != null && item.gstRate !== '') {
+                gst.dataset.custom = '1';
+            }
+        }
         box.appendChild(row);
     }
 
     function invoiceRenderItems(items) {
         const box = invoiceEl('inv-items');
         if (!box) return;
+        const form = invoiceEl('invoice-form');
+        if (form) form.classList.toggle('inv-per-item', invoiceGstScope() === 'item');
         box.innerHTML = '';
         const list = Array.isArray(items) && items.length ? items : [{ desc: '', qty: 1, rate: '' }];
         list.forEach((item) => invoiceAppendItem(item, box));
@@ -7202,8 +7314,16 @@ document.addEventListener('DOMContentLoaded', () => {
             html += `<div class="inv-live-item"><span>${escapeHtml(L('Discount', 'छूट'))}</span><b>- ${escapeHtml(invoiceMoney(t.discount))}</b></div>`;
         }
         if (t.tax > 0) {
-            const label = t.gstType === 'igst' ? 'IGST' : 'GST';
-            html += `<div class="inv-live-item"><span>${label} ${escapeHtml(String(t.gstRate))}%</span><b>${escapeHtml(invoiceMoney(t.tax))}</b></div>`;
+            if (t.mixedGst) {
+                (t.groups || []).forEach((group) => {
+                    if (!(group.tax > 0)) return;
+                    const label = t.gstType === 'igst' ? 'IGST' : 'GST';
+                    html += `<div class="inv-live-item"><span>${label} ${escapeHtml(String(group.rate))}%</span><b>${escapeHtml(invoiceMoney(group.tax))}</b></div>`;
+                });
+            } else {
+                const label = t.gstType === 'igst' ? 'IGST' : 'GST';
+                html += `<div class="inv-live-item"><span>${label} ${escapeHtml(String(t.gstRate))}%</span><b>${escapeHtml(invoiceMoney(t.tax))}</b></div>`;
+            }
         }
         if (t.roundOff !== 0) {
             html += `<div class="inv-live-item"><span>${escapeHtml(L('Round off', 'राउंड ऑफ'))}</span><b>${t.roundOff > 0 ? '+' : ''}${escapeHtml(invoiceMoney(t.roundOff))}</b></div>`;
@@ -7227,7 +7347,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!box) return;
         const buttons = box.querySelectorAll('button[data-' + dataKey + ']');
         Array.prototype.forEach.call(buttons, (btn) => {
-            btn.classList.toggle('on', btn.dataset[dataKey] === value);
+            const on = btn.dataset[dataKey] === value;
+            btn.classList.toggle('on', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
     }
 
@@ -7291,9 +7413,11 @@ document.addEventListener('DOMContentLoaded', () => {
             ? `<div class="inv-qr"><img src="${escapeHtml(qr)}" alt="${escapeHtml(L('UPI payment QR', 'UPI भुगतान QR'))}"><small>${escapeHtml(L('Scan to pay', 'भुगतान के लिए स्कैन करें'))}</small><span>${escapeHtml(business.upi || '')}</span></div>`
             : `<div class="inv-qr"><div class="inv-qr-empty">${escapeHtml(L('Add a UPI ID to show the payment QR', 'भुगतान QR के लिए UPI ID जोड़ें'))}</div></div>`;
 
-        const itemRows = t.items.map((line, index) =>
+        const itemRows = t.items.map((line) =>
             `<tr>
-                <td>${escapeHtml(line.desc)}</td>
+                <td>${escapeHtml(line.desc)}${inv.gstScope === 'item'
+                    ? `<small class="inv-line-gst">GST ${escapeHtml(String(line.gstRate))}%</small>`
+                    : ''}</td>
                 <td class="num">${escapeHtml(String(line.qty))}</td>
                 <td class="num">${escapeHtml(core.money(line.rate))}</td>
                 <td class="num">${escapeHtml(core.money(line.amount))}</td>
@@ -7305,14 +7429,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (t.discount > 0) {
             totalRows.push(`<div class="inv-total-row"><span>${escapeHtml(L('Discount', 'छूट'))}</span><b>- ${escapeHtml(core.money(t.discount))}</b></div>`);
         }
-        if (t.tax > 0) {
-            if (t.gstType === 'igst') {
-                totalRows.push(`<div class="inv-total-row"><span>IGST (${escapeHtml(String(t.gstRate))}%)</span><b>${escapeHtml(core.money(t.igst))}</b></div>`);
-            } else {
-                totalRows.push(`<div class="inv-total-row"><span>CGST (${escapeHtml(String(t.gstRate / 2))}%)</span><b>${escapeHtml(core.money(t.cgst))}</b></div>`);
-                totalRows.push(`<div class="inv-total-row"><span>SGST (${escapeHtml(String(t.gstRate / 2))}%)</span><b>${escapeHtml(core.money(t.sgst))}</b></div>`);
-            }
-        }
+        invoiceTaxRows(t).forEach((row) => {
+            totalRows.push(`<div class="inv-total-row"><span>${escapeHtml(row.label)}</span><b>${escapeHtml(core.money(row.value))}</b></div>`);
+        });
         if (t.roundOff !== 0) {
             totalRows.push(`<div class="inv-total-row"><span>${escapeHtml(L('Round off', 'राउंड ऑफ'))}</span><b>${t.roundOff > 0 ? '+' : ''}${escapeHtml(core.money(t.roundOff))}</b></div>`);
         }
@@ -7524,7 +7643,8 @@ document.addEventListener('DOMContentLoaded', () => {
         item.kind = 'invoice';
         item.invoice = inv;
         item.title = ('Bill ' + (inv.number || '') + (inv.customer.name ? ' · ' + inv.customer.name : '')).slice(0, 80);
-        item.expr = 'GST ' + inv.gstRate + '% · ' + count + (count === 1 ? ' item' : ' items');
+        item.expr = 'GST ' + (invoiceTotals ? invoiceRateLabel(invoiceTotals) : inv.gstRate) + '% · ' +
+            count + (count === 1 ? ' item' : ' items');
         item.result = invoiceTotals.total;
         item.desc = inv.customer.name ? 'Bill to ' + inv.customer.name : '';
         item.party = inv.customer.name || '';
@@ -7819,7 +7939,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             totals.items.forEach((line, index) => {
                 const descLines = doc.splitTextToSize(String(line.desc || 'Item'), descWidth);
-                const rowHeight = Math.max(8.5, descLines.length * 3.8 + 4.5);
+                const itemGst = inv.gstScope === 'item' ? 'GST ' + line.gstRate + '%' : '';
+                const rowHeight = Math.max(8.5, descLines.length * 3.8 + 4.5 + (itemGst ? 3.2 : 0));
                 if (y + rowHeight > 252) {
                     doc.addPage();
                     doc.setFillColor(paper[0], paper[1], paper[2]);
@@ -7837,6 +7958,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 descLines.forEach((textLine, li) => {
                     doc.text(textLine, M + 3, y + 5.4 + li * 3.8);
                 });
+                if (itemGst) {
+                    doc.setFontSize(6.3);
+                    doc.setTextColor(muted[0], muted[1], muted[2]);
+                    doc.text(itemGst, M + 3, y + 5.4 + descLines.length * 3.8);
+                    doc.setFontSize(8);
+                }
                 doc.setTextColor(muted[0], muted[1], muted[2]);
                 doc.text(String(line.qty), colQty, y + 5.4, { align: 'right' });
                 doc.text(invoiceDocMoney(line.rate), colRate, y + 5.4, { align: 'right' });
@@ -7888,14 +8015,9 @@ document.addEventListener('DOMContentLoaded', () => {
             };
             totalLine('Subtotal', invoiceDocMoney(totals.subtotal));
             if (totals.discount > 0) totalLine('Discount', '- ' + invoiceDocMoney(totals.discount));
-            if (totals.tax > 0) {
-                if (totals.gstType === 'igst') {
-                    totalLine('IGST (' + totals.gstRate + '%)', invoiceDocMoney(totals.igst));
-                } else {
-                    totalLine('CGST (' + (totals.gstRate / 2) + '%)', invoiceDocMoney(totals.cgst));
-                    totalLine('SGST (' + (totals.gstRate / 2) + '%)', invoiceDocMoney(totals.sgst));
-                }
-            }
+            invoiceTaxRows(totals).forEach((row) => {
+                totalLine(row.label, invoiceDocMoney(row.value));
+            });
             if (totals.roundOff !== 0) {
                 totalLine('Round off', (totals.roundOff > 0 ? '+ ' : '- ') + invoiceDocMoney(Math.abs(totals.roundOff)));
             }
@@ -8018,14 +8140,21 @@ document.addEventListener('DOMContentLoaded', () => {
         const prepared = totals.items.map((line) => {
             measure.font = '600 26px ' + sans;
             const descLines = invoiceCanvasWrap(measure, line.desc || 'Item', 560, 4);
-            return { line, descLines, height: Math.max(62, descLines.length * 34 + 24) };
+            const itemGst = inv.gstScope === 'item' ? 'GST ' + line.gstRate + '%' : '';
+            return {
+                line,
+                descLines,
+                itemGst,
+                height: Math.max(62, descLines.length * 34 + 24 + (itemGst ? 26 : 0))
+            };
         });
         const itemHeight = prepared.reduce((sum, row) => sum + row.height, 0);
         measure.font = '500 24px ' + sans;
         const noteLines = inv.notes ? invoiceCanvasWrap(measure, inv.notes, contentWidth - 40, 5) : [];
+        const taxRows = invoiceTaxRows(totals);
         const totalsRows = 1 +
             (totals.discount > 0 ? 1 : 0) +
-            (totals.tax > 0 ? (totals.gstType === 'igst' ? 1 : 2) : 0) +
+            taxRows.length +
             (totals.roundOff !== 0 ? 1 : 0);
         const qrBlockHeight = business.upi ? 330 : 0;
         const totalsHeight = totalsRows * 40 + 80;
@@ -8148,6 +8277,11 @@ document.addEventListener('DOMContentLoaded', () => {
             row.descLines.forEach((textLine, li) => {
                 ctx.fillText(textLine, M + 18, y + 40 + li * 32);
             });
+            if (row.itemGst) {
+                ctx.fillStyle = '#A08A72';
+                ctx.font = '600 18px ' + sans;
+                ctx.fillText(row.itemGst, M + 18, y + 40 + row.descLines.length * 32 - 4);
+            }
             ctx.fillStyle = '#6F5640';
             ctx.font = '500 24px ' + sans;
             ctx.textAlign = 'right';
@@ -8197,14 +8331,9 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         row('Subtotal', invoiceMoney(totals.subtotal));
         if (totals.discount > 0) row('Discount', '- ' + invoiceMoney(totals.discount));
-        if (totals.tax > 0) {
-            if (totals.gstType === 'igst') {
-                row('IGST (' + totals.gstRate + '%)', invoiceMoney(totals.igst));
-            } else {
-                row('CGST (' + (totals.gstRate / 2) + '%)', invoiceMoney(totals.cgst));
-                row('SGST (' + (totals.gstRate / 2) + '%)', invoiceMoney(totals.sgst));
-            }
-        }
+        taxRows.forEach((taxRow) => {
+            row(taxRow.label, invoiceMoney(taxRow.value));
+        });
         if (totals.roundOff !== 0) {
             row('Round off', (totals.roundOff > 0 ? '+ ' : '- ') + invoiceMoney(Math.abs(totals.roundOff)));
         }
@@ -8301,6 +8430,7 @@ document.addEventListener('DOMContentLoaded', () => {
         set('inv-gst-rate', String(inv.gstRate));
         set('inv-discount', inv.discount ? String(inv.discount) : '');
         set('inv-notes', inv.notes);
+        invoiceApplyGstScope(inv.gstScope, true);
         invoiceRenderItems(inv.items);
         invoiceSyncRateChip();
         invoiceSetSegment('inv-gst-mode', 'mode', inv.gstMode);
@@ -8456,6 +8586,20 @@ document.addEventListener('DOMContentLoaded', () => {
             const input = invoiceEl('inv-gst-rate');
             if (input) input.value = chip.dataset.rate;
             invoiceSyncRateChip();
+            invoiceUpdateLive();
+        });
+
+        invoiceEl('inv-gst-scope')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-scope]');
+            if (!btn) return;
+            playClickSound();
+            invoiceApplyGstScope(btn.dataset.scope);
+        });
+
+        invoiceEl('inv-items')?.addEventListener('change', (e) => {
+            const select = e.target.closest('[data-inv-gst]');
+            if (!select) return;
+            select.dataset.custom = '1';
             invoiceUpdateLive();
         });
 
@@ -9204,7 +9348,11 @@ document.addEventListener('DOMContentLoaded', () => {
         'Customer address': 'ग्राहक का पता',
         'Add item': 'आइटम जोड़ें',
         'GST & charges': 'जीएसटी और चार्ज',
+        'Whole bill': 'पूरा बिल',
+        'Per item': 'हर आइटम',
         'GST rate %': 'जीएसटी दर %',
+        'GST %': 'GST %',
+        'Tax rate on this item': 'इस आइटम पर टैक्स दर',
         'Bill discount (₹)': 'बिल छूट (₹)',
         'GST extra': 'जीएसटी अलग',
         'GST included': 'जीएसटी शामिल',
@@ -9290,6 +9438,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'Edit bill': 'बिल बदलें',
         'Delete bill': 'बिल हटाएं',
         'GST invoice form': 'जीएसटी बिल फॉर्म',
+        'GST applies to': 'जीएसटी किस पर लगे',
         'GST rate presets': 'जीएसटी दर प्रीसेट',
         'GST mode': 'जीएसटी मोड',
         'GST type': 'जीएसटी प्रकार'

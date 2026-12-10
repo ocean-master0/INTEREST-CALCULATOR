@@ -105,10 +105,16 @@
         var qty = clamp(toAmount(raw.qty == null || raw.qty === '' ? 1 : raw.qty), 0, MAX_QTY);
         var rate = clamp(toAmount(raw.rate), 0, MAX_RATE);
         if (!desc && qty <= 0 && rate <= 0) return null;
+        // null means "use the bill-level rate". Explicit 0 is a real 0% line.
+        var gstRate = null;
+        if (raw.gstRate != null && raw.gstRate !== '') {
+            gstRate = clamp(toAmount(raw.gstRate), 0, 100);
+        }
         return {
             desc: desc || ('Item ' + (index + 1)),
             qty: qty,
-            rate: rate
+            rate: rate,
+            gstRate: gstRate
         };
     }
 
@@ -125,12 +131,13 @@
         var business = normalizeProfile(raw.business);
         var customer = raw.customer && typeof raw.customer === 'object' ? raw.customer : {};
         var gstRate = clamp(toAmount(raw.gstRate), 0, 100);
+        var gstScope = raw.gstScope === 'item' ? 'item' : 'bill';
         var gstMode = raw.gstMode === 'inclusive' ? 'inclusive' : 'exclusive';
         var gstType = raw.gstType === 'igst' ? 'igst' : 'cgst_sgst';
         var discount = clamp(toAmount(raw.discount), 0, MAX_AMOUNT);
         var roundOff = raw.roundOff === true;
         return {
-            version: 1,
+            version: 2,
             number: text(raw.number, 40),
             date: normalizeDate(raw.date),
             dueDate: normalizeDate(raw.dueDate),
@@ -145,6 +152,7 @@
             },
             items: items,
             gstRate: gstRate,
+            gstScope: gstScope,
             gstMode: gstMode,
             gstType: gstType,
             discount: discount,
@@ -154,9 +162,16 @@
     }
 
     /*
-     * Compute the complete bill. GST is rounded once on the taxable value,
-     * then split into CGST/SGST halves. The grand total is rounded only when
-     * roundOff is on, and the exact adjustment is returned for the bill.
+     * Compute the complete bill.
+     *
+     * Bill-level GST: one rate is applied to the discounted taxable value.
+     * Item-level GST: every line can carry its own rate. The bill discount is
+     * shared across rate groups in proportion to their line value, each group
+     * is rounded to paise, and the grand total is then rounded only when the
+     * round-off switch is on.
+     *
+     * A single-rate bill takes exactly the same path as before, so existing
+     * saved invoices keep their old totals.
      */
     function calculateInvoice(raw) {
         var invoice = normalizeInvoice(raw);
@@ -169,46 +184,127 @@
         for (j = 0; j < invoice.items.length; j++) {
             var item = invoice.items[j];
             var amount = round2(item.qty * item.rate);
+            var lineRate = invoice.gstScope === 'item'
+                ? (item.gstRate == null ? invoice.gstRate : item.gstRate)
+                : invoice.gstRate;
+            lineRate = clamp(lineRate, 0, 100);
             subtotal = round2(subtotal + amount);
             lines.push({
                 desc: item.desc,
                 qty: item.qty,
                 rate: item.rate,
-                amount: amount
+                amount: amount,
+                gstRate: lineRate
             });
         }
         if (subtotal <= 0) return { error: 'empty' };
 
         var discount = clamp(round2(invoice.discount), 0, subtotal);
-        var base = round2(subtotal - discount);
-        var rate = clamp(invoice.gstRate, 0, 100);
-        var tax = 0;
-        var taxable = base;
-        var totalBeforeRound = base;
 
-        if (rate > 0) {
-            if (invoice.gstMode === 'inclusive') {
-                taxable = round2(base * 100 / (100 + rate));
-                tax = round2(base - taxable);
-                totalBeforeRound = base;
+        // Group lines by GST rate so each rate is taxed and rounded on its own
+        // taxable value (the way a rate-wise GST summary is prepared).
+        var groups = [];
+        var groupIndex = {};
+        for (j = 0; j < lines.length; j++) {
+            var line = lines[j];
+            var key = String(line.gstRate);
+            if (!Object.prototype.hasOwnProperty.call(groupIndex, key)) {
+                groupIndex[key] = groups.length;
+                groups.push({
+                    rate: line.gstRate,
+                    amount: 0,
+                    discount: 0,
+                    taxable: 0,
+                    tax: 0,
+                    cgst: 0,
+                    sgst: 0,
+                    igst: 0
+                });
+            }
+            var group = groups[groupIndex[key]];
+            group.amount = round2(group.amount + line.amount);
+        }
+
+        // Allocate the bill discount by value. Flooring to paise on every
+        // group except the last prevents the shares from adding up to more
+        // than the discount; the last group receives the exact remainder.
+        var allocated = 0;
+        var i;
+        for (i = 0; i < groups.length; i++) {
+            var g = groups[i];
+            if (i === groups.length - 1) {
+                g.discount = round2(discount - allocated);
             } else {
-                tax = round2(base * rate / 100);
-                totalBeforeRound = round2(base + tax);
+                g.discount = Math.floor((discount * g.amount / subtotal) * 100 + 1e-9) / 100;
+                allocated = round2(allocated + g.discount);
+            }
+            if (g.discount < 0) g.discount = 0;
+            if (g.discount > g.amount) g.discount = g.amount;
+        }
+
+        // Clamping the last group can leave a paisa of discount unallocated on
+        // very small lines. Hand any remainder to groups that still have room
+        // so the discount on the paper always equals the entered discount.
+        var allocatedTotal = 0;
+        for (i = 0; i < groups.length; i++) {
+            allocatedTotal = round2(allocatedTotal + groups[i].discount);
+        }
+        var left = round2(discount - allocatedTotal);
+        if (left > 0) {
+            for (i = 0; i < groups.length && left > 0; i++) {
+                var room = round2(groups[i].amount - groups[i].discount);
+                if (room <= 0) continue;
+                var add = room < left ? room : left;
+                groups[i].discount = round2(groups[i].discount + add);
+                left = round2(left - add);
+            }
+        } else if (left < 0) {
+            for (i = 0; i < groups.length && left < 0; i++) {
+                if (groups[i].discount <= 0) continue;
+                var take = groups[i].discount < -left ? groups[i].discount : -left;
+                groups[i].discount = round2(groups[i].discount - take);
+                left = round2(left + take);
             }
         }
 
+        var taxable = 0;
+        var tax = 0;
         var cgst = 0;
         var sgst = 0;
         var igst = 0;
-        if (tax > 0) {
-            if (invoice.gstType === 'igst') {
-                igst = tax;
+        var gstRates = [];
+        for (i = 0; i < groups.length; i++) {
+            var current = groups[i];
+            var net = round2(current.amount - current.discount);
+            if (current.rate > 0) {
+                if (invoice.gstMode === 'inclusive') {
+                    current.taxable = round2(net * 100 / (100 + current.rate));
+                    current.tax = round2(net - current.taxable);
+                } else {
+                    current.taxable = net;
+                    current.tax = round2(net * current.rate / 100);
+                }
             } else {
-                cgst = round2(tax / 2);
-                sgst = round2(tax - cgst);
+                current.taxable = net;
+                current.tax = 0;
+            }
+            taxable = round2(taxable + current.taxable);
+            tax = round2(tax + current.tax);
+            if (current.tax > 0) {
+                gstRates.push(current.rate);
+                if (invoice.gstType === 'igst') {
+                    current.igst = current.tax;
+                    igst = round2(igst + current.igst);
+                } else {
+                    current.cgst = round2(current.tax / 2);
+                    current.sgst = round2(current.tax - current.cgst);
+                    cgst = round2(cgst + current.cgst);
+                    sgst = round2(sgst + current.sgst);
+                }
             }
         }
 
+        var totalBeforeRound = round2(taxable + tax);
         var total = totalBeforeRound;
         var roundOffAmount = 0;
         if (invoice.roundOff) {
@@ -221,9 +317,13 @@
             subtotal: subtotal,
             discount: discount,
             taxable: taxable,
-            gstRate: rate,
+            gstRate: gstRates.length === 1 ? gstRates[0] : invoice.gstRate,
+            gstRates: gstRates,
+            mixedGst: gstRates.length > 1,
+            gstScope: invoice.gstScope,
             gstMode: invoice.gstMode,
             gstType: invoice.gstType,
+            groups: groups,
             tax: tax,
             cgst: cgst,
             sgst: sgst,
@@ -266,13 +366,26 @@
         var j;
         for (j = 0; j < t.items.length; j++) {
             var item = t.items[j];
-            lines.push((j + 1) + '. ' + item.desc + ' \u00D7 ' + item.qty + ' @ ' + money(item.rate) + ' = ' + money(item.amount));
+            var lineText = (j + 1) + '. ' + item.desc + ' \u00D7 ' + item.qty + ' @ ' + money(item.rate) + ' = ' + money(item.amount);
+            if (t.gstScope === 'item') lineText += ' (GST ' + item.gstRate + '%)';
+            lines.push(lineText);
         }
         lines.push('');
         lines.push((hi ? '\u0938\u092C\u091F\u094B\u091F\u0932: ' : 'Subtotal: ') + money(t.subtotal));
         if (t.discount > 0) lines.push((hi ? '\u091B\u0942\u091F: ' : 'Discount: ') + money(t.discount));
         if (t.tax > 0) {
-            if (t.gstType === 'igst') {
+            if (t.mixedGst) {
+                for (j = 0; j < t.groups.length; j++) {
+                    var group = t.groups[j];
+                    if (group.tax <= 0) continue;
+                    if (t.gstType === 'igst') {
+                        lines.push('IGST (' + group.rate + '%): ' + money(group.igst));
+                    } else {
+                        lines.push('CGST (' + (group.rate / 2) + '%): ' + money(group.cgst));
+                        lines.push('SGST (' + (group.rate / 2) + '%): ' + money(group.sgst));
+                    }
+                }
+            } else if (t.gstType === 'igst') {
                 lines.push('IGST (' + t.gstRate + '%): ' + money(t.igst));
             } else {
                 lines.push('CGST (' + (t.gstRate / 2) + '%): ' + money(t.cgst));
