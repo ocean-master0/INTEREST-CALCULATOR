@@ -1263,6 +1263,22 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 break;
             }
+            case 'Calculator': {
+                switchToTab('normal');
+                let expr = typeof data.expression === 'string' ? data.expression : '';
+                if (!expr && typeof data.summary === 'string') {
+                    // Older entries only stored the display summary; recover
+                    // the raw expression and strip Indian digit grouping.
+                    const at = data.summary.lastIndexOf(' = ');
+                    if (at > 0) expr = data.summary.slice(0, at).replace(/,/g, '');
+                }
+                if (expr) {
+                    calcState.expression = expr;
+                    calcState.isResultState = true;
+                    updateCalculatorDisplay(true);
+                }
+                break;
+            }
             case 'Settlement': {
                 switchToTab('settlement');
                 if (data.mode === 'forward') {
@@ -3235,7 +3251,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <input type="text" inputmode="decimal" class="item-amount" placeholder="0.00" value="${escapeHtml(amount)}">
             </div>
             <select class="item-assignee">${personOpts}</select>
-            <button type="button" class="item-remove-btn"><i class="bi bi-dash-circle"></i></button>
+            <button type="button" class="item-remove-btn" aria-label="${L('Remove item', 'आइटम हटाएं')}"><i class="bi bi-dash-circle" aria-hidden="true"></i></button>
         `;
         elements.itemsList.appendChild(row);
 
@@ -3913,22 +3929,22 @@ document.addEventListener('DOMContentLoaded', () => {
         y = sectionHead(y, 'SETTLEMENT DETAILS');
 
         if (data.type === 'forward') {
-            y = dataRow(y, 'Collection Amount', '₹ ' + fmt(data.collection), false);
-            y = dataRow(y, 'Total Charges', '₹ ' + fmt(data.charges), true);
-            y = dataRow(y, 'SettleNow Charges', '₹ ' + fmt(data.settlenow), false);
-            y = dataRow(y, 'Total Charges Deducted', '₹ ' + fmt(data.deducted), true);
+            y = dataRow(y, 'Collection Amount', 'Rs. ' + fmt(data.collection), false);
+            y = dataRow(y, 'Total Charges', 'Rs. ' + fmt(data.charges), true);
+            y = dataRow(y, 'SettleNow Charges', 'Rs. ' + fmt(data.settlenow), false);
+            y = dataRow(y, 'Total Charges Deducted', 'Rs. ' + fmt(data.deducted), true);
         } else {
-            y = dataRow(y, 'Collection Amount', '₹ ' + fmt(data.collection), false);
-            y = dataRow(y, 'Available for Settlement', '₹ ' + fmt(data.available), true);
-            y = dataRow(y, 'Total Charges Deducted', '₹ ' + fmt(data.deducted), false);
+            y = dataRow(y, 'Collection Amount', 'Rs. ' + fmt(data.collection), false);
+            y = dataRow(y, 'Available for Settlement', 'Rs. ' + fmt(data.available), true);
+            y = dataRow(y, 'Total Charges Deducted', 'Rs. ' + fmt(data.deducted), false);
         }
         y += 6;
 
         // Results
         y = sectionHead(y, 'SUMMARY');
         y += 4;
-        y = resultCard(y, 'Available for Settlement', '₹ ' + fmt(Math.max(0, data.available)), true);
-        y = resultCard(y, 'Total Charges Deducted', '₹ ' + fmt(data.deducted), false, c.red);
+        y = resultCard(y, 'Available for Settlement', 'Rs. ' + fmt(Math.max(0, data.available)), true);
+        y = resultCard(y, 'Total Charges Deducted', 'Rs. ' + fmt(data.deducted), false, c.red);
         y = resultCard(y, 'Effective Charge %', data.percent.toFixed(2) + '%', false, c.gold);
 
         drawFooter();
@@ -4480,7 +4496,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const fmt = (v) => (v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
             
             // Info cards
-            infoCard(18, y, 56, 'PRINCIPAL', `₹ ${fmt(r.principal)}`, c.sage);
+            infoCard(18, y, 56, 'PRINCIPAL', `Rs. ${fmt(r.principal)}`, c.sage);
             infoCard(77, y, 56, 'RATE (P.A.)', `${r.rate}%`, c.gold);
             infoCard(136, y, 56, 'DURATION', `${r.time} ${r.timeUnit}`, c.forest);
             y += 38;
@@ -4502,7 +4518,7 @@ document.addEventListener('DOMContentLoaded', () => {
             
             // Details
             y = sectionHead(y, 'CALCULATION DETAILS');
-            y = dataRow(y, 'Principal Amount', `₹ ${fmt(r.principal)}`, false);
+            y = dataRow(y, 'Principal Amount', `Rs. ${fmt(r.principal)}`, false);
             y = dataRow(y, 'Annual Interest Rate', `${r.rate}%`, true);
             y = dataRow(y, 'Time Period', `${r.time} ${r.timeUnit}`, false);
             y = dataRow(y, 'Type', r.type === 'compound' ? 'Compound Interest' : 'Simple Interest', true);
@@ -4512,15 +4528,15 @@ document.addEventListener('DOMContentLoaded', () => {
             // Results
             y = sectionHead(y, 'RESULTS');
             y += 4;
-            y = resultCard(y, 'Interest Earned', `₹ ${fmt(interest)}`, false);
-            y = resultCard(y, 'Total Amount (Principal + Interest)', `₹ ${fmt(total)}`, true);
+            y = resultCard(y, 'Interest Earned', `Rs. ${fmt(interest)}`, false);
+            y = resultCard(y, 'Total Amount (Principal + Interest)', `Rs. ${fmt(total)}`, true);
             
         } else if (type === 'emi' && appState.currentEmiResult) {
             const r = appState.currentEmiResult;
             const fmt = (v) => (v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
             
             // Info cards
-            infoCard(18, y, 56, 'LOAN', `₹ ${fmt(r.principal)}`, c.sage);
+            infoCard(18, y, 56, 'LOAN', `Rs. ${fmt(r.principal)}`, c.sage);
             infoCard(77, y, 56, 'RATE (P.A.)', `${r.rate}%`, c.gold);
             infoCard(136, y, 56, 'TENURE', `${r.tenure} mo`, c.forest);
             y += 38;
@@ -4536,7 +4552,7 @@ document.addEventListener('DOMContentLoaded', () => {
             
             // Details
             y = sectionHead(y, 'LOAN DETAILS');
-            y = dataRow(y, 'Loan Principal', `₹ ${fmt(r.principal)}`, false);
+            y = dataRow(y, 'Loan Principal', `Rs. ${fmt(r.principal)}`, false);
             y = dataRow(y, 'Annual Interest Rate', `${r.rate}%`, true);
             y = dataRow(y, 'Monthly Rate', `${(r.rate / 12).toFixed(3)}%`, false);
             y = dataRow(y, 'Tenure', `${r.tenure} months (${(r.tenure / 12).toFixed(1)} yrs)`, true);
@@ -4545,9 +4561,9 @@ document.addEventListener('DOMContentLoaded', () => {
             // Payment Summary
             y = sectionHead(y, 'PAYMENT SUMMARY');
             y += 4;
-            y = resultCard(y, 'Monthly EMI', `₹ ${fmt(r.emi)}`, true);
-            y = resultCard(y, 'Total Interest Payable', `₹ ${fmt(r.totalInterest)}`, false);
-            y = resultCard(y, 'Total Amount Payable', `₹ ${fmt(r.totalPayment)}`, false);
+            y = resultCard(y, 'Monthly EMI', `Rs. ${fmt(r.emi)}`, true);
+            y = resultCard(y, 'Total Interest Payable', `Rs. ${fmt(r.totalInterest)}`, false);
+            y = resultCard(y, 'Total Amount Payable', `Rs. ${fmt(r.totalPayment)}`, false);
             
             // Ratio bar
             y += 4;
@@ -4665,7 +4681,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     try {
                         const result = evaluateExpression(calcState.expression);
                         saveToHistory('Calculator', {
-                            summary: `${formatExpression(calcState.expression)} = ${formatNumber(result)}`
+                            summary: `${formatExpression(calcState.expression)} = ${formatNumber(result)}`,
+                            expression: calcState.expression
                         });
                     } catch (err) {
                         // Invalid expression — nothing to add to history.
@@ -9441,7 +9458,9 @@ document.addEventListener('DOMContentLoaded', () => {
         'GST applies to': 'जीएसटी किस पर लगे',
         'GST rate presets': 'जीएसटी दर प्रीसेट',
         'GST mode': 'जीएसटी मोड',
-        'GST type': 'जीएसटी प्रकार'
+        'GST type': 'जीएसटी प्रकार',
+        'Backspace': 'बैकस्पेस',
+        'Remove item': 'आइटम हटाएं'
     };
 
     const uiTextOriginals = new WeakMap();

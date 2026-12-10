@@ -326,7 +326,10 @@ h1 {
 .tab-bar-bottom::after {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     pointer-events: none;
     z-index: 1;
@@ -381,7 +384,10 @@ h1 {
 .tab-item.active::before {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border-radius: 14px;
     background: linear-gradient(
         180deg,
@@ -4283,7 +4289,10 @@ select:focus-visible {
 .calc-btn::before {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border-radius: inherit;
     background: linear-gradient(
         180deg,
@@ -4299,7 +4308,10 @@ select:focus-visible {
 .calc-btn::after {
     content: '';
     position: absolute;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     border-radius: inherit;
     background:
         conic-gradient(from 30deg at 25% 20%,
@@ -4443,7 +4455,10 @@ select:focus-visible {
 
 .splash-screen {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 99999;
     display: flex;
     align-items: center;
@@ -4493,7 +4508,10 @@ select:focus-visible {
 
 .splash-logo-ring {
     position: absolute;
-    inset: -6px;
+    top: -6px;
+    right: -6px;
+    bottom: -6px;
+    left: -6px;
     border-radius: 28px;
     border: 1.5px solid rgba(255,255,255,0.08);
     z-index: 1;
@@ -4503,7 +4521,10 @@ select:focus-visible {
 .splash-logo-ring::after {
     content: '';
     position: absolute;
-    inset: -8px;
+    top: -8px;
+    right: -8px;
+    bottom: -8px;
+    left: -8px;
     border-radius: 36px;
     border: 1px solid rgba(255,255,255,0.04);
     animation: splash-ring-pulse 3s ease-in-out 0.5s infinite;
@@ -4575,7 +4596,10 @@ select:focus-visible {
 
 .dp-overlay {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 200;
     display: flex;
     align-items: flex-end;
@@ -4945,6 +4969,7 @@ button, .tab-item, .calc-btn, .freq-chip { touch-action: manipulation; }
 .settings-panel {
     min-width: 236px;
     max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 76px);
     max-height: calc(100dvh - 76px);
     overflow-y: auto;
     scrollbar-width: none;
@@ -5113,7 +5138,10 @@ button, .tab-item, .calc-btn, .freq-chip { touch-action: manipulation; }
 
 .saved-page {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 300;
     width: 100%;
     max-width: 480px;
@@ -5716,7 +5744,10 @@ body.saved-selecting .saved-plist {
 
 .saved-scrim {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 1200;
     display: flex;
     align-items: flex-end;
@@ -5727,8 +5758,8 @@ body.saved-selecting .saved-plist {
 .saved-sheet {
     width: 100%;
     max-width: 480px;
-    max-height: 92dvh;
     max-height: 92vh;
+    max-height: 92dvh;
     display: flex;
     flex-direction: column;
     background: #FFF8EC;
@@ -6419,7 +6450,10 @@ body.saved-locked {
 
 .app-lock {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 5000;
     display: flex;
     align-items: center;
@@ -7359,8 +7393,8 @@ mark.saved-hit {
 }
 
 .help-sheet {
-    max-height: 88dvh;
     max-height: 88vh;
+    max-height: 88dvh;
 }
 
 .help-hero {
@@ -7459,7 +7493,10 @@ mark.saved-hit {
 
 .tour-overlay {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 3100;
     display: flex;
     align-items: center;
