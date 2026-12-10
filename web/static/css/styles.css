@@ -133,6 +133,28 @@ body {
     pointer-events: none;
 }
 
+/* Full-app decorative background. Fixed layer (not background-attachment)
+   keeps scrolling smooth on Android WebView and matches the 480px app rail
+   on tablets/desktop. The canvas guilloche below is retired. */
+#app-bg {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    margin: 0 auto;
+    width: 100%;
+    max-width: 480px;
+    z-index: 0;
+    pointer-events: none;
+    background-color: #FBE6CA;
+    background-image: url("../images/app-bg.webp");
+    background-repeat: no-repeat;
+    background-position: center top;
+    background-size: cover;
+}
+#bg { display: none !important; }
+
 /* ============================================================
    Animated Background (Disabled for performance, replaced by canvas #bg)
    ============================================================ */
@@ -1583,6 +1605,35 @@ button[type="submit"]:active,
     background: rgba(37,211,102,0.12);
 }
 
+/* Action pills render on top of the decorative background, so the 22%
+   glass fill leaves labels unreadable over the line-art. Give the result
+   actions a solid cream fill. */
+.result-actions .action-btn,
+.settlement-summary .action-btn {
+    background: rgba(255,248,236,0.94);
+    border-color: rgba(169,112,63,0.45);
+    color: #5A3820;
+}
+
+.result-actions .action-btn:hover,
+.settlement-summary .action-btn:hover {
+    background: #FFF8EC;
+    border-color: var(--sage);
+    color: var(--deep);
+}
+
+.result-actions .action-btn.whatsapp-btn,
+.settlement-summary .action-btn.whatsapp-btn {
+    border-color: rgba(17,137,74,0.42);
+    color: #11894A;
+}
+
+.result-actions .action-btn.whatsapp-btn:hover,
+.settlement-summary .action-btn.whatsapp-btn:hover {
+    background: #F2FFF8;
+    color: #0E7A42;
+}
+
 /* ============================================================
    Normal Calculator — Android-Optimized Keypad (65-70% height)
    ============================================================ */
@@ -1956,8 +2007,8 @@ select:focus-visible {
 @media (max-width: 540px) {
     .container {
         padding: 10px;
-        padding-bottom: 68px;
-        padding-bottom: calc(68px + env(safe-area-inset-bottom));
+        padding-bottom: 88px;
+        padding-bottom: calc(88px + env(safe-area-inset-bottom));
         border-radius: 0;
         border: none;
         min-height: 100vh;
@@ -2013,8 +2064,8 @@ select:focus-visible {
 @media (max-width: 400px) {
     .container {
         padding: 8px;
-        padding-bottom: 64px;
-        padding-bottom: calc(64px + env(safe-area-inset-bottom));
+        padding-bottom: 84px;
+        padding-bottom: calc(84px + env(safe-area-inset-bottom));
     }
 
     .calc-buttons {
@@ -2953,7 +3004,8 @@ select:focus-visible {
     font-size: 13px;
     color: #E7C79E;
     font-weight: 500;
-    flex-shrink: 0;
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .settlement-value {
@@ -5070,7 +5122,11 @@ button, .tab-item, .calc-btn, .freq-chip { touch-action: manipulation; }
     flex-direction: column;
     overflow: hidden;
     color: var(--ink);
-    background: linear-gradient(180deg, #FDEBD3 0%, #FADFBC 55%, #FCE7CB 100%);
+    background-color: #FBE6CA;
+    background-image: url("../images/app-bg.webp");
+    background-repeat: no-repeat;
+    background-position: center top;
+    background-size: cover;
 }
 
 .saved-page:not(.hidden) {
@@ -6369,7 +6425,11 @@ body.saved-locked {
     align-items: center;
     justify-content: center;
     padding: 24px;
-    background: linear-gradient(180deg, #FDEBD3 0%, #FADFBC 55%, #FCE7CB 100%);
+    background-color: #FBE6CA;
+    background-image: url("../images/app-bg.webp");
+    background-repeat: no-repeat;
+    background-position: center top;
+    background-size: cover;
 }
 
 .app-lock-box {

@@ -7,7 +7,7 @@
 // Configuration
 // ============================================================
 
-const CACHE_NAME = 'interest-calc-apk-v10';
+const CACHE_NAME = 'interest-calc-apk-v13';
 
 const ASSETS_TO_CACHE = [
     './',
@@ -15,11 +15,14 @@ const ASSETS_TO_CACHE = [
     './static/css/styles.css',
     './static/js/scripts.js',
     './static/js/scripts.legacy.js',
+    './static/js/calc-core.js',
     './static/js/ledger-core.js',
     './static/js/invoice-core.js',
     './static/js/nav-core.js',
+    './static/js/backup-crypto.js',
     './static/images/icon-192x192.png',
     './static/images/icon-512x512.png',
+    './static/images/app-bg.webp',
     './static/vendor/chart.umd.min.js',
     './static/vendor/jspdf.umd.min.js',
     './static/vendor/qrcode.js',
@@ -70,7 +73,7 @@ self.addEventListener('fetch', (event) => {
                     caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
                     return response;
                 })
-                .catch(() => caches.match(event.request))
+                .catch(() => caches.match(event.request, { ignoreSearch: true }))
         );
         return;
     }
@@ -79,14 +82,14 @@ self.addEventListener('fetch', (event) => {
     if (url.pathname === '/' || url.pathname.endsWith('.html')) {
         event.respondWith(
             fetch(event.request)
-                .catch(() => caches.match(event.request))
+                .catch(() => caches.match(event.request, { ignoreSearch: true }))
         );
         return;
     }
     
     // Static assets — cache-first with background refresh
     event.respondWith(
-        caches.match(event.request)
+        caches.match(event.request, { ignoreSearch: true })
             .then(cachedResponse => {
                 if (cachedResponse) {
                     fetch(event.request).then(response => {
@@ -99,7 +102,17 @@ self.addEventListener('fetch', (event) => {
                     }).catch(() => {});
                     return cachedResponse;
                 }
-                return fetch(event.request);
+                return fetch(event.request).then(response => {
+                    // Cache same-origin GETs on first use (fonts, lazily
+                    // loaded vendor scripts) so later offline loads work.
+                    if (response.ok && event.request.method === 'GET' && url.origin === location.origin) {
+                        const responseClone = response.clone();
+                        caches.open(CACHE_NAME).then(cache => {
+                            cache.put(event.request, responseClone);
+                        });
+                    }
+                    return response;
+                });
             })
     );
 });
