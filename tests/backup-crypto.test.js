@@ -116,10 +116,68 @@ test('backup: invalid format is rejected', async () => {
 test('backup: newer format version is rejected clearly', async () => {
     const file = await makeBackup();
     const envelope = JSON.parse(file);
-    envelope.version = 2;
+    envelope.version = 3;
     await assert.rejects(
         () => backup.decryptBackup(JSON.stringify(envelope), PASSWORD),
         (error) => error.code === 'UNSUPPORTED_VERSION'
+    );
+});
+
+test('backup v2: password-wrapped key encrypts and restores payload', async () => {
+    const keyMaterial = await backup.createBackupKey(PASSWORD, FAST);
+    const file = await backup.encryptBackupWithKey(PAYLOAD, keyMaterial);
+    const envelope = JSON.parse(file);
+
+    assert.equal(envelope.version, 2);
+    assert.equal(envelope.kdf, 'PBKDF2-SHA256');
+    assert.equal(envelope.cipher, 'AES-256-GCM');
+    assert.ok(envelope.wrapSalt);
+    assert.ok(envelope.wrapIv);
+    assert.ok(envelope.wrappedDek);
+    assert.ok(!file.includes('Rent'));
+    assert.deepEqual(await backup.decryptBackup(file, PASSWORD), PAYLOAD);
+});
+
+test('backup v2: wrong password is rejected before payload is returned', async () => {
+    const keyMaterial = await backup.createBackupKey(PASSWORD, FAST);
+    const file = await backup.encryptBackupWithKey(PAYLOAD, keyMaterial);
+    await assert.rejects(
+        () => backup.decryptBackup(file, 'a different password'),
+        (error) => error.code === 'WRONG_PASSWORD_OR_CORRUPT'
+    );
+});
+
+test('backup v2: wrapped key and authenticated header tampering are rejected', async () => {
+    const keyMaterial = await backup.createBackupKey(PASSWORD, FAST);
+    const file = await backup.encryptBackupWithKey(PAYLOAD, keyMaterial);
+
+    for (const field of ['wrapSalt', 'wrapIv', 'wrappedDek', 'iterations', 'createdAt', 'payload']) {
+        const envelope = JSON.parse(file);
+        if (field === 'iterations') envelope[field] += 1;
+        else if (field === 'createdAt') envelope[field] = '2020-01-01T00:00:00.000Z';
+        else envelope[field] = (envelope[field][0] === 'A' ? 'B' : 'A') + envelope[field].slice(1);
+        await assert.rejects(
+            () => backup.decryptBackup(JSON.stringify(envelope), PASSWORD),
+            (error) => error.code === 'WRONG_PASSWORD_OR_CORRUPT'
+        );
+    }
+});
+
+test('backup v2: scheduled encryption uses fresh payload IVs and same recovery password', async () => {
+    const keyMaterial = await backup.createBackupKey(PASSWORD, FAST);
+    const first = JSON.parse(await backup.encryptBackupWithKey(PAYLOAD, keyMaterial));
+    const second = JSON.parse(await backup.encryptBackupWithKey(PAYLOAD, keyMaterial));
+
+    assert.notEqual(first.iv, second.iv);
+    assert.notEqual(first.payload, second.payload);
+    assert.equal(first.wrappedDek, second.wrappedDek);
+    assert.deepEqual(await backup.decryptBackup(JSON.stringify(second), PASSWORD), PAYLOAD);
+});
+
+test('backup v2: invalid local key material fails closed', async () => {
+    await assert.rejects(
+        () => backup.encryptBackupWithKey(PAYLOAD, { version: 2 }),
+        (error) => error.code === 'INVALID_KEY'
     );
 });
 

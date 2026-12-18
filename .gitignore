@@ -52,3 +52,16 @@ optimization.patch
 premium-calculator-ui.html
 
 Save Calculation Features/
+Expense Tracker/
+IMPLEMENTATION_TRACKER.md
+Interest_Calculator_Advanced_Expense_Tracker_Specification.md
+INTEREST_CALCULATOR_EXPENSE_TRACKER_IMPLEMENTATION.md
+Interest_Calculator_Expense_Tracker_MLKit_Java_Only_Specification.md
+
+docs/
+WhatsApp_Backup_Mechanism_Documentation.md
+
+# Android release signing secrets
+android/key.properties
+*.jks
+*.keystore

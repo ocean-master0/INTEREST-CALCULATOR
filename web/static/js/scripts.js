@@ -35,6 +35,144 @@ document.addEventListener('DOMContentLoaded', () => {
         try { localStorage.setItem(UI_LANG_KEY, uiLang); } catch (e) {}
     }
 
+    let appUpdateState = 'idle';
+    let appUpdateVersion = '';
+    let appUpdateProgress = 0;
+    let appUpdateErrorCode = '';
+
+    // ---------- expense tracker state (declared early: the all-calculators
+    // menu is rendered before the integration block below executes) ----------
+
+    const EXPENSES_VIEWS = ['home', 'transactions', 'budgets', 'recurring', 'people', 'reports'];
+    const EXPENSES_DIALOG_IDS = [
+        'expenses-budget-overlay',
+        'expenses-recurring-overlay',
+        'expenses-person-overlay',
+        'expenses-review-overlay',
+        'expenses-catalog-overlay',
+        'expenses-settings-overlay',
+        'expenses-filter-overlay',
+        'expenses-sheet-overlay'
+    ];
+    const expensesDialogFocusReturn = {};
+    let expenseStore = null;
+    let expensesInitialized = false;
+    let expensesReady = false;
+    let expensesErrorCode = '';
+    let expensesShellBound = false;
+    let expenseMonthCount = 0;
+    let expenseTransactionCount = 0;
+    let expenseDraftCount = 0;
+    let expensesLocked = false;
+    let expensesHideAmounts = false;
+    let expensesPrivacyTouchedAt = 0;
+    let expensesView = 'home';
+    let expensesCatalog = null;
+    let expensesSheetOpen = false;
+    let expensesSheetMode = 'new';
+    let expensesSheetType = 'expense';
+    let expensesSheetRecord = null;
+    let expensesSheetTransferLegs = [];
+    let expensesSheetOriginal = null;
+    let expensesSheetRefundPool = [];
+    let expensesSheetRefundCandidatesLoaded = false;
+    let expensesSheetRefundLoading = false;
+    let expensesSheetRefundLoadPromise = null;
+    let expensesSheetSplit = null;
+    let expensesSheetMonth = '';
+    let expensesSheetSaving = false;
+    let expensesSheetBound = false;
+    let expensesSheetRecurringRuleId = '';
+    let expensesTxMonth = '';
+    let expensesTxAllTime = false;
+    let expensesTxType = 'all';
+    let expensesTxSortKey = 'date_desc';
+    let expensesTxQuery = '';
+    let expensesTxSearchTimer = 0;
+    let expensesTxFilters = { categoryId: '', accountId: '', status: '', paymentApp: '', from: '', to: '' };
+    let expensesTxRecords = [];
+    let expensesTxFiltered = [];
+    let expensesTxVisible = 50;
+    let expensesTxRequest = 0;
+    let expensesTxFilterOpen = false;
+    let expensesFilterBound = false;
+    let expensesDashPeriod = 'this';
+    let expensesDashRequest = 0;
+    let expensesDashRecords = [];
+    let expensesDashDrafts = [];
+    let expensesReportPreset = 'this_month';
+    let expensesReportCustomFrom = '';
+    let expensesReportCustomTo = '';
+    let expensesReportRecords = [];
+    let expensesReportAnalyticsRecords = [];
+    let expensesReportVisibleCount = 0;
+    let expensesReportRequest = 0;
+    let expensesReportExporting = false;
+    let expensesReportCharts = [];
+    let expensesReportChartSeq = 0;
+    let expensesBudgets = [];
+    let expensesBudgetRequest = 0;
+    let expensesBudgetEditorOpen = false;
+    let expensesBudgetEditorBound = false;
+    let expensesBudgetEditorId = '';
+    let expensesBudgetEditorPeriod = 'monthly';
+    let expensesBudgetEditorActive = true;
+    let expensesBudgetEditorSaving = false;
+    let expensesBudgetAlertBusy = false;
+    let expensesBudgetPermissionAsked = false;
+    let expensesBudgetChannelPromise = null;
+    let expensesRecurringRules = [];
+    let expensesRecurringRequest = 0;
+    let expensesRecurringEditorOpen = false;
+    let expensesRecurringEditorBound = false;
+    let expensesRecurringEditorId = '';
+    let expensesRecurringType = 'expense';
+    let expensesRecurringFrequency = 'monthly';
+    let expensesRecurringReminderEnabled = false;
+    let expensesRecurringActive = true;
+    let expensesRecurringSaving = false;
+    let expensesRecurringResyncBusy = false;
+    let expensesRecurringChannelPromise = null;
+    let expensesRecurringPermissionAsked = false;
+    let expensesPeople = [];
+    let expensesPeopleRequest = 0;
+    let expensesPersonEditorOpen = false;
+    let expensesPersonEditorBound = false;
+    let expensesPersonEditorId = '';
+    let expensesPersonEditorPartyKey = '';
+    let expensesPersonArchived = false;
+    let expensesPersonSaving = false;
+    let expensesDefaultAccountId = 'acc_cash';
+    let expensesSettingsOpen = false;
+    let expensesSettingsBound = false;
+    let expensesSettingsCategoryType = 'expense';
+    let expensesCatalogEditorOpen = false;
+    let expensesCatalogEditorBound = false;
+    let expensesCatalogEditorKind = 'category';
+    let expensesCatalogEditorMode = 'new';
+    let expensesCatalogEditorTarget = null;
+    let expensesCatalogEditorType = 'expense';
+    let expensesCatalogEditorSaving = false;
+    let expensesCatalogSaving = false;
+    let expensesCatalogDirty = false;
+    let expensesKeepReceipts = true;
+    let expensesScanBusy = false;
+    let expensesPendingShareBusy = false;
+    let expensesReviewOpen = false;
+    let expensesReviewSaving = false;
+    let expensesReviewDraft = null;
+    let expensesReviewEdited = false;
+    let expensesReviewType = 'expense';
+    let expensesReviewDuplicates = [];
+    let expensesReviewExactId = '';
+    let expensesReviewSuggestion = null;
+    let expensesReviewBound = false;
+    let expensesSheetAttachmentId = null;
+    let expensesSheetAttachmentOriginalId = null;
+    let expensesSheetAttachmentNew = false;
+    let expensesSheetAttachmentBusy = false;
+    let expensesReceiptQuotaWarned = false;
+
     // ============================================================
     // Performance helpers (lazy vendor loading, tab-visibility handling)
     // ============================================================
@@ -54,10 +192,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Pause CSS animations + flush pending writes when the app is backgrounded
-    function onAppHidden() { flushHistory(); flushResults(); fsFlush(); flushVault(); }
+    function onAppHidden() {
+        flushHistory();
+        flushResults();
+        fsFlush();
+        flushVault();
+        stageScheduledCloudBackupOnBackground().catch(() => {});
+    }
     document.addEventListener('visibilitychange', () => {
         document.documentElement.classList.toggle('app-hidden', document.hidden);
         if (document.hidden) onAppHidden();
+        else stageScheduledCloudBackupOnBackground().catch(() => {});
     });
     addEventListener('pagehide', onAppHidden);
 
@@ -553,6 +698,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Fail closed: never fall back to a plaintext blob.
                 if (!enc) throw new Error('Encryption unavailable');
                 localStorage.setItem(VAULT_KEYS[kind], enc);
+                if (!cloudBackupMutationSuppressed) noteCloudBackupContentChanged();
                 return true;
             } catch (e) {
                 // Keep the newest value in memory and retry on the next
@@ -745,6 +891,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function vaultStartFresh() {
         await Promise.all(Object.values(vaultChains));
+        await deleteExpenseDataForReset();
         vaultReadOnly = false;
         VAULT_KEY_NAMES.forEach((kind) => {
             clearTimeout(vaultTimers[kind]);
@@ -771,6 +918,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function vaultWipe() {
         await Promise.all(Object.values(vaultChains));
+        await deleteExpenseDataForReset();
         VAULT_KEY_NAMES.forEach((kind) => {
             clearTimeout(vaultTimers[kind]);
             vaultTimers[kind] = null;
@@ -1824,6 +1972,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function updateNavMenuBadge(btn) {
         if (!btn) return;
+        if (btn.hasAttribute('data-page')) return;
         const small = btn.querySelector('.nav-menu-copy small');
         if (!small) return;
         const key = btn.dataset.tab;
@@ -1852,12 +2001,40 @@ document.addEventListener('DOMContentLoaded', () => {
                 : L('All calculators', 'सभी कैलकुलेटर'));
         }
         document.querySelectorAll('#nav-menu-grid .nav-menu-item').forEach((btn) => {
+            if (btn.hasAttribute('data-page')) return;
             const on = btn.dataset.tab === activeNavTab;
             btn.classList.toggle('active', on);
             if (on) btn.setAttribute('aria-current', 'page');
             else btn.removeAttribute('aria-current');
             updateNavMenuBadge(btn);
         });
+    }
+
+    function appendExpensesMenuShortcut(grid) {
+        if (!grid) return;
+        const sep = document.createElement('div');
+        sep.className = 'nav-menu-sep';
+        sep.setAttribute('aria-hidden', 'true');
+
+        const label = document.createElement('div');
+        label.className = 'nav-menu-section-label';
+        label.textContent = L('Money tools', 'पैसे के टूल');
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'nav-menu-item nav-menu-expenses';
+        btn.setAttribute('data-page', 'expenses-page');
+        btn.innerHTML =
+            '<span class="nav-menu-icon"><i class="bi bi-wallet2" aria-hidden="true"></i></span>' +
+            '<span class="nav-menu-copy"><b></b><small hidden></small></span>';
+        btn.querySelector('b').textContent = L('Expenses', 'खर्च');
+        const small = btn.querySelector('small');
+        small.textContent = expensesBadgeLabel();
+        small.hidden = !small.textContent;
+
+        grid.appendChild(sep);
+        grid.appendChild(label);
+        grid.appendChild(btn);
     }
 
     function renderNavMenu() {
@@ -1879,6 +2056,7 @@ document.addEventListener('DOMContentLoaded', () => {
             frag.appendChild(btn);
         });
         grid.appendChild(frag);
+        appendExpensesMenuShortcut(grid);
         syncNavActiveState();
     }
 
@@ -1999,6 +2177,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (menuBtn) {
             e.preventDefault();
             openNavMenu();
+            return;
+        }
+        const pageBtn = e.target.closest('.nav-menu-item[data-page]');
+        if (pageBtn) {
+            e.preventDefault();
+            const pageId = pageBtn.getAttribute('data-page');
+            closeNavMenu();
+            openSavedPage(pageId);
             return;
         }
         const tabBtn = e.target.closest('.tab-item[data-tab], .nav-menu-item[data-tab]');
@@ -5013,6 +5199,8 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('keydown', (e) => {
         const activeTab = document.querySelector('.tab-content.active');
         if (activeTab?.id !== 'normal') return;
+        if (e.target && e.target.closest &&
+            e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
         // Never let calculator hotkeys fire while the Save sheet, a saved
         // page, the settings popover or a confirm dialog is open.
         if (isSavedUiBlocking()) return;
@@ -6117,7 +6305,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Only remove export/backup files this app created; never touch
     // unrelated cache files.
-    const EXPORT_CACHE_RE = /^(?:(?:saved-calculations|saved-selected|bill-clear|khata-ledger)_.*\.csv|interest-calculator-backup_.*\.icbackup)$/i;
+    const EXPORT_CACHE_RE = /^(?:(?:saved-calculations|saved-selected|bill-clear|khata-ledger|expenses)_.*\.csv|expenses_report_.*\.pdf|interest-calculator-backup_.*\.icbackup)$/i;
 
     async function sweepExportCache() {
         const cap = window.Capacitor;
@@ -6212,14 +6400,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function confirmEraseAll() {
         const first = await showConfirmModal(
-            L('Erase all saved calculations, bills, history, results and the encryption key? This cannot be undone.',
-                'सारे सेव कैलकुलेशन, बिल, हिस्ट्री, रिजल्ट और एन्क्रिप्शन key मिटाएं? इसे वापस नहीं लाया जा सकता।'),
+            L('Erase all saved calculations, bills, expenses, receipts, OCR drafts, history, results and the encryption key? This cannot be undone.',
+                'सारे सेव कैलकुलेशन, बिल, खर्च, रसीदें, OCR ड्राफ्ट, हिस्ट्री, रिजल्ट और एन्क्रिप्शन key मिटाएं? इसे वापस नहीं लाया जा सकता।'),
             L('Continue', 'जारी रखें')
         );
         if (!first) return;
         const second = await showConfirmModal(
-            L('Last chance — every saved item and the key will be permanently deleted.',
-                'आखिरी मौका — हर सेव आइटम और key हमेशा के लिए मिट जाएंगे।'),
+            L('Last chance — every saved item, expense and the key will be permanently deleted.',
+                'आखिरी मौका — हर सेव आइटम, खर्च और key हमेशा के लिए मिट जाएंगे।'),
             L('Erase everything', 'सब कुछ मिटाएं')
         );
         if (second) await vaultWipe();
@@ -6394,6 +6582,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderHistory();
         if (vaultResults) restoreResultsFromStorage(vaultResults);
         maybeShowBackupReminder();
+        setTimeout(() => { expensesCheckPendingShare(); }, 150);
     }
 
     async function requestAppUnlock() {
@@ -6614,7 +6803,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function syncSavedBodyLock() {
-        const sheetOpen = ['saved-sheet-overlay', 'ledger-sheet-overlay', 'help-sheet-overlay', 'nav-menu-overlay']
+        const sheetOpen = ['saved-sheet-overlay', 'ledger-sheet-overlay', 'help-sheet-overlay', 'nav-menu-overlay', 'expenses-sheet-overlay', 'expenses-filter-overlay', 'expenses-settings-overlay', 'expenses-catalog-overlay', 'expenses-review-overlay', 'expenses-review-zoom']
             .some((id) => {
                 const el = savedEl(id);
                 return !!(el && !el.classList.contains('hidden'));
@@ -6635,12 +6824,26 @@ document.addEventListener('DOMContentLoaded', () => {
         if (page) page.classList.remove('hidden');
         savedEl('settings-panel')?.classList.add('hidden');
         renderSavedLists();
-        if (pageId === 'khata-page') renderLedger();
+        if (pageId === 'khata-page') {
+            renderLedger();
+            expensesPeopleSyncCache();
+        }
         if (pageId === 'backup-page') updateBackupPage();
+        if (pageId === 'expenses-page') expensesOnShow();
         syncSavedBodyLock();
     }
 
     function closeSavedPage() {
+        if (expensesCatalogEditorOpen) closeExpensesCatalogEditor(true);
+        if (expensesSettingsOpen) closeExpensesSettingsSheet(true);
+        if (expensesPersonEditorOpen) closeExpensesPersonEditor(true);
+        if (expensesBudgetEditorOpen) closeExpensesBudgetEditor(true);
+        if (expensesRecurringEditorOpen) closeExpensesRecurringEditor(true);
+        if (expensesSheetOpen) {
+            expensesSheetCleanupNewAttachment();
+            closeExpensesSheet(true);
+        }
+        if (expensesTxFilterOpen) closeExpensesFilterSheet();
         const active = document.activeElement;
         if (active && active.closest && active.closest('.saved-page')) active.blur();
         // Never leave a typed backup password sitting in the DOM after the
@@ -6686,7 +6889,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const titleInput = savedEl('saved-title-input');
         const exprInput = savedEl('saved-expr-input');
         const descInput = savedEl('saved-desc-input');
-        const reminderInput = savedEl('saved-reminder-input');
+        const reminderDateInput = savedEl('saved-reminder-date');
+        const reminderTimeInput = savedEl('saved-reminder-time');
         const folderInput = savedEl('saved-folder-input');
         const partyInput = savedEl('saved-party-input');
         const titleField = savedEl('saved-title-field');
@@ -6703,7 +6907,21 @@ document.addEventListener('DOMContentLoaded', () => {
         if (titleInput) titleInput.value = isEdit ? (item.title || '') : '';
         if (exprInput) exprInput.value = isEdit ? (item.expr || '') : (savedForm.snapshot.expr || '');
         if (descInput) descInput.value = isEdit ? (item.desc || '') : '';
-        if (reminderInput) reminderInput.value = isEdit ? (item.reminder || '') : '';
+        const reminderDateTime = isEdit && item.reminder ? new Date(item.reminder) : null;
+        const hasReminder = !!(reminderDateTime && Number.isFinite(reminderDateTime.getTime()));
+        const padReminderValue = value => String(value).padStart(2, '0');
+        if (reminderDateInput) {
+            reminderDateInput.value = hasReminder
+                ? `${reminderDateTime.getFullYear()}-${padReminderValue(reminderDateTime.getMonth() + 1)}-${padReminderValue(reminderDateTime.getDate())}`
+                : '';
+        }
+        if (reminderTimeInput) {
+            reminderTimeInput.value = hasReminder
+                ? `${padReminderValue(reminderDateTime.getHours())}:${padReminderValue(reminderDateTime.getMinutes())}`
+                : '';
+        }
+        const reminderClear = savedEl('saved-reminder-clear');
+        if (reminderClear) reminderClear.classList.toggle('hidden', !hasReminder);
         if (folderInput) {
             folderInput.value = isEdit
                 ? (item.folder || '')
@@ -6832,7 +7050,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const title = savedEl('saved-title-input').value.trim();
         const desc = savedEl('saved-desc-input').value.trim();
-        const reminder = savedEl('saved-reminder-input').value || '';
+        const reminderDate = savedEl('saved-reminder-date')?.value || '';
+        const reminderTime = savedEl('saved-reminder-time')?.value || '';
+        if (!!reminderDate !== !!reminderTime) {
+            showAppToast(L(
+                'Choose both a date and time for the reminder',
+                'रिमाइंडर के लिए तारीख और समय दोनों चुनें'
+            ));
+            (reminderDate ? savedEl('saved-reminder-time') : savedEl('saved-reminder-date'))?.focus();
+            return;
+        }
+        const reminder = reminderDate && reminderTime ? `${reminderDate}T${reminderTime}` : '';
         const tags = [...savedSelectedTags];
         const folder = (savedEl('saved-folder-input')?.value || '').trim();
         const party = (savedEl('saved-party-input')?.value || '').trim();
@@ -8769,6 +8997,56 @@ document.addEventListener('DOMContentLoaded', () => {
             closeNavMenu();
             return true;
         }
+        const sheetReceiptZoom = savedEl('expenses-sheet-receipt-zoom');
+        if (sheetReceiptZoom && !sheetReceiptZoom.classList.contains('hidden')) {
+            closeExpensesSheetReceiptZoom();
+            return true;
+        }
+        const reviewZoom = savedEl('expenses-review-zoom');
+        if (reviewZoom && !reviewZoom.classList.contains('hidden')) {
+            closeExpensesReviewZoom();
+            return true;
+        }
+        const review = savedEl('expenses-review-overlay');
+        if (review && !review.classList.contains('hidden')) {
+            closeExpensesReview();
+            return true;
+        }
+        const expensesBudget = savedEl('expenses-budget-overlay');
+        if (expensesBudget && !expensesBudget.classList.contains('hidden')) {
+            closeExpensesBudgetEditor();
+            return true;
+        }
+        const expensesRecurring = savedEl('expenses-recurring-overlay');
+        if (expensesRecurring && !expensesRecurring.classList.contains('hidden')) {
+            closeExpensesRecurringEditor();
+            return true;
+        }
+        const expensesPerson = savedEl('expenses-person-overlay');
+        if (expensesPerson && !expensesPerson.classList.contains('hidden')) {
+            closeExpensesPersonEditor();
+            return true;
+        }
+        const expensesCatalog = savedEl('expenses-catalog-overlay');
+        if (expensesCatalog && !expensesCatalog.classList.contains('hidden')) {
+            closeExpensesCatalogEditor();
+            return true;
+        }
+        const expensesSettings = savedEl('expenses-settings-overlay');
+        if (expensesSettings && !expensesSettings.classList.contains('hidden')) {
+            closeExpensesSettingsSheet();
+            return true;
+        }
+        const expensesSheet = savedEl('expenses-sheet-overlay');
+        if (expensesSheet && !expensesSheet.classList.contains('hidden')) {
+            closeExpensesSheet();
+            return true;
+        }
+        const expensesFilter = savedEl('expenses-filter-overlay');
+        if (expensesFilter && !expensesFilter.classList.contains('hidden')) {
+            closeExpensesFilterSheet();
+            return true;
+        }
         const help = savedEl('help-sheet-overlay');
         if (help && !help.classList.contains('hidden')) {
             closeHelpSheet();
@@ -8801,6 +9079,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const ledgerSheet = savedEl('ledger-sheet-overlay');
         const helpSheet = savedEl('help-sheet-overlay');
         const navMenu = savedEl('nav-menu-overlay');
+        const expensesSheet = savedEl('expenses-sheet-overlay');
+        const expensesFilter = savedEl('expenses-filter-overlay');
+        const expensesSettings = savedEl('expenses-settings-overlay');
+        const expensesCatalog = savedEl('expenses-catalog-overlay');
         const tour = savedEl('app-tour');
         const modal = savedEl('custom-modal-overlay');
         const panel = savedEl('settings-panel');
@@ -8808,6 +9090,14 @@ document.addEventListener('DOMContentLoaded', () => {
             (ledgerSheet && !ledgerSheet.classList.contains('hidden')) ||
             (helpSheet && !helpSheet.classList.contains('hidden')) ||
             (navMenu && !navMenu.classList.contains('hidden')) ||
+            (expensesSheet && !expensesSheet.classList.contains('hidden')) ||
+            (expensesFilter && !expensesFilter.classList.contains('hidden')) ||
+            (expensesSettings && !expensesSettings.classList.contains('hidden')) ||
+            (expensesCatalog && !expensesCatalog.classList.contains('hidden')) ||
+            (document.getElementById('expenses-budget-overlay') &&
+                !document.getElementById('expenses-budget-overlay').classList.contains('hidden')) ||
+            (document.getElementById('expenses-recurring-overlay') &&
+                !document.getElementById('expenses-recurring-overlay').classList.contains('hidden')) ||
             (tour && !tour.classList.contains('hidden')) ||
             isSavedPageOpen() ||
             (modal && !modal.classList.contains('hidden')) ||
@@ -8818,45 +9108,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
         if (!capApp || !capApp.addListener) return;
         capApp.addListener('backButton', (info) => {
-            const modal = savedEl('custom-modal-overlay');
-            if (modal && !modal.classList.contains('hidden')) {
-                savedEl('modal-cancel')?.click();
-                return;
-            }
-            const tour = savedEl('app-tour');
-            if (tour && !tour.classList.contains('hidden')) {
-                endTour();
-                return;
-            }
-            const navMenu = savedEl('nav-menu-overlay');
-            if (navMenu && !navMenu.classList.contains('hidden')) {
-                closeNavMenu();
-                return;
-            }
-            const help = savedEl('help-sheet-overlay');
-            if (help && !help.classList.contains('hidden')) {
-                closeHelpSheet();
-                return;
-            }
-            const ledgerSheet = savedEl('ledger-sheet-overlay');
-            if (ledgerSheet && !ledgerSheet.classList.contains('hidden')) {
-                closeLedgerSheet();
-                return;
-            }
-            const sheet = savedEl('saved-sheet-overlay');
-            if (sheet && !sheet.classList.contains('hidden')) {
-                closeSavedSheet();
-                return;
-            }
-            if (isSavedPageOpen()) {
-                closeSavedPage();
-                return;
-            }
-            const panel = savedEl('settings-panel');
-            if (panel && !panel.classList.contains('hidden')) {
-                panel.classList.add('hidden');
-                return;
-            }
+            if (handleSavedEscape()) return;
             if (info && info.canGoBack) window.history.back();
             else if (capApp.exitApp) capApp.exitApp();
         });
@@ -8869,6 +9121,8 @@ document.addEventListener('DOMContentLoaded', () => {
             // Returning from Android settings (or a long background stay) is
             // the moment reminders are most likely to need re-arming.
             resyncSavedNotifications();
+            expensesCheckPendingShare();
+            expensesRecurringResync();
         });
     }
 
@@ -8892,6 +9146,24 @@ document.addEventListener('DOMContentLoaded', () => {
         // Page back buttons
         document.querySelectorAll('[data-saved-close]').forEach(btn => {
             btn.addEventListener('click', closeSavedPage);
+        });
+
+        const reminderDate = savedEl('saved-reminder-date');
+        const reminderTime = savedEl('saved-reminder-time');
+        const reminderClear = savedEl('saved-reminder-clear');
+        const syncReminderClear = () => {
+            if (reminderClear) {
+                reminderClear.classList.toggle('hidden', !(reminderDate?.value || reminderTime?.value));
+            }
+        };
+        [reminderDate, reminderTime].forEach(input => {
+            input?.addEventListener('input', syncReminderClear);
+            input?.addEventListener('change', syncReminderClear);
+        });
+        reminderClear?.addEventListener('click', () => {
+            if (reminderDate) reminderDate.value = '';
+            if (reminderTime) reminderTime.value = '';
+            syncReminderClear();
         });
 
         // Search is shared by Saved and Bill Clear so the same query keeps
@@ -9162,6 +9434,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'Expression': 'एक्सप्रेशन',
         'Description': 'विवरण',
         'Reminder': 'रिमाइंडर',
+        'Clear reminder': 'रिमाइंडर हटाएं',
+        'Time': 'समय',
         'Folder': 'फोल्डर',
         'Party / Person': 'पार्टी / व्यक्ति',
         'Tags': 'टैग',
@@ -9432,6 +9706,11 @@ document.addEventListener('DOMContentLoaded', () => {
         'Clear history search': 'हिस्ट्री खोज मिटाएं',
         'Open history': 'हिस्ट्री खोलें',
         'Settings': 'सेटिंग्स',
+        'Previous month': 'पिछला महीना',
+        'Next month': 'अगला महीना',
+        'Hour': 'घंटा',
+        'Minute': 'मिनट',
+        'AM or PM': 'पूर्वाह्न या अपराह्न',
         'Toggle sound': 'आवाज़ चालू या बंद करें',
         'Search saved calculations': 'सेव कैलकुलेशन खोजें',
         'Search cleared bills': 'चुकता बिल खोजें',
@@ -9535,6 +9814,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // the new language instead of relying on cached text-node originals.
         renderBottomNav();
         updateAutoLockUi();
+        renderAppUpdateUi();
+        if (expensesInitialized) expensesRerender();
         if (invoiceEl('invoice-form')) {
             invoiceRenderItems(invoiceCollectItems());
             invoiceRoundButtonSync();
@@ -9543,6 +9824,185 @@ document.addEventListener('DOMContentLoaded', () => {
                 invoicePaidSync();
             }
         }
+    }
+
+    function isAndroidNativeApp() {
+        const cap = window.Capacitor;
+        if (!cap) return false;
+        const native = typeof cap.isNativePlatform === 'function'
+            ? cap.isNativePlatform()
+            : Boolean(cap.platform && cap.platform !== 'web');
+        const platform = typeof cap.getPlatform === 'function' ? cap.getPlatform() : cap.platform;
+        return native && platform === 'android';
+    }
+
+    function appUpdatePlugin() {
+        return (window.Capacitor && window.Capacitor.Plugins &&
+            window.Capacitor.Plugins.AppUpdate) || null;
+    }
+
+    function renderAppUpdateUi() {
+        const row = savedEl('check-app-update');
+        const title = savedEl('app-update-title');
+        const status = savedEl('app-update-status');
+        if (!row || !title || !status) return;
+
+        row.classList.toggle('hidden', !isAndroidNativeApp());
+        const copy = {
+            idle: [
+                L('Check for updates', 'अपडेट चेक करें'),
+                L('Get the latest version', 'नया वर्ज़न देखें')
+            ],
+            checking: [
+                L('Checking for updates…', 'अपडेट चेक हो रहे हैं…'),
+                L('Connecting to GitHub', 'GitHub से जुड़ रहे हैं')
+            ],
+            available: [
+                L('Download update', 'अपडेट डाउनलोड करें'),
+                L(`Version ${appUpdateVersion} is available. Tap to download.`,
+                    `वर्ज़न ${appUpdateVersion} उपलब्ध है। डाउनलोड करने के लिए टैप करें।`)
+            ],
+            downloading: [
+                L('Downloading update…', 'अपडेट डाउनलोड हो रहा है…'),
+                L(`Verified download: ${appUpdateProgress}%`,
+                    `सत्यापित डाउनलोड: ${appUpdateProgress}%`)
+            ],
+            permission: [
+                L('Install update', 'अपडेट इंस्टॉल करें'),
+                L('Allow installs from this app in Android settings, then tap here again.',
+                    'Android सेटिंग्स में इस ऐप से इंस्टॉल की अनुमति दें, फिर यहाँ दोबारा टैप करें।')
+            ],
+            ready: [
+                L('Install update', 'अपडेट इंस्टॉल करें'),
+                L('Download verified. Tap to open Android installer.',
+                    'डाउनलोड सत्यापित है। Android इंस्टॉलर खोलने के लिए टैप करें।')
+            ],
+            launching: [
+                L('Opening Android installer…', 'Android इंस्टॉलर खुल रहा है…'),
+                L('Confirm installation in Android.', 'Android में इंस्टॉल की पुष्टि करें।')
+            ],
+            upToDate: [
+                L('You’re up to date', 'आपका ऐप अपडेटेड है'),
+                L(`Version ${appUpdateVersion} is installed.`,
+                    `वर्ज़न ${appUpdateVersion} इंस्टॉल है।`)
+            ],
+            error: [
+                L('Check for updates', 'अपडेट चेक करें'),
+                appUpdateErrorCode === 'UPDATE_FEED_NOT_READY'
+                    ? L('Update information is not ready yet. Try again after the next release.',
+                        'अपडेट की जानकारी अभी उपलब्ध नहीं है। अगली रिलीज़ के बाद फिर कोशिश करें।')
+                    : appUpdateErrorCode === 'APK_INTEGRITY' || appUpdateErrorCode === 'APK_INVALID'
+                        ? L('The downloaded APK did not pass verification and was not installed.',
+                            'डाउनलोड APK सत्यापित नहीं हुआ और इंस्टॉल नहीं किया गया।')
+                        : appUpdateErrorCode === 'SIGNATURE_MISMATCH'
+                            ? L('This APK has a different signing key. Back up your data before any uninstall/reinstall.',
+                                'इस APK की साइनिंग की अलग है। अनइंस्टॉल/रीइंस्टॉल से पहले अपने डेटा का बैकअप लें।')
+                        : appUpdateErrorCode === 'INSTALLER_UNAVAILABLE'
+                            ? L('Android installer is unavailable on this device.',
+                                'इस डिवाइस पर Android इंस्टॉलर उपलब्ध नहीं है।')
+                            : L('Could not complete the update. Check your connection and try again.',
+                                'अपडेट पूरा नहीं हुआ। इंटरनेट जाँचकर फिर कोशिश करें।')
+            ]
+        }[appUpdateState] || null;
+
+        if (!copy) return;
+        title.textContent = copy[0];
+        status.textContent = copy[1];
+        const disabled = appUpdateState === 'checking' ||
+            appUpdateState === 'downloading' ||
+            appUpdateState === 'launching';
+        row.disabled = disabled;
+        row.setAttribute('aria-busy', disabled ? 'true' : 'false');
+    }
+
+    async function installDownloadedAppUpdate(plugin) {
+        appUpdateState = 'launching';
+        renderAppUpdateUi();
+        try {
+            const result = await plugin.installUpdate();
+            if (result && result.permissionRequired) {
+                appUpdateState = 'permission';
+            } else {
+                appUpdateState = 'launching';
+            }
+        } catch (error) {
+            appUpdateErrorCode = String(error && error.code || 'INSTALL_FAILED');
+            appUpdateState = 'error';
+        }
+        renderAppUpdateUi();
+    }
+
+    function initAppUpdater() {
+        const row = savedEl('check-app-update');
+        if (!row) return;
+        renderAppUpdateUi();
+        if (!isAndroidNativeApp()) return;
+
+        const plugin = appUpdatePlugin();
+        if (!plugin || typeof plugin.checkForUpdate !== 'function' ||
+            typeof plugin.downloadUpdate !== 'function' ||
+            typeof plugin.installUpdate !== 'function') {
+            appUpdateState = 'error';
+            appUpdateErrorCode = 'UNAVAILABLE';
+            renderAppUpdateUi();
+            return;
+        }
+
+        if (typeof plugin.addListener === 'function') {
+            Promise.resolve(plugin.addListener('downloadProgress', (event) => {
+                if (appUpdateState !== 'downloading') return;
+                appUpdateProgress = Math.max(0, Math.min(100, Number(event && event.percent) || 0));
+                renderAppUpdateUi();
+            })).catch(() => {});
+        }
+
+        row.addEventListener('click', async () => {
+            if (row.disabled) return;
+            if (appUpdateState === 'available') {
+                appUpdateState = 'downloading';
+                appUpdateProgress = 0;
+                appUpdateErrorCode = '';
+                renderAppUpdateUi();
+                try {
+                    await plugin.downloadUpdate();
+                    appUpdateState = 'ready';
+                    renderAppUpdateUi();
+                    await installDownloadedAppUpdate(plugin);
+                } catch (error) {
+                    appUpdateErrorCode = String(error && error.code || 'DOWNLOAD_FAILED');
+                    appUpdateState = error && error.code === 'NO_UPDATE' ? 'upToDate' : 'error';
+                    renderAppUpdateUi();
+                }
+                return;
+            }
+
+            if (appUpdateState === 'permission' || appUpdateState === 'ready') {
+                await installDownloadedAppUpdate(plugin);
+                return;
+            }
+
+            appUpdateState = 'checking';
+            appUpdateErrorCode = '';
+            renderAppUpdateUi();
+            try {
+                const result = await plugin.checkForUpdate();
+                appUpdateState = result && result.available ? 'available' : 'upToDate';
+                appUpdateVersion = String(result &&
+                    (result.available ? result.versionName : result.currentVersionName) || '');
+            } catch (error) {
+                appUpdateErrorCode = String(error && error.code || 'UPDATE_CHECK_FAILED');
+                appUpdateState = 'error';
+            }
+            renderAppUpdateUi();
+        });
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && appUpdateState === 'launching') {
+                // The user may have cancelled Android's confirmation screen.
+                appUpdateState = 'ready';
+                renderAppUpdateUi();
+            }
+        });
     }
 
     // ---------- per-calculator help ----------
@@ -9972,6 +10432,16 @@ document.addEventListener('DOMContentLoaded', () => {
         ).join('');
     }
 
+    function expensesPersonLinkedToBill(bill) {
+        const lc = ledgerCore();
+        if (!lc || !expensesPeople.length || !bill) return null;
+        const key = lc.partyKey(bill);
+        for (let i = 0; i < expensesPeople.length; i++) {
+            if (expensesPeople[i].ledgerPartyKey === key) return expensesPeople[i];
+        }
+        return null;
+    }
+
     function renderLedgerCard(bill) {
         const core = ledgerCore();
         if (!core) return '';
@@ -9982,6 +10452,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const statusText = ledgerStatusText(bill);
         const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
         const dueClass = dueIsLate(bill) ? ' late' : '';
+        const linkedPerson = expensesPersonLinkedToBill(bill);
+        const linkedChip = linkedPerson
+            ? `<span class="khata-person-link"><i class="bi bi-person-check-fill"></i>${escapeHtml(linkedPerson.displayName)}</span>`
+            : '';
         const number = bill.number
             ? `<span class="khata-meta"><i class="bi bi-hash"></i>${escapeHtml(bill.number)}</span>`
             : '';
@@ -10000,6 +10474,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="khata-party-text">
                         <b>${escapeHtml(core.partyName(bill))}</b>
                         ${phone}
+                        ${linkedChip}
                     </div>
                 </div>
                 <span class="khata-status ${status}">${escapeHtml(statusText)}</span>
@@ -10567,6 +11042,10740 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ============================================================
+    // Expense tracker integration (WP-4 / WP-5)
+    // Owns the encrypted IndexedDB repository bridge, badge, locked
+    // state, full-screen page shell, privacy toggle and backup/erase
+    // hooks. View renderers live in the next work packages.
+    // ============================================================
+
+    function expensesCore() {
+        return window.ICExpensesCore || null;
+    }
+
+    function isExpenseStoreError(code) {
+        const value = String(code || '');
+        return /^(DB_|STORE_|VAULT_LOCKED$|ENCRYPTION_UNAVAILABLE$|CORRUPT_DATA$|SCHEMA_UNSUPPORTED$|QUOTA_EXCEEDED$|INVALID_INPUT$|NOT_FOUND$|LIMIT_REACHED$|MONTH_LIMIT_REACHED$|DRAFT_LIMIT$|BACKUP_INVALID$|BACKUP_VERSION$|BACKUP_TOO_LARGE$)/.test(value);
+    }
+
+    function expensesHandleError(error, fatal) {
+        const code = error && error.code ? String(error.code) : '';
+        if (code === 'VAULT_LOCKED') {
+            expensesLocked = true;
+            expenseDraftCount = 0;
+        } else if (code === 'SCHEMA_UNSUPPORTED' || code === 'CORRUPT_DATA' ||
+            code === 'DB_BLOCKED' || code === 'STORE_UNAVAILABLE') {
+            expensesLocked = true;
+            expenseDraftCount = 0;
+        }
+        if (fatal) {
+            expensesReady = false;
+            expensesErrorCode = code || 'STORE_ERROR';
+            if (expensesCatalogEditorOpen) closeExpensesCatalogEditor(true);
+            if (expensesSettingsOpen) closeExpensesSettingsSheet(true);
+        }
+        // Never log amounts, merchants or OCR text — stable codes only.
+        try { console.warn('[expenses]', code || 'STORE_ERROR'); } catch (e) {}
+        updateExpensesBadge();
+        updateExpensesLockedUi();
+        refreshExpenseBackupNote();
+        if (fatal) renderExpensesShell();
+    }
+
+    function markVaultLockedFromExpenses() {
+        expensesLocked = true;
+        expenseDraftCount = 0;
+        updateExpensesBadge();
+        updateExpensesLockedUi();
+        updateBackupReminder();
+        refreshExpenseBackupNote();
+        if (expensesCatalogEditorOpen) closeExpensesCatalogEditor(true);
+        if (expensesSettingsOpen) closeExpensesSettingsSheet(true);
+        // A locked vault must not leave OCR fields or a receipt preview on
+        // screen. There is no key to persist the draft, so close it once.
+        if (expensesReviewOpen) closeExpensesReview(true);
+        renderExpensesShell();
+        if (expensesTxFilterOpen) closeExpensesFilterSheet();
+        if (expensesSheetOpen) {
+            expensesSheetAlert(L(
+                'Saved data is locked. Close this sheet and start fresh from Backup & Restore.',
+                'सेव डेटा लॉक है। यह शीट बंद करें और Backup & Restore से नई शुरुआत करें।'
+            ));
+        }
+    }
+
+    // ---------- dialog focus management (WP-11) ----------
+    // Chrome 58 has no :focus-visible and we must keep keyboard focus inside
+    // the top-most expense sheet. The return target is captured before the
+    // sheet opens so focus goes back to the control that invoked it.
+
+    function expensesElementVisible(el) {
+        if (!el || !document.documentElement.contains(el)) return false;
+        return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+    }
+
+    function expensesCaptureDialogFocus(id) {
+        const active = document.activeElement;
+        expensesDialogFocusReturn[id] =
+            active && active !== document.body && active !== document.documentElement ? active : null;
+    }
+
+    function expensesRestoreDialogFocus(id, fallbackId) {
+        const previous = expensesDialogFocusReturn[id];
+        delete expensesDialogFocusReturn[id];
+        const fallback = fallbackId ? savedEl(fallbackId) : null;
+        let target = expensesElementVisible(previous) ? previous : null;
+        if (!target && expensesElementVisible(fallback)) target = fallback;
+        if (!target || !target.focus) return;
+        try { target.focus(); } catch (e) {}
+    }
+
+    function expensesTopDialogId() {
+        for (let i = 0; i < EXPENSES_DIALOG_IDS.length; i++) {
+            const el = savedEl(EXPENSES_DIALOG_IDS[i]);
+            if (el && !el.classList.contains('hidden')) return EXPENSES_DIALOG_IDS[i];
+        }
+        return '';
+    }
+
+    function expensesDialogFocusables(dialog) {
+        const selector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), ' +
+            'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+        const nodes = dialog.querySelectorAll(selector);
+        return Array.prototype.filter.call(nodes, expensesElementVisible);
+    }
+
+    function expensesTrapDialogFocus(event) {
+        if (!event || event.key !== 'Tab') return;
+        // Higher-priority overlays (app lock, global modal, tour) own focus
+        // while they are visible; never pull Tab back into an expense sheet.
+        const lock = savedEl('app-lock');
+        if (lock && !lock.classList.contains('hidden')) return;
+        const modal = savedEl('custom-modal-overlay');
+        if (modal && !modal.classList.contains('hidden')) return;
+        const tour = savedEl('app-tour');
+        if (tour && !tour.classList.contains('hidden')) return;
+        const zoom = savedEl('expenses-review-zoom');
+        const id = zoom && !zoom.classList.contains('hidden')
+            ? 'expenses-review-zoom'
+            : expensesTopDialogId();
+        if (!id) return;
+        const dialog = savedEl(id);
+        if (!dialog) return;
+        const focusables = expensesDialogFocusables(dialog);
+        if (!focusables.length) {
+            event.preventDefault();
+            return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (!dialog.contains(active)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+            return;
+        }
+        if (event.shiftKey && active === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && active === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    }
+
+    function expensesBadgeLabel() {
+        if (expensesLocked || expenseDraftCount <= 0) return '';
+        return L(
+            `${expenseDraftCount} to review`,
+            `${expenseDraftCount} समीक्षा बाकी`
+        );
+    }
+
+    function updateExpensesBadge() {
+        const count = expenseDraftCount;
+        const targets = Array.prototype.slice.call(
+            document.querySelectorAll('[data-expenses-count]')
+        );
+        const badge = savedEl('expenses-count-badge');
+        if (badge && targets.indexOf(badge) === -1) targets.push(badge);
+        targets.forEach((el) => {
+            if (expensesLocked || count <= 0) {
+                el.classList.add('hidden');
+                el.textContent = '';
+            } else {
+                el.classList.remove('hidden');
+                el.textContent = count > 99 ? '99+' : String(count);
+            }
+        });
+        const label = expensesBadgeLabel();
+        document.querySelectorAll('.nav-menu-expenses').forEach((btn) => {
+            const small = btn.querySelector('.nav-menu-copy small');
+            if (!small) return;
+            small.textContent = label;
+            small.hidden = !label;
+        });
+    }
+
+    function updateExpensesLockedUi() {
+        const locked = expensesLocked || !!(expenseStore && expenseStore.isLocked());
+        document.querySelectorAll('[data-expenses-locked]').forEach((el) => {
+            el.classList.toggle('hidden', !locked);
+        });
+        document.querySelectorAll('[data-expenses-write]').forEach((el) => {
+            el.disabled = locked;
+        });
+        const addBtn = savedEl('expenses-add');
+        if (addBtn) {
+            addBtn.disabled = locked || typeof openExpensesSheet !== 'function';
+        }
+        const settingsBtn = savedEl('expenses-settings-toggle');
+        if (settingsBtn) settingsBtn.disabled = locked;
+    }
+
+    function applyExpensesPrivacy() {
+        const page = savedEl('expenses-page');
+        if (page) page.classList.toggle('amounts-hidden', expensesHideAmounts);
+        const btn = savedEl('expenses-privacy-toggle');
+        const icon = savedEl('expenses-privacy-icon');
+        if (btn) {
+            btn.setAttribute('aria-pressed', expensesHideAmounts ? 'true' : 'false');
+            btn.setAttribute('aria-label', expensesHideAmounts
+                ? L('Show amounts', 'रकम दिखाएं')
+                : L('Hide amounts', 'रकम छिपाएं'));
+        }
+        if (icon) icon.className = 'bi ' + (expensesHideAmounts ? 'bi-eye' : 'bi-eye-slash');
+        const settingsSwitch = savedEl('expenses-settings-hide');
+        if (settingsSwitch) {
+            settingsSwitch.setAttribute('aria-checked', expensesHideAmounts ? 'true' : 'false');
+        }
+    }
+
+    function toggleExpensesPrivacy() {
+        expensesHideAmounts = !expensesHideAmounts;
+        expensesPrivacyTouchedAt = Date.now();
+        applyExpensesPrivacy();
+        renderExpensesShell();
+        if (!expenseStore || !expensesReady || expensesLocked || expenseStore.isLocked()) return;
+        expenseStore.saveSettings({ hideAmounts: expensesHideAmounts }).catch((e) => {
+            if (e && e.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+        });
+    }
+
+    function expensesTabCopy(view) {
+        if (view === 'transactions') return [L('Transactions', 'लेन-देन'), 'transactions'];
+        if (view === 'budgets') return [L('Budgets', 'बजट'), 'budgets'];
+        if (view === 'recurring') return [L('Recurring', 'दोहराव'), 'recurring'];
+        if (view === 'people') return [L('People', 'लोग'), 'people'];
+        if (view === 'reports') return [L('Reports', 'रिपोर्ट'), 'reports'];
+        return [L('Home', 'होम'), 'home'];
+    }
+
+    function syncExpensesTabs() {
+        const tabs = Array.prototype.slice.call(
+            document.querySelectorAll('.expenses-tab[data-expenses-view]')
+        );
+        tabs.forEach((tab) => {
+            const view = tab.getAttribute('data-expenses-view');
+            const on = view === expensesView;
+            const copy = expensesTabCopy(view);
+            tab.textContent = copy[0];
+            tab.classList.toggle('active', on);
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+            tab.tabIndex = on ? 0 : -1;
+        });
+        const body = savedEl('expenses-view');
+        if (body) body.setAttribute('aria-labelledby', 'expenses-tab-' + expensesView);
+    }
+
+    function setExpensesView(view, opts) {
+        if (EXPENSES_VIEWS.indexOf(view) === -1) return;
+        const changed = expensesView !== view;
+        expensesView = view;
+        syncExpensesTabs();
+        if (!opts || opts.render !== false) renderExpensesShell();
+        if (!changed || (opts && opts.persist === false)) return;
+        if (!expenseStore || !expensesReady || expensesLocked || expenseStore.isLocked()) return;
+        expenseStore.saveSettings({ lastView: expensesView }).catch((e) => {
+            if (e && e.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+        });
+    }
+
+    function expensesShellCard(icon, title, copy, extra) {
+        return '<div class="expenses-card expenses-shell-card">' +
+            '<span class="expenses-shell-icon"><i class="bi ' + icon + '" aria-hidden="true"></i></span>' +
+            '<h3>' + title + '</h3>' +
+            '<p>' + copy + '</p>' +
+            (extra || '') +
+            '</div>';
+    }
+
+    function renderExpensesShell() {
+        const shell = savedEl('expenses-shell');
+        if (!shell) return;
+        expensesReportDestroyCharts();
+        const skeleton = savedEl('expenses-skeleton');
+
+        if (!expensesErrorCode && !expensesLocked && !(expensesReady && expenseStore)) {
+            if (skeleton) skeleton.classList.remove('hidden');
+            shell.classList.add('hidden');
+            shell.innerHTML = '';
+            return;
+        }
+
+        if (skeleton) skeleton.classList.add('hidden');
+        shell.classList.remove('hidden');
+
+        if (expensesErrorCode) {
+            shell.innerHTML = expensesShellCard(
+                'bi-exclamation-triangle',
+                L('Expenses could not be opened', 'खर्च नहीं खुल सका'),
+                L('Your saved data is unchanged. Try again, or reopen the app.',
+                    'आपका सेव डेटा सुरक्षित है। फिर कोशिश करें या ऐप दोबारा खोलें।'),
+                '<button type="button" class="saved-btn soft expenses-shell-btn" data-expenses-retry>' +
+                L('Retry', 'फिर कोशिश करें') + '</button>'
+            );
+            return;
+        }
+
+        if (expensesLocked) {
+            shell.innerHTML = expensesShellCard(
+                'bi-lock',
+                L('Saved data is locked', 'सेव डेटा लॉक है'),
+                L('Start fresh from Backup & Restore before adding expenses on this device.',
+                    'इस डिवाइस पर खर्च जोड़ने से पहले Backup & Restore से नई शुरुआत करें।'),
+                '<button type="button" class="saved-btn soft expenses-shell-btn" data-expenses-open-backup>' +
+                L('Open Backup & Restore', 'बैकअप और रिस्टोर खोलें') + '</button>'
+            );
+            return;
+        }
+
+        if (expensesView === 'transactions') {
+            renderExpensesTransactionsShell();
+            return;
+        }
+
+        if (expensesView === 'budgets') {
+            renderExpensesBudgetsShell();
+            return;
+        }
+
+        if (expensesView === 'recurring') {
+            renderExpensesRecurringShell();
+            return;
+        }
+
+        if (expensesView === 'people') {
+            renderExpensesPeopleShell();
+            return;
+        }
+
+        if (expensesView === 'reports') {
+            renderExpensesReportsShell();
+            return;
+        }
+
+        renderExpensesDashboardShell();
+    }
+
+    function updateExpensesScanVisibility() {
+        const wrap = savedEl('expenses-fab-wrap');
+        if (!wrap) return;
+        const plugin = window.Capacitor && window.Capacitor.Plugins &&
+            window.Capacitor.Plugins.ExpenseOcr;
+        const show = typeof openExpenseScan === 'function' && !!plugin;
+        wrap.classList.toggle('hidden', !show);
+    }
+
+    function expensesEnsureLoaded() {
+        if (!expensesInitialized) {
+            initExpensesFeature();
+            return;
+        }
+        if (!expensesReady && !expensesErrorCode && !expensesLocked) renderExpensesShell();
+    }
+
+    function refreshExpenseBackupNote() {
+        const note = savedEl('backup-expenses-note');
+        if (!note) return;
+        if (!expensesInitialized) {
+            note.textContent = '';
+            note.classList.add('hidden');
+            return;
+        }
+        note.classList.remove('hidden');
+        if (expensesLocked) {
+            note.textContent = L(
+                'Expenses are locked and cannot be included until you start fresh.',
+                'खर्च लॉक हैं और नई शुरुआत तक बैकअप में शामिल नहीं होंगे।'
+            );
+        } else if (expenseTransactionCount > 0) {
+            note.textContent = L(
+                `Includes ${expenseTransactionCount} expense transaction${expenseTransactionCount === 1 ? '' : 's'} and categories. Receipt images and OCR drafts are not included.`,
+                `${expenseTransactionCount} खर्च और श्रेणियां शामिल हैं। रसीद की तस्वीरें और OCR ड्राफ्ट शामिल नहीं हैं।`
+            );
+        } else {
+            note.textContent = L(
+                'Includes expenses and categories when you have any. Receipt images and OCR drafts are not included.',
+                'खर्च और श्रेणियां (अगर हों) शामिल हैं। रसीद की तस्वीरें और OCR ड्राफ्ट शामिल नहीं हैं।'
+            );
+        }
+    }
+
+    function expensesRerender() {
+        const title = savedEl('expenses-title');
+        if (title) title.textContent = L('Expenses', 'खर्च');
+        const linkTitle = savedEl('expenses-link-title');
+        if (linkTitle) linkTitle.textContent = L('Expenses', 'खर्च');
+        const linkSub = savedEl('expenses-link-sub');
+        if (linkSub) {
+            linkSub.textContent = L('Track spending, scan receipts', 'खर्च ट्रैक करें, रसीद स्कैन करें');
+        }
+        const addBtn = savedEl('expenses-add');
+        if (addBtn) addBtn.setAttribute('aria-label', L('Add transaction', 'लेन-देन जोड़ें'));
+        const settingsBtn = savedEl('expenses-settings-toggle');
+        if (settingsBtn) settingsBtn.setAttribute('aria-label', L('Expense settings', 'खर्च सेटिंग्स'));
+        const scan = savedEl('expenses-scan');
+        if (scan) {
+            scan.setAttribute('aria-label', L('Scan receipt', 'रसीद स्कैन करें'));
+            const label = scan.querySelector('span');
+            if (label) label.textContent = L('Scan', 'स्कैन');
+        }
+        applyExpensesPrivacy();
+        syncExpensesTabs();
+        updateExpensesBadge();
+        updateExpensesLockedUi();
+        updateExpensesScanVisibility();
+        refreshExpenseBackupNote();
+        if (expensesSheetOpen) refreshExpensesSheetCopy();
+        refreshExpensesFilterCopy();
+        if (expensesSettingsOpen) refreshExpensesSettingsCopy();
+        if (expensesCatalogEditorOpen) refreshExpensesCatalogEditorCopy();
+        if (expensesBudgetEditorOpen) refreshExpensesBudgetCopy();
+        if (expensesRecurringEditorOpen) refreshExpensesRecurringCopy();
+        if (expensesPersonEditorOpen) refreshExpensesPersonCopy();
+        renderExpensesShell();
+    }
+
+    function refreshExpenseCounts() {
+        if (!expenseStore) return Promise.resolve();
+        expenseMonthCount = expenseStore.monthCount();
+        if (expenseStore.isLocked()) {
+            expensesLocked = true;
+            expenseTransactionCount = 0;
+            expenseDraftCount = 0;
+            updateExpensesBadge();
+            updateExpensesLockedUi();
+            refreshExpenseBackupNote();
+            renderExpensesShell();
+            return Promise.resolve();
+        }
+        return Promise.all([
+            expenseStore.countTransactions(),
+            expenseStore.countDrafts('review')
+        ]).then((counts) => {
+            expenseTransactionCount = counts[0];
+            expenseDraftCount = counts[1];
+            updateExpensesBadge();
+            updateExpensesLockedUi();
+            refreshExpenseBackupNote();
+            renderExpensesShell();
+        }, (error) => {
+            expensesHandleError(error);
+        });
+    }
+
+    function loadExpenseSettings() {
+        if (!expenseStore || expensesLocked || expenseStore.isLocked()) {
+            applyExpensesPrivacy();
+            return Promise.resolve();
+        }
+        return expenseStore.getSettings().then((settings) => {
+            if (expensesPrivacyTouchedAt === 0) {
+                expensesHideAmounts = settings.hideAmounts === true;
+            }
+            expensesDefaultAccountId = settings.defaultAccountId || 'acc_cash';
+            expensesKeepReceipts = settings.keepReceiptsAfterSave !== false;
+            if (EXPENSES_VIEWS.indexOf(settings.lastView) !== -1) {
+                expensesView = settings.lastView;
+            }
+            const keepSwitch = savedEl('expenses-settings-keep-receipts');
+            if (keepSwitch) {
+                keepSwitch.setAttribute('aria-checked', expensesKeepReceipts ? 'true' : 'false');
+            }
+            applyExpensesPrivacy();
+            syncExpensesTabs();
+            if (expensesSettingsOpen) expensesSettingsPopulate();
+            renderExpensesShell();
+        }, (error) => {
+            if (error && error.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+        });
+    }
+
+    function expensesAfterExternalChange() {
+        expensesPrivacyTouchedAt = 0;
+        expensesCatalog = null;
+        return refreshExpenseCounts()
+            .then(() => loadExpenseSettings())
+            .then(() => {
+                updateBackupReminder();
+                expensesRerender();
+            });
+    }
+
+    function expensesOnShow() {
+        bindExpensesShellEvents();
+        expensesEnsureLoaded();
+        expensesRerender();
+        if (expensesReady && !expensesLocked) {
+            refreshExpenseCounts()
+                .then(() => loadExpenseSettings())
+                .then(() => {
+                    expensesCheckPendingShare();
+                    expensesBudgetsEvaluateAlerts();
+                    expensesRecurringResync();
+                    if (expensesView === 'recurring') expensesRecurringRefresh();
+                    if (expensesView === 'people') expensesPeopleRefresh();
+                })
+                .catch(() => {});
+        }
+    }
+
+    // Erase/reset hook: runs before the vault key is deleted so the
+    // month blobs never become undecryptable orphans.
+    async function deleteExpenseDataForReset() {
+        if (expensesBudgetEditorOpen) closeExpensesBudgetEditor(true);
+        if (expensesRecurringEditorOpen) closeExpensesRecurringEditor(true);
+        if (expensesPersonEditorOpen) closeExpensesPersonEditor(true);
+        if (expensesCatalogEditorOpen) closeExpensesCatalogEditor(true);
+        if (expensesSettingsOpen) closeExpensesSettingsSheet(true);
+        if (expensesReviewOpen) await closeExpensesReview(true);
+        closeExpensesSheet(true);
+        if (expensesTxFilterOpen) closeExpensesFilterSheet();
+        if (expenseStore) {
+            try { await expenseStore.deleteAll(); } catch (e) {}
+        }
+        try {
+            const plugin = window.Capacitor && window.Capacitor.Plugins &&
+                window.Capacitor.Plugins.ExpenseOcr;
+            if (plugin && plugin.deleteAllData) await plugin.deleteAllData();
+        } catch (e) {}
+        if (typeof clearPendingShare === 'function') {
+            try { clearPendingShare(); } catch (e) {}
+        }
+        expenseMonthCount = 0;
+        expenseTransactionCount = 0;
+        expenseDraftCount = 0;
+        expensesLocked = false;
+        expensesReady = false;
+        expensesErrorCode = '';
+        expensesPrivacyTouchedAt = 0;
+        expensesCatalog = null;
+        expensesBudgets = [];
+        expensesBudgetEditorId = '';
+        expensesRecurringRules = [];
+        expensesRecurringEditorId = '';
+        expensesPeople = [];
+        expensesPersonEditorId = '';
+        expensesPersonEditorPartyKey = '';
+        expensesSheetRecurringRuleId = '';
+        expensesDefaultAccountId = 'acc_cash';
+        expensesCatalogDirty = false;
+        updateExpensesBadge();
+        updateExpensesLockedUi();
+    }
+
+    function bindExpensesShellEvents() {
+        if (expensesShellBound) return;
+        expensesShellBound = true;
+        bindExpensesSheetEvents();
+        document.addEventListener('keydown', expensesTrapDialogFocus);
+
+        savedEl('open-expenses-page')?.addEventListener('click', () => {
+            playClickSound();
+            openSavedPage('expenses-page');
+        });
+
+        savedEl('expenses-privacy-toggle')?.addEventListener('click', () => {
+            playClickSound();
+            toggleExpensesPrivacy();
+        });
+
+        savedEl('expenses-settings-toggle')?.addEventListener('click', () => {
+            playClickSound();
+            openExpensesSettingsSheet();
+        });
+
+        const tabs = Array.prototype.slice.call(
+            document.querySelectorAll('.expenses-tab[data-expenses-view]')
+        );
+        tabs.forEach((tab) => {
+            tab.addEventListener('click', () => {
+                playClickSound();
+                setExpensesView(tab.getAttribute('data-expenses-view'));
+            });
+        });
+
+        const subnav = document.querySelector('.expenses-subnav');
+        subnav?.addEventListener('keydown', (event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' &&
+                event.key !== 'Home' && event.key !== 'End') return;
+            const current = event.target.closest('.expenses-tab');
+            if (!current) return;
+            const index = tabs.indexOf(current);
+            if (index === -1) return;
+            let next = index;
+            if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+            else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+            else if (event.key === 'Home') next = 0;
+            else if (event.key === 'End') next = tabs.length - 1;
+            event.preventDefault();
+            tabs[next].focus();
+            setExpensesView(tabs[next].getAttribute('data-expenses-view'));
+        });
+
+        savedEl('expenses-add')?.addEventListener('click', () => {
+            if (typeof openExpensesSheet !== 'function') return;
+            playClickSound();
+            openExpensesSheet('new');
+        });
+
+        savedEl('expenses-scan')?.addEventListener('click', () => {
+            if (typeof openExpenseScan !== 'function') return;
+            playClickSound();
+            openExpenseScan();
+        });
+
+        savedEl('expenses-view')?.addEventListener('click', (event) => {
+            if (event.target.closest('[data-expenses-retry]')) {
+                retryExpensesInit();
+                return;
+            }
+            if (event.target.closest('[data-expenses-open-backup]')) {
+                playClickSound();
+                openSavedPage('backup-page');
+                return;
+            }
+            if (event.target.closest('[data-expenses-add]') &&
+                typeof openExpensesSheet === 'function') {
+                playClickSound();
+                openExpensesSheet('new');
+                return;
+            }
+            if (event.target.closest('[data-expenses-budget-add]')) {
+                playClickSound();
+                openExpensesBudgetEditor('');
+                return;
+            }
+            const budgetEdit = event.target.closest('[data-expenses-budget-edit]');
+            if (budgetEdit) {
+                playClickSound();
+                openExpensesBudgetEditor(
+                    budgetEdit.getAttribute('data-expenses-budget-edit')
+                );
+                return;
+            }
+            if (event.target.closest('[data-expenses-budget-retry]')) {
+                playClickSound();
+                expensesBudgetsRefresh();
+                return;
+            }
+            if (event.target.closest('[data-expenses-recurring-add]')) {
+                playClickSound();
+                openExpensesRecurringEditor('');
+                return;
+            }
+            const recurringRecord = event.target.closest('[data-expenses-recurring-record]');
+            if (recurringRecord) {
+                playClickSound();
+                expensesRecurringOpenRecord(
+                    recurringRecord.getAttribute('data-expenses-recurring-record')
+                );
+                return;
+            }
+            const recurringSkip = event.target.closest('[data-expenses-recurring-skip]');
+            if (recurringSkip) {
+                playClickSound();
+                expensesRecurringSkip(
+                    recurringSkip.getAttribute('data-expenses-recurring-skip')
+                );
+                return;
+            }
+            const recurringEdit = event.target.closest('[data-expenses-recurring-edit]');
+            if (recurringEdit) {
+                playClickSound();
+                openExpensesRecurringEditor(
+                    recurringEdit.getAttribute('data-expenses-recurring-edit')
+                );
+                return;
+            }
+            if (event.target.closest('[data-expenses-recurring-retry]')) {
+                playClickSound();
+                expensesRecurringRefresh();
+                return;
+            }
+            if (event.target.closest('[data-expenses-person-add]')) {
+                playClickSound();
+                openExpensesPersonEditor('');
+                return;
+            }
+            const personEdit = event.target.closest('[data-expenses-person-edit]');
+            if (personEdit) {
+                playClickSound();
+                openExpensesPersonEditor(
+                    personEdit.getAttribute('data-expenses-person-edit')
+                );
+                return;
+            }
+            const personLink = event.target.closest('[data-expenses-person-link-party]');
+            if (personLink) {
+                playClickSound();
+                openExpensesPersonEditor('',
+                    personLink.getAttribute('data-expenses-person-link-party'));
+                return;
+            }
+            const personKhata = event.target.closest('[data-expenses-person-khata]');
+            if (personKhata) {
+                playClickSound();
+                expensesPersonOpenKhata(
+                    personKhata.getAttribute('data-expenses-person-khata')
+                );
+                return;
+            }
+            if (event.target.closest('[data-expenses-person-retry]')) {
+                playClickSound();
+                expensesPeopleRefresh();
+                return;
+            }
+            if (event.target.closest('[data-expenses-people-open-khata]')) {
+                playClickSound();
+                ledgerQuery = '';
+                const search = savedEl('khata-search-input');
+                if (search) search.value = '';
+                openSavedPage('khata-page');
+                loadLedger().then(renderLedger);
+                return;
+            }
+
+            const reportPreset = event.target.closest('[data-expenses-report-preset]');
+            if (reportPreset) {
+                playClickSound();
+                const preset = reportPreset.getAttribute('data-expenses-report-preset');
+                if (preset === 'custom') {
+                    expensesReportEnsureCustomDefault();
+                }
+                expensesReportPreset = preset === 'custom' ? 'custom' : preset;
+                renderExpensesReportsShell();
+                return;
+            }
+            if (event.target.closest('[data-expenses-report-apply]')) {
+                playClickSound();
+                expensesReportApplyCustom();
+                return;
+            }
+            if (event.target.closest('[data-expenses-report-retry]')) {
+                playClickSound();
+                renderExpensesReportsShell();
+                return;
+            }
+            const reportExport = event.target.closest('[data-expenses-report-export]');
+            if (reportExport) {
+                playClickSound();
+                exportExpensesCsv(reportExport.getAttribute('data-expenses-report-export'));
+                return;
+            }
+            if (event.target.closest('[data-expenses-report-pdf]')) {
+                playClickSound();
+                exportExpensesPdf();
+                return;
+            }
+
+            const dashPeriod = event.target.closest('[data-expenses-home-period]');
+            if (dashPeriod) {
+                playClickSound();
+                expensesDashPeriod = dashPeriod.getAttribute('data-expenses-home-period') === 'last'
+                    ? 'last' : 'this';
+                renderExpensesDashboardShell();
+                return;
+            }
+            if (event.target.closest('[data-expenses-home-retry]')) {
+                playClickSound();
+                renderExpensesDashboardShell();
+                return;
+            }
+            const dashAdd = event.target.closest('[data-expenses-dash-add]');
+            if (dashAdd && typeof openExpensesSheet === 'function') {
+                playClickSound();
+                openExpensesSheet('new', null, {
+                    type: dashAdd.getAttribute('data-expenses-dash-add') === 'income'
+                        ? 'income' : 'expense'
+                });
+                return;
+            }
+            if (event.target.closest('[data-expenses-dash-scan]') &&
+                typeof openExpenseScan === 'function') {
+                playClickSound();
+                openExpenseScan();
+                return;
+            }
+            if (event.target.closest('[data-expenses-dash-viewall]')) {
+                playClickSound();
+                setExpensesView('transactions');
+                return;
+            }
+            const dashEdit = event.target.closest('[data-expenses-dash-edit]');
+            if (dashEdit) {
+                const record = expensesDashRecordById(
+                    dashEdit.getAttribute('data-expenses-dash-edit')
+                );
+                if (record && !record.deletedAt) {
+                    playClickSound();
+                    openExpensesSheet('edit', record);
+                }
+                return;
+            }
+            const draftResume = event.target.closest('[data-expenses-dash-draft-resume]');
+            if (draftResume) {
+                playClickSound();
+                expensesDashResumeDraft(
+                    draftResume.getAttribute('data-expenses-dash-draft-resume')
+                );
+                return;
+            }
+            const draftDiscard = event.target.closest('[data-expenses-dash-draft-discard]');
+            if (draftDiscard) {
+                playClickSound();
+                expensesDashDiscardDraft(
+                    draftDiscard.getAttribute('data-expenses-dash-draft-discard')
+                );
+                return;
+            }
+
+            const restore = event.target.closest('[data-expenses-tx-restore]');
+            if (restore) {
+                playClickSound();
+                expensesTxRestoreById(restore.getAttribute('data-expenses-tx-restore'));
+                return;
+            }
+            const forever = event.target.closest('[data-expenses-tx-forever]');
+            if (forever) {
+                playClickSound();
+                expensesTxDeleteForeverById(forever.getAttribute('data-expenses-tx-forever'));
+                return;
+            }
+            const chip = event.target.closest('[data-expenses-tx-type]');
+            if (chip) {
+                playClickSound();
+                expensesTxType = chip.getAttribute('data-expenses-tx-type');
+                expensesTxVisible = 50;
+                expensesTxSyncChips();
+                expensesTxApply(true);
+                return;
+            }
+            if (event.target.closest('#expenses-tx-prev')) {
+                playClickSound();
+                expensesTxShiftMonth(-1);
+                return;
+            }
+            if (event.target.closest('#expenses-tx-next')) {
+                playClickSound();
+                expensesTxShiftMonth(1);
+                return;
+            }
+            if (event.target.closest('#expenses-tx-alltime')) {
+                playClickSound();
+                expensesTxSetAllTime(!expensesTxAllTime);
+                return;
+            }
+            if (event.target.closest('#expenses-tx-filter')) {
+                playClickSound();
+                openExpensesFilterSheet();
+                return;
+            }
+            if (event.target.closest('#expenses-tx-search-clear')) {
+                clearTimeout(expensesTxSearchTimer);
+                expensesTxQuery = '';
+                const input = savedEl('expenses-tx-search');
+                if (input) input.value = '';
+                expensesTxApply(true);
+                return;
+            }
+            if (event.target.closest('[data-expenses-tx-reset]')) {
+                playClickSound();
+                expensesTxResetAllFilters();
+                return;
+            }
+            if (event.target.closest('#expenses-tx-loadmore')) {
+                expensesTxVisible += 50;
+                expensesTxRenderList();
+                return;
+            }
+            const row = event.target.closest('[data-expenses-tx-id]');
+            if (row) {
+                const record = expensesTxRecordById(row.getAttribute('data-expenses-tx-id'));
+                if (record && !record.deletedAt) {
+                    playClickSound();
+                    openExpensesSheet('edit', record);
+                }
+            }
+        });
+
+        savedEl('expenses-view')?.addEventListener('input', (event) => {
+            if (!event.target || event.target.id !== 'expenses-tx-search') return;
+            const value = event.target.value;
+            clearTimeout(expensesTxSearchTimer);
+            expensesTxSearchTimer = setTimeout(() => {
+                expensesTxQuery = value;
+                expensesTxApply(true);
+            }, 250);
+        });
+
+        savedEl('expenses-view')?.addEventListener('change', (event) => {
+            if (!event.target || event.target.id !== 'expenses-tx-sort') return;
+            expensesTxSortKey = event.target.value || 'date_desc';
+            expensesTxApply(true);
+        });
+    }
+
+    function retryExpensesInit() {
+        expensesErrorCode = '';
+        expensesReady = false;
+        renderExpensesShell();
+        if (!expenseStore) {
+            expensesInitialized = false;
+            initExpensesFeature();
+            return;
+        }
+        startExpensesStore();
+    }
+
+    function startExpensesStore() {
+        if (!expenseStore) return Promise.resolve();
+        expensesErrorCode = '';
+        expensesLocked = false;
+        const ready = vaultLoadPromise || vaultLoad();
+        return ready.then(function () {
+            return expenseStore.init();
+        }).then(function () {
+            expensesReady = true;
+            expenseMonthCount = expenseStore.monthCount();
+            expensesLocked = expenseStore.isLocked();
+            updateExpensesBadge();
+            updateExpensesLockedUi();
+            updateBackupReminder();
+            refreshExpenseBackupNote();
+            if (expensesLocked) return null;
+            return expenseStore.purgeExpiredDrafts(Date.now());
+        }).then(function () {
+            if (expensesLocked) return null;
+            return expenseStore.purgeDeleted(30, Date.now());
+        }).then(function () {
+            return refreshExpenseCounts();
+        }).then(function () {
+            return loadExpenseSettings();
+        }).then(function () {
+            renderExpensesShell();
+            updateBackupReminder();
+            expensesCheckPendingShare();
+            if (expensesView !== 'people') expensesPeopleSyncCache();
+        }).catch(function (e) {
+            expensesHandleError(e, true);
+        });
+    }
+
+    function initExpensesFeature() {
+        bindExpensesShellEvents();
+        if (expensesInitialized) return;
+        const factory = window.ICExpenseStore;
+        if (!factory || typeof factory.create !== 'function') {
+            expensesErrorCode = 'STORE_UNAVAILABLE';
+            renderExpensesShell();
+            return;
+        }
+
+        try {
+            expenseStore = factory.create({
+                dbName: 'ic_expenses_v1',
+                encrypt: vaultEncryptJson,
+                decrypt: function (raw) {
+                    return vaultDecryptStored(raw).then(function (result) {
+                        return result.value;
+                    });
+                },
+                canWrite: function () { return !vaultReadOnly; },
+                onLocked: function () { markVaultLockedFromExpenses(); },
+                onChange: function () {
+                    if (!cloudBackupMutationSuppressed) noteCloudBackupContentChanged();
+                }
+            });
+        } catch (e) {
+            expensesHandleError(e, true);
+            return;
+        }
+
+        expensesInitialized = true;
+        initExpensesScanBridge();
+        startExpensesStore();
+    }
+
+    // ============================================================
+    // Expense add/edit sheet (WP-6)
+    // Manual expense, income and transfer entry. All writes go through
+    // the encrypted repository; validation stays inline (no alerts).
+    // ============================================================
+
+    function expensesSheetFieldIds() {
+        return {
+            amount: 'expenses-amount',
+            category: 'expenses-category',
+            account: 'expenses-account',
+            transferAccount: 'expenses-transfer-account',
+            date: 'expenses-date',
+            time: 'expenses-time',
+            merchant: 'expenses-merchant',
+            reference: 'expenses-reference',
+            notes: 'expenses-notes',
+            tags: 'expenses-tags',
+            original: 'expenses-refund-original',
+            split: 'expenses-split-toggle'
+        };
+    }
+
+    function setExpensesLabel(id, text) {
+        const el = savedEl(id);
+        if (!el) return;
+        let node = el.firstChild;
+        while (node && node.nodeType !== 3) node = node.nextSibling;
+        if (node) {
+            node.nodeValue = text + ' ';
+        } else {
+            el.insertBefore(document.createTextNode(text + ' '), el.firstChild);
+        }
+    }
+
+    function expensesSheetAlert(message) {
+        const banner = savedEl('expenses-sheet-error');
+        if (!banner) return;
+        banner.textContent = message || '';
+        banner.hidden = !message;
+    }
+
+    function clearExpensesSheetErrors() {
+        document.querySelectorAll('#expenses-sheet-overlay [data-expenses-error]').forEach((el) => {
+            el.textContent = '';
+            el.hidden = true;
+        });
+        const ids = expensesSheetFieldIds();
+        Object.keys(ids).forEach((field) => {
+            const input = savedEl(ids[field]);
+            if (input) input.removeAttribute('aria-invalid');
+        });
+    }
+
+    function setExpensesSheetFieldError(field, message) {
+        const el = document.querySelector(
+            '#expenses-sheet-overlay [data-expenses-error="' + field + '"]'
+        );
+        if (el) {
+            el.textContent = message;
+            el.hidden = false;
+        }
+        const input = savedEl(expensesSheetFieldIds()[field] || '');
+        if (input) input.setAttribute('aria-invalid', 'true');
+    }
+
+    function expensesFocusField(field) {
+        if (field === 'split') {
+            const panel = savedEl('expenses-split-panel');
+            const toggle = savedEl('expenses-split-toggle');
+            if (panel && panel.hidden) {
+                panel.hidden = false;
+                if (toggle) toggle.setAttribute('aria-expanded', 'true');
+            }
+        }
+        const input = savedEl(expensesSheetFieldIds()[field] || '');
+        if (input && input.focus) input.focus();
+    }
+
+    function expensesSheetHeading() {
+        const isEdit = expensesSheetMode === 'edit';
+        if (expensesSheetType === 'income') {
+            return isEdit ? L('Edit income', 'आय बदलें') : L('Add income', 'आय जोड़ें');
+        }
+        if (expensesSheetType === 'transfer') {
+            return isEdit ? L('Edit transfer', 'ट्रांसफर बदलें') : L('Add transfer', 'ट्रांसफर जोड़ें');
+        }
+        if (expensesSheetType === 'refund') {
+            return isEdit ? L('Edit refund', 'रिफंड बदलें') : L('Add refund', 'रिफंड जोड़ें');
+        }
+        return isEdit ? L('Edit expense', 'खर्च बदलें') : L('Add expense', 'खर्च जोड़ें');
+    }
+
+    function expensesSheetSaveLabel() {
+        if (expensesSheetSaving) return L('Saving…', 'सेव हो रहा है…');
+        if (expensesSheetMode === 'edit') return L('Save changes', 'बदलाव सेव करें');
+        if (expensesSheetType === 'income') return L('Add income', 'आय जोड़ें');
+        if (expensesSheetType === 'transfer') return L('Add transfer', 'ट्रांसफर जोड़ें');
+        if (expensesSheetType === 'refund') return L('Add refund', 'रिफंड जोड़ें');
+        return L('Add expense', 'खर्च जोड़ें');
+    }
+
+    function renderExpensesCategoryOptions(selectedId) {
+        const select = savedEl('expenses-category');
+        const core = expensesCore();
+        if (!select || !core || !expensesCatalog) return;
+
+        const type = expensesSheetType === 'income' ? 'income' : 'expense';
+        let active = core.activeCategories(expensesCatalog.categories, type);
+        const selected = core.categoryById(expensesCatalog.categories, selectedId);
+        if (selected && selected.type === type && active.indexOf(selected) === -1) {
+            active = active.concat([selected]);
+        }
+
+        let chosen = '';
+        for (let i = 0; i < active.length; i++) {
+            if (active[i].id === selectedId) { chosen = selectedId; break; }
+        }
+        if (!chosen && active.length) chosen = active[0].id;
+        if (!active.length) {
+            select.innerHTML = '<option value="">' + escapeHtml(L('No categories', 'कोई श्रेणी नहीं')) + '</option>';
+            return;
+        }
+
+        const allowArchived = expensesSheetMode === 'edit';
+        const isChosen = (cat) => cat.id === chosen;
+        const labelFor = (cat) => core.categoryLabel(cat, uiLang) +
+            (cat.isArchived ? ' ' + L('(archived)', '(संग्रहीत)') : '');
+        const optionFor = (cat, suffix) =>
+            '<option value="' + escapeHtml(cat.id) + '"' +
+            (isChosen(cat) ? ' selected' : '') +
+            (cat.isArchived && !allowArchived ? ' disabled' : '') + '>' +
+            escapeHtml(labelFor(cat) + (suffix || '')) + '</option>';
+
+        const known = {};
+        active.forEach((cat) => { known[cat.id] = true; });
+        const tops = active.filter((cat) => !cat.parentId || !known[cat.parentId]);
+        const used = {};
+        let html = '';
+
+        tops.forEach((parent) => {
+            const children = active.filter((cat) => cat.parentId === parent.id);
+            if (children.length) {
+                html += '<optgroup label="' + escapeHtml(core.categoryLabel(parent, uiLang)) + '">';
+                html += optionFor(parent, L(' — General', ' — सामान्य'));
+                children.forEach((child) => {
+                    html += optionFor(child);
+                    used[child.id] = true;
+                });
+                html += '</optgroup>';
+            } else {
+                html += optionFor(parent);
+            }
+            used[parent.id] = true;
+        });
+        active.forEach((cat) => {
+            if (!used[cat.id]) html += optionFor(cat);
+        });
+
+        select.innerHTML = html;
+        if (chosen) select.value = chosen;
+    }
+
+    function renderExpensesAccountOptions(selectId, selectedId) {
+        const select = savedEl(selectId);
+        const core = expensesCore();
+        if (!select || !core || !expensesCatalog) return;
+
+        const all = Array.isArray(expensesCatalog.accounts) ? expensesCatalog.accounts : [];
+        let list = all.filter((account) => !account.isArchived);
+        const selected = core.accountById(all, selectedId);
+        if (selected && list.indexOf(selected) === -1) list = list.concat([selected]);
+        if (selectedId && !selected) {
+            list = list.concat([{
+                id: String(selectedId),
+                name: String(selectedId),
+                nameHi: '',
+                accountType: 'other',
+                isArchived: true
+            }]);
+        }
+        if (!list.length) list = core.defaultAccounts();
+
+        let chosen = '';
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].id === selectedId) { chosen = list[i].id; break; }
+        }
+        if (!chosen) {
+            const cash = list.filter((account) => account.id === 'acc_cash' ||
+                account.accountType === 'cash')[0];
+            chosen = cash ? cash.id : list[0].id;
+        }
+
+        const allowArchived = expensesSheetMode === 'edit';
+        select.innerHTML = list.map((account) => {
+            const label = core.accountLabel(account, uiLang) +
+                (account.isArchived ? ' ' + L('(archived)', '(संग्रहीत)') : '');
+            return '<option value="' + escapeHtml(account.id) + '"' +
+                (account.id === chosen ? ' selected' : '') +
+                (account.isArchived && !allowArchived ? ' disabled' : '') + '>' +
+                escapeHtml(label) + '</option>';
+        }).join('');
+        select.value = chosen;
+    }
+
+    function ensureExpensesTransferAccountsDiffer() {
+        const from = savedEl('expenses-account');
+        const to = savedEl('expenses-transfer-account');
+        if (!from || !to || !from.value) return;
+        if (to.value && to.value !== from.value) return;
+        const options = Array.prototype.slice.call(to.options);
+        for (let i = 0; i < options.length; i++) {
+            if (!options[i].disabled && options[i].value && options[i].value !== from.value) {
+                to.value = options[i].value;
+                return;
+            }
+        }
+    }
+
+    function expensesPaymentAppLabel(app) {
+        const labels = {
+            phonepe: 'PhonePe',
+            gpay: 'Google Pay',
+            paytm: 'Paytm',
+            bhim: 'BHIM',
+            amazonpay: 'Amazon Pay',
+            bankapp: L('Bank app', 'बैंक ऐप'),
+            cred: 'CRED',
+            other: L('Other', 'अन्य'),
+            unknown: L('Unknown', 'अज्ञात')
+        };
+        return labels[app] || app;
+    }
+
+    function expensesPaymentMethodLabel(method) {
+        const labels = {
+            upi: 'UPI',
+            cash: L('Cash', 'नकद'),
+            card: L('Card', 'कार्ड'),
+            bank_transfer: L('Bank transfer', 'बैंक ट्रांसफर'),
+            wallet: L('Wallet', 'वॉलेट'),
+            cheque: L('Cheque', 'चेक'),
+            other: L('Other', 'अन्य'),
+            unknown: L('Unknown', 'अज्ञात')
+        };
+        return labels[method] || method;
+    }
+
+    function expensesStatusLabel(status) {
+        const labels = {
+            completed: L('Completed', 'पूरा'),
+            pending: L('Pending', 'बाकी'),
+            failed: L('Failed', 'असफल'),
+            cancelled: L('Cancelled', 'रद्द'),
+            refunded: L('Refunded', 'रिफंड हुआ'),
+            partially_refunded: L('Partly refunded', 'आंशिक रिफंड'),
+            needs_review: L('Needs review', 'समीक्षा बाकी')
+        };
+        return labels[status] || status;
+    }
+
+    function fillExpensesStaticSelects(values) {
+        const core = expensesCore();
+        if (!core) return;
+        const opts = values || {};
+        const appSelect = savedEl('expenses-payment-app');
+        const methodSelect = savedEl('expenses-payment-method');
+        const statusSelect = savedEl('expenses-status');
+
+        if (appSelect) {
+            const current = opts.paymentApp !== undefined ? opts.paymentApp : appSelect.value;
+            const apps = core.PAYMENT_APPS.slice();
+            if (current && apps.indexOf(current) === -1) apps.push(current);
+            appSelect.innerHTML = '<option value="">' + escapeHtml(L('None', 'कोई नहीं')) + '</option>' +
+                apps.map((app) => '<option value="' + escapeHtml(app) + '">' +
+                    escapeHtml(expensesPaymentAppLabel(app)) + '</option>').join('');
+            appSelect.value = current && apps.indexOf(current) !== -1 ? current : '';
+        }
+
+        if (methodSelect) {
+            const current = opts.paymentMethod !== undefined ? opts.paymentMethod : methodSelect.value;
+            const methods = core.PAYMENT_METHODS.slice();
+            if (current && methods.indexOf(current) === -1) methods.push(current);
+            methodSelect.innerHTML = '<option value="">' + escapeHtml(L('None', 'कोई नहीं')) + '</option>' +
+                methods.map((method) => '<option value="' + escapeHtml(method) + '">' +
+                    escapeHtml(expensesPaymentMethodLabel(method)) + '</option>').join('');
+            methodSelect.value = current && methods.indexOf(current) !== -1 ? current : '';
+        }
+
+        if (statusSelect) {
+            const current = opts.status !== undefined ? opts.status : (statusSelect.value || 'completed');
+            const statuses = [
+                ['completed', L('Completed', 'पूरा')],
+                ['pending', L('Pending', 'बाकी')],
+                ['failed', L('Failed', 'असफल')],
+                ['cancelled', L('Cancelled', 'रद्द')],
+                ['partially_refunded', L('Partly refunded', 'आंशिक रिफंड')],
+                ['refunded', L('Refunded', 'रिफंड हुआ')],
+                ['needs_review', L('Needs review', 'समीक्षा बाकी')]
+            ];
+            if (current && !statuses.some((entry) => entry[0] === current)) {
+                statuses.push([current, current]);
+            }
+            statusSelect.innerHTML = statuses.map((entry) =>
+                '<option value="' + escapeHtml(entry[0]) + '">' + escapeHtml(entry[1]) + '</option>'
+            ).join('');
+            statusSelect.value = current || 'completed';
+        }
+    }
+
+    function expensesIsRefundType(type) {
+        return type === 'refund' || type === 'reversal';
+    }
+
+    function expensesRefundCandidateInfo(record) {
+        const core = expensesCore();
+        if (!core || !record) return null;
+        if (record.type !== 'expense' || record.deletedAt) return null;
+        if (core.SPEND_STATUSES.indexOf(record.status) === -1) return null;
+        const amount = Number(record.amountMinor) || 0;
+        if (amount <= 0) return null;
+        const remaining = core.refundRemainingMinor(record, expensesSheetRefundPool);
+        return { record: record, remainingMinor: remaining };
+    }
+
+    function expensesRefundCandidates() {
+        const selectedId = expensesSheetOriginal ? String(expensesSheetOriginal.id) : '';
+        const out = [];
+        for (let i = 0; i < expensesSheetRefundPool.length; i++) {
+            const record = expensesSheetRefundPool[i];
+            const info = expensesRefundCandidateInfo(record);
+            if (!info) continue;
+            if (info.remainingMinor <= 0 && String(record.id) !== selectedId) continue;
+            out.push(info);
+        }
+        out.sort((a, b) => {
+            if (a.record.date !== b.record.date) return String(b.record.date).localeCompare(String(a.record.date));
+            return String(b.record.id).localeCompare(String(a.record.id));
+        });
+        return out;
+    }
+
+    function expensesRefundOptionLabel(info) {
+        const core = expensesCore();
+        const record = info.record;
+        const cat = expensesTxCategoryFor(record);
+        const name = record.merchant || (cat ? core.categoryLabel(cat, uiLang)
+            : L('Expense', 'खर्च'));
+        return (record.date || '') + ' · ' + name + ' · ' +
+            core.formatAmountMinor(record.amountMinor) + ' · ' +
+            L('left', 'शेष') + ' ' + core.formatAmountMinor(info.remainingMinor);
+    }
+
+    function expensesRenderRefundOriginalOptions(selectedId) {
+        const select = savedEl('expenses-refund-original');
+        const core = expensesCore();
+        if (!select || !core) return;
+        if (!expensesSheetRefundCandidatesLoaded) {
+            select.innerHTML = '<option value="">' +
+                escapeHtml(L('Loading expenses…', 'खर्च लोड हो रहे हैं…')) + '</option>';
+            select.disabled = true;
+            return;
+        }
+        const chosen = String(selectedId || '');
+        const candidates = expensesRefundCandidates();
+        let html = '<option value="">' +
+            escapeHtml(L('Choose the original expense', 'मूल खर्च चुनें')) + '</option>';
+        let found = false;
+        candidates.forEach((info) => {
+            const id = String(info.record.id);
+            if (id === chosen) found = true;
+            html += '<option value="' + escapeHtml(id) + '"' +
+                (id === chosen ? ' selected' : '') + '>' +
+                escapeHtml(expensesRefundOptionLabel(info)) + '</option>';
+        });
+        if (chosen && !found && expensesSheetOriginal) {
+            const info = {
+                record: expensesSheetOriginal,
+                remainingMinor: core.refundRemainingMinor(expensesSheetOriginal, expensesSheetRefundPool)
+            };
+            html += '<option value="' + escapeHtml(String(info.record.id)) + '" selected>' +
+                escapeHtml(expensesRefundOptionLabel(info)) + '</option>';
+        }
+        select.innerHTML = html;
+        select.value = chosen;
+        select.disabled = expensesSheetMode === 'edit' || expensesSheetSaving;
+    }
+
+    async function expensesEnsureRefundCandidates() {
+        if (expensesSheetRefundCandidatesLoaded) {
+            expensesRenderRefundOriginalOptions(expensesSheetOriginal ? expensesSheetOriginal.id : '');
+            return true;
+        }
+        if (expensesSheetRefundLoading && expensesSheetRefundLoadPromise) {
+            return expensesSheetRefundLoadPromise;
+        }
+        if (!expenseStore) return false;
+        expensesSheetRefundLoading = true;
+        expensesSheetRefundLoadPromise = expenseStore.allTransactions().then((all) => {
+            if (Array.isArray(all)) expensesSheetRefundPool = all;
+            expensesSheetRefundCandidatesLoaded = true;
+        }).catch(() => {
+            expensesSheetRefundCandidatesLoaded = false;
+        }).then(() => {
+            expensesSheetRefundLoading = false;
+            expensesSheetRefundLoadPromise = null;
+            if (expensesSheetOpen && expensesSheetType === 'refund') {
+                expensesRenderRefundOriginalOptions(expensesSheetOriginal ? expensesSheetOriginal.id : '');
+                expensesRenderRefundNote();
+            }
+            return expensesSheetRefundCandidatesLoaded;
+        });
+        return expensesSheetRefundLoadPromise;
+    }
+
+    function expensesRenderRefundNote() {
+        const core = expensesCore();
+        const note = savedEl('expenses-refund-note');
+        if (!note || !core) return;
+        const original = expensesSheetOriginal;
+        if (!original) {
+            note.textContent = L(
+                'A refund lowers the original category\'s spending in the refund month. It is not income.',
+                'रिफंड वाले महीने में मूल श्रेणी का खर्च घटता है। यह आय नहीं है।'
+            );
+            return;
+        }
+        const editingId = expensesSheetMode === 'edit' && expensesSheetRecord
+            ? expensesSheetRecord.id : '';
+        if (editingId) {
+            const refundedAll = core.refundedMinorFor(original.id, expensesSheetRefundPool);
+            const available = core.refundRemainingMinor(original, expensesSheetRefundPool, {
+                excludeId: editingId
+            });
+            note.textContent = L(
+                'Original ' + core.formatAmountMinor(original.amountMinor) +
+                ' · refunded ' + core.formatAmountMinor(refundedAll) +
+                ' · this refund can be up to ' + core.formatAmountMinor(available),
+                'मूल ' + core.formatAmountMinor(original.amountMinor) +
+                ' · रिफंड हो चुका ' + core.formatAmountMinor(refundedAll) +
+                ' · यह रिफंड अधिकतम ' + core.formatAmountMinor(available) + ' तक'
+            );
+            return;
+        }
+        const refunded = core.refundedMinorFor(original.id, expensesSheetRefundPool, {
+            excludeId: editingId
+        });
+        const remaining = Math.max(0, (Number(original.amountMinor) || 0) - refunded);
+        note.textContent = L(
+            'Original ' + core.formatAmountMinor(original.amountMinor) +
+            ' · already refunded ' + core.formatAmountMinor(refunded) +
+            ' · left ' + core.formatAmountMinor(remaining),
+            'मूल ' + core.formatAmountMinor(original.amountMinor) +
+            ' · अब तक रिफंड ' + core.formatAmountMinor(refunded) +
+            ' · शेष ' + core.formatAmountMinor(remaining)
+        );
+    }
+
+    function expensesApplyRefundOriginal(original) {
+        const core = expensesCore();
+        if (!core || !original) return;
+        expensesSheetOriginal = original;
+        if (expensesSheetMode !== 'edit') {
+            const remaining = core.refundRemainingMinor(original, expensesSheetRefundPool);
+            const amount = savedEl('expenses-amount');
+            if (amount) amount.value = core.minorToDecimalString(remaining);
+            renderExpensesCategoryOptions(original.categoryId || '');
+            renderExpensesAccountOptions('expenses-account', original.accountId || '');
+            const merchant = savedEl('expenses-merchant');
+            if (merchant) merchant.value = original.merchant || '';
+            fillExpensesStaticSelects({
+                status: 'completed',
+                paymentApp: original.paymentApp || '',
+                paymentMethod: original.paymentMethod || ''
+            });
+            const date = savedEl('expenses-date');
+            if (date && !date.value) date.value = core.todayIso();
+        }
+        expensesRenderRefundNote();
+    }
+
+    async function expensesSelectRefundOriginal(id) {
+        const core = expensesCore();
+        if (!core) return;
+        const recordId = String(id || '');
+        if (!recordId) {
+            expensesSheetOriginal = null;
+            expensesRenderRefundNote();
+            return;
+        }
+        let original = null;
+        for (let i = 0; i < expensesSheetRefundPool.length; i++) {
+            if (String(expensesSheetRefundPool[i].id) === recordId) {
+                original = expensesSheetRefundPool[i];
+                break;
+            }
+        }
+        if (!original && expenseStore) {
+            try { original = await expenseStore.getTransaction(recordId); } catch (e) {}
+        }
+        if (!original || original.type !== 'expense' || original.deletedAt) {
+            expensesSheetOriginal = null;
+            expensesRenderRefundNote();
+            showAppToast(L('That expense is not available for a refund.',
+                'उस खर्च का रिफंड नहीं किया जा सकता।'));
+            return;
+        }
+        expensesApplyRefundOriginal(original);
+    }
+
+    function expensesSplitRows() {
+        const wrap = savedEl('expenses-split-people');
+        if (!wrap) return [];
+        return Array.prototype.slice.call(wrap.querySelectorAll('.expenses-split-person'));
+    }
+
+    function expensesSplitParticipantsFromDom() {
+        return expensesSplitRows().map((row) => {
+            const name = row.querySelector('[data-split-name]');
+            const value = row.querySelector('[data-split-value]');
+            return {
+                name: name ? name.value : '',
+                value: value ? value.value : ''
+            };
+        });
+    }
+
+    function expensesSplitMode() {
+        const select = savedEl('expenses-split-mode');
+        return select ? select.value : 'equal';
+    }
+
+    function expensesSplitInputPlaceholder(mode) {
+        if (mode === 'percentage') return L('Percent %', 'प्रतिशत %');
+        return L('Amount ₹', 'रकम ₹');
+    }
+
+    function expensesRenderSplitPeople(participants, mode) {
+        const wrap = savedEl('expenses-split-people');
+        if (!wrap) return;
+        const list = Array.isArray(participants) && participants.length
+            ? participants
+            : [{ name: '', value: '' }, { name: '', value: '' }];
+        wrap.innerHTML = list.map((participant, index) => {
+            const middle = mode === 'equal'
+                ? '<span class="expenses-split-suffix">' + escapeHtml(L('Auto', 'अपने आप')) + '</span>'
+                : '<input type="text" inputmode="decimal" data-split-value autocomplete="off" value="' +
+                    escapeHtml(participant.value == null ? '' : String(participant.value)) + '" placeholder="' +
+                    escapeHtml(expensesSplitInputPlaceholder(mode)) + '" aria-label="' +
+                    escapeHtml(L('Share', 'हिस्सा') + ' ' + (index + 1)) + '">';
+            return '<div class="expenses-split-person" data-split-row="' + index + '">' +
+                '<input type="text" data-split-name autocomplete="off" maxlength="40" value="' +
+                escapeHtml(participant.name || '') + '" placeholder="' +
+                escapeHtml(L('Name', 'नाम')) + '" aria-label="' +
+                escapeHtml(L('Person', 'व्यक्ति') + ' ' + (index + 1)) + '">' +
+                middle +
+                '<button type="button" class="expenses-split-remove" data-split-remove aria-label="' +
+                escapeHtml(L('Remove person', 'व्यक्ति हटाएं')) + '">' +
+                '<i class="bi bi-x-lg" aria-hidden="true"></i></button>' +
+                '</div>';
+        }).join('');
+        expensesUpdateSplitSummary();
+    }
+
+    function expensesRefundErrorCopy(code) {
+        if (code === 'REFUND_ORIGINAL_REQUIRED' || code === 'REFUND_ORIGINAL_DELETED' ||
+            code === 'REFUND_ORIGINAL_STATUS' || code === 'REFUND_ORIGINAL_TYPE') {
+            return L('Choose a completed original expense.', 'पूरा हुआ मूल खर्च चुनें।');
+        }
+        if (code === 'REFUND_ALREADY_FULL') {
+            return L('This expense is already fully refunded.', 'इस खर्च का पूरा रिफंड हो चुका है।');
+        }
+        if (code === 'REFUND_TOO_LARGE') {
+            return L('The refund is more than the amount left.', 'रिफंड बची हुई रकम से ज़्यादा है।');
+        }
+        if (code === 'REFUND_AMOUNT_REQUIRED' || code === 'AMOUNT_TOO_LARGE') {
+            return L('Enter a valid refund amount.', 'सही रिफंड रकम डालें।');
+        }
+        return L('Check the refund details and try again.', 'रिफंड की जानकारी जांचें और फिर कोशिश करें।');
+    }
+
+    function expensesSplitErrorCopy(code) {
+        if (code === 'SPLIT_NAME_REQUIRED') {
+            return L('Add a name for each person.', 'हर व्यक्ति का नाम डालें।');
+        }
+        if (code === 'SPLIT_SUM_MISMATCH') {
+            return L('Shares must add up to the expense amount.', 'हिस्सों का जोड़ खर्च की रकम के बराबर होना चाहिए।');
+        }
+        if (code === 'SPLIT_PERCENT_SUM') {
+            return L('Percentages must add up to 100%.', 'प्रतिशत का जोड़ 100% होना चाहिए।');
+        }
+        if (code === 'SPLIT_PERCENT_INVALID' || code === 'SPLIT_SHARE_INVALID') {
+            return L('Enter a valid share for each person.', 'हर व्यक्ति का सही हिस्सा डालें।');
+        }
+        if (code === 'SPLIT_PARTICIPANTS_INVALID' || code === 'SPLIT_TOO_MANY') {
+            return L('Add at least two and at most 20 people.', 'कम से कम दो और ज़्यादा से ज़्यादा 20 लोग जोड़ें।');
+        }
+        return L('Check the split details and try again.', 'बंटवारे की जानकारी जांचें और फिर कोशिश करें।');
+    }
+
+    function expensesUpdateSplitSummary() {
+        const core = expensesCore();
+        const summary = savedEl('expenses-split-summary');
+        if (!core || !summary) return;
+        const rows = expensesSplitParticipantsFromDom();
+        if (!rows.length) {
+            summary.textContent = '';
+            return;
+        }
+        const total = core.parseAmountToMinor(String(savedEl('expenses-amount')?.value || ''));
+        if (!total) {
+            summary.textContent = L('Enter the expense amount to see shares.',
+                'हिस्से देखने के लिए खर्च की रकम डालें।');
+            return;
+        }
+        const mode = expensesSplitMode();
+        let result;
+        if (mode === 'equal') {
+            result = core.splitEvenShares(total, rows.length);
+        } else if (mode === 'percentage') {
+            result = core.splitPercentageShares(total, rows.map((row) => {
+                const n = Number(String(row.value).trim());
+                return isFinite(n) ? n : NaN;
+            }));
+        } else {
+            result = core.splitCustomShares(total, rows.map((row) => {
+                const raw = String(row.value).trim();
+                if (!raw) return null;
+                if (/^0(\.0{0,2})?$/.test(raw)) return 0;
+                return core.parseAmountToMinor(raw);
+            }));
+        }
+        if (!result.ok) {
+            summary.textContent = expensesSplitErrorCopy(result.errors[0] && result.errors[0].code);
+            return;
+        }
+        if (mode === 'equal') {
+            let text = L('Shares: ', 'हिस्से: ') + result.shares.map((share) =>
+                core.formatAmountMinor(share)).join(' · ');
+            if (result.remainderMinor > 0) {
+                text += ' · ' + L('extra 1 paise goes to the first people',
+                    'अतिरिक्त 1 पैसा पहले वालों को');
+            }
+            summary.textContent = text;
+        } else {
+            summary.textContent = L('Shares add up to the expense amount.',
+                'हिस्सों का जोड़ खर्च की रकम के बराबर है।');
+        }
+    }
+
+    function expensesPopulateSplit(split) {
+        const core = expensesCore();
+        const panel = savedEl('expenses-split-panel');
+        const toggle = savedEl('expenses-split-toggle');
+        const modeSelect = savedEl('expenses-split-mode');
+        expensesSheetSplit = split && split.participants ? split : null;
+        if (!panel || !toggle) return;
+        if (!expensesSheetSplit) {
+            panel.hidden = true;
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.textContent = L('Split this expense', 'इस खर्च को बांटें');
+            if (modeSelect) modeSelect.value = 'equal';
+            expensesRenderSplitPeople([], 'equal');
+            const summary = savedEl('expenses-split-summary');
+            if (summary) summary.textContent = '';
+            return;
+        }
+        panel.hidden = false;
+        toggle.setAttribute('aria-expanded', 'true');
+        toggle.textContent = L('Split into ' + split.participants.length + ' parts',
+            split.participants.length + ' हिस्सों में बांटा');
+        if (modeSelect) modeSelect.value = split.mode;
+        const participants = split.participants.map((person) => ({
+            name: person.name || '',
+            value: split.mode === 'custom'
+                ? (core ? core.minorToDecimalString(person.amountMinor) : '')
+                : split.mode === 'percentage'
+                    ? String(Math.round((Number(person.percentBasis) || 0)) / 100)
+                    : ''
+        }));
+        expensesRenderSplitPeople(participants, split.mode);
+    }
+
+    function expensesClearSplit() {
+        expensesPopulateSplit(null);
+    }
+
+    function expensesToggleSplitPanel() {
+        const panel = savedEl('expenses-split-panel');
+        const toggle = savedEl('expenses-split-toggle');
+        if (!panel || !toggle) return;
+        if (panel.hidden) {
+            panel.hidden = false;
+            toggle.setAttribute('aria-expanded', 'true');
+            if (!expensesSplitRows().length) {
+                expensesRenderSplitPeople([], expensesSplitMode());
+            }
+            expensesUpdateSplitSummary();
+        } else {
+            panel.hidden = true;
+            toggle.setAttribute('aria-expanded', 'false');
+        }
+    }
+
+    function expensesAddSplitPerson() {
+        const rows = expensesSplitParticipantsFromDom();
+        if (rows.length >= 20) {
+            showAppToast(L('At most 20 people can share one expense.',
+                'एक खर्च में ज़्यादा से ज़्यादा 20 लोग हो सकते हैं।'));
+            return;
+        }
+        const mode = expensesSplitMode();
+        rows.push({ name: '', value: '' });
+        expensesRenderSplitPeople(rows, mode);
+        const all = expensesSplitRows();
+        const last = all[all.length - 1];
+        const input = last ? last.querySelector('[data-split-name]') : null;
+        if (input) input.focus();
+    }
+
+    function expensesRemoveSplitPerson(button) {
+        const row = button ? button.closest('.expenses-split-person') : null;
+        if (!row) return;
+        const rows = expensesSplitParticipantsFromDom();
+        if (rows.length <= 2) {
+            showAppToast(L('A split needs at least two people.',
+                'बंटवारे में कम से कम दो लोग चाहिए।'));
+            return;
+        }
+        row.parentNode.removeChild(row);
+        const next = expensesSplitParticipantsFromDom();
+        expensesRenderSplitPeople(next, expensesSplitMode());
+    }
+
+    function expensesChangeSplitMode() {
+        const core = expensesCore();
+        const mode = expensesSplitMode();
+        const rows = expensesSplitParticipantsFromDom();
+        const total = core ? core.parseAmountToMinor(String(savedEl('expenses-amount')?.value || '')) : null;
+        let prefilled = rows.map((row) => ({ name: row.name, value: '' }));
+        if (core && total && rows.length >= 2) {
+            const even = core.splitEvenShares(total, rows.length);
+            if (even.ok && mode === 'custom') {
+                prefilled = rows.map((row, index) => ({
+                    name: row.name,
+                    value: core.minorToDecimalString(even.shares[index])
+                }));
+            } else if (even.ok && mode === 'percentage') {
+                const base = Math.floor(10000 / rows.length);
+                const extra = 10000 - base * rows.length;
+                prefilled = rows.map((row, index) => ({
+                    name: row.name,
+                    value: String((base + (index < extra ? 1 : 0)) / 100)
+                }));
+            }
+        }
+        expensesRenderSplitPeople(prefilled, mode);
+        const toggle = savedEl('expenses-split-toggle');
+        const count = prefilled.length;
+        if (toggle) {
+            toggle.textContent = L('Split into ' + count + ' parts', count + ' हिस्सों में बांटा');
+        }
+    }
+
+    function expensesSplitHasInput(rows) {
+        return rows.some((row) => String(row.name || '').trim() ||
+            String(row.value || '').trim());
+    }
+
+    function readExpensesSplit(totalMinor) {
+        const core = expensesCore();
+        const rows = expensesSplitParticipantsFromDom();
+        if (!core || !rows.length) return { ok: true, split: null };
+        const panel = savedEl('expenses-split-panel');
+        if (panel && panel.hidden && !expensesSheetSplit && !expensesSplitHasInput(rows)) {
+            return { ok: true, split: null };
+        }
+        const mode = expensesSplitMode();
+        const participants = [];
+        let errorCode = '';
+        rows.forEach((row) => {
+            if (errorCode) return;
+            const name = String(row.name || '').trim();
+            if (!name) {
+                errorCode = 'SPLIT_NAME_REQUIRED';
+                return;
+            }
+            if (mode === 'equal') {
+                participants.push({ name: name });
+                return;
+            }
+            const raw = String(row.value || '').trim();
+            if (!raw) {
+                errorCode = mode === 'percentage' ? 'SPLIT_PERCENT_INVALID' : 'SPLIT_SHARE_INVALID';
+                return;
+            }
+            if (mode === 'percentage') {
+                const n = Number(raw);
+                if (!isFinite(n) || n < 0 || n > 100) {
+                    errorCode = 'SPLIT_PERCENT_INVALID';
+                    return;
+                }
+                participants.push({ name: name, percent: n });
+                return;
+            }
+            const minor = /^0(\.0{0,2})?$/.test(raw) ? 0 : core.parseAmountToMinor(raw);
+            if (minor == null) {
+                errorCode = 'SPLIT_SHARE_INVALID';
+                return;
+            }
+            participants.push({ name: name, amountMinor: minor });
+        });
+        if (errorCode) {
+            return { ok: false, code: errorCode, split: null };
+        }
+        const split = core.normalizeSplit({ mode: mode, participants: participants }, totalMinor, 'expense');
+        const check = core.validateSplit(split, totalMinor);
+        if (!check.ok) {
+            return {
+                ok: false,
+                code: check.errors[0] ? check.errors[0].code : '',
+                split: null
+            };
+        }
+        return { ok: true, split: split };
+    }
+
+    function syncExpensesSheetType() {
+        const isTransfer = expensesSheetType === 'transfer';
+        const isRefund = expensesSheetType === 'refund';
+        const buttons = document.querySelectorAll('.expenses-seg-btn[data-expenses-type]');
+        buttons.forEach((btn) => {
+            const view = btn.getAttribute('data-expenses-type');
+            const on = view === expensesSheetType;
+            const copy = view === 'income' ? L('Income', 'आय')
+                : view === 'transfer' ? L('Transfer', 'स्थानांतरण')
+                    : view === 'refund' ? L('Refund', 'रिफंड')
+                        : L('Expense', 'खर्च');
+            btn.textContent = copy;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            const recordType = expensesSheetRecord ? expensesSheetRecord.type : '';
+            const refundRecord = expensesIsRefundType(recordType);
+            const locked = expensesSheetMode === 'edit' && (
+                (recordType === 'transfer' && view !== 'transfer') ||
+                (recordType !== 'transfer' && view === 'transfer') ||
+                (refundRecord && view !== 'refund') ||
+                (!refundRecord && view === 'refund')
+            );
+            btn.disabled = !!locked || expensesSheetSaving;
+            btn.title = locked
+                ? L('Type cannot be changed for this record', 'इस रिकॉर्ड का प्रकार नहीं बदला जा सकता')
+                : '';
+        });
+
+        savedEl('expenses-category-field')?.classList.toggle('hidden', isTransfer || isRefund);
+        savedEl('expenses-transfer-account-field')?.classList.toggle('hidden', !isTransfer);
+        savedEl('expenses-transfer-note')?.classList.toggle('hidden', !isTransfer);
+        savedEl('expenses-refund-field')?.classList.toggle('hidden', !isRefund);
+        savedEl('expenses-split-field')?.classList.toggle('hidden', isTransfer || isRefund ||
+            expensesSheetType === 'income');
+        const accountLabel = savedEl('expenses-account-label');
+        if (accountLabel) {
+            setExpensesLabel('expenses-account-label',
+                isTransfer ? L('From account', 'किस खाते से') : L('Account', 'खाता'));
+        }
+        const title = savedEl('expenses-sheet-title');
+        if (title) title.textContent = expensesSheetHeading();
+        const save = savedEl('expenses-sheet-save');
+        if (save) {
+            save.textContent = expensesSheetSaveLabel();
+            save.disabled = expensesSheetSaving;
+        }
+        const deleteBtn = savedEl('expenses-sheet-delete');
+        if (deleteBtn) {
+            deleteBtn.classList.toggle('hidden', expensesSheetMode !== 'edit');
+            deleteBtn.disabled = expensesSheetSaving;
+        }
+        const kind = savedEl('expenses-refund-kind');
+        if (kind) {
+            kind.value = expensesSheetType === 'refund'
+                ? (expensesIsRefundType(expensesSheetRecord && expensesSheetRecord.type)
+                    ? expensesSheetRecord.type : (kind.value || 'refund'))
+                : 'refund';
+            kind.disabled = expensesSheetSaving || (expensesSheetMode === 'edit' &&
+                expensesSheetType === 'refund');
+        }
+
+        if (!isTransfer && !isRefund) {
+            renderExpensesCategoryOptions(savedEl('expenses-category')?.value || '');
+        } else if (isTransfer) {
+            renderExpensesAccountOptions('expenses-account', savedEl('expenses-account')?.value || '');
+            renderExpensesAccountOptions('expenses-transfer-account',
+                savedEl('expenses-transfer-account')?.value || '');
+            ensureExpensesTransferAccountsDiffer();
+        }
+        if (isRefund) {
+            expensesRenderRefundOriginalOptions(expensesSheetOriginal ? expensesSheetOriginal.id : '');
+            expensesRenderRefundNote();
+            expensesEnsureRefundCandidates();
+        }
+    }
+
+    function refreshExpensesSheetCopy() {
+        if (!expensesSheetOpen) return;
+        setExpensesLabel('expenses-amount-label', L('Amount', 'रकम'));
+        setExpensesLabel('expenses-category-label', L('Category', 'श्रेणी'));
+        setExpensesLabel('expenses-transfer-account-label', L('To account', 'किस खाते में'));
+        setExpensesLabel('expenses-date-label', L('Date', 'तारीख'));
+        setExpensesLabel('expenses-time-label', L('Time', 'समय'));
+        setExpensesLabel('expenses-merchant-label', L('Merchant / person', 'दुकानदार / व्यक्ति'));
+        setExpensesLabel('expenses-payment-app-label', L('Payment app', 'पेमेंट ऐप'));
+        setExpensesLabel('expenses-payment-method-label', L('Payment method', 'भुगतान तरीका'));
+        setExpensesLabel('expenses-status-label', L('Status', 'स्थिति'));
+        setExpensesLabel('expenses-reference-label', L('Reference / UTR', 'रेफरेंस / UTR'));
+        setExpensesLabel('expenses-notes-label', L('Notes', 'नोट्स'));
+        setExpensesLabel('expenses-tags-label', L('Tags', 'टैग'));
+        setExpensesLabel('expenses-receipt-label', L('Receipt', 'रसीद'));
+        setExpensesLabel('expenses-refund-original-label', L('Original expense', 'मूल खर्च'));
+        setExpensesLabel('expenses-refund-kind-label', L('Kind', 'प्रकार'));
+        setExpensesLabel('expenses-split-label', L('Split', 'बंटवारा'));
+        setExpensesLabel('expenses-split-mode-label', L('Split mode', 'बंटवारे का तरीका'));
+        const splitMode = savedEl('expenses-split-mode');
+        if (splitMode) {
+            const copy = {
+                equal: L('Equal', 'बराबर'),
+                custom: L('Custom amounts', 'अपनी रकम'),
+                percentage: L('Percentage', 'प्रतिशत')
+            };
+            Array.prototype.forEach.call(splitMode.options, (option) => {
+                if (copy[option.value]) option.textContent = copy[option.value];
+            });
+        }
+        const refundKind = savedEl('expenses-refund-kind');
+        if (refundKind) {
+            const copy = { refund: L('Refund', 'रिफंड'), reversal: L('Reversal', 'उलटा') };
+            Array.prototype.forEach.call(refundKind.options, (option) => {
+                if (copy[option.value]) option.textContent = copy[option.value];
+            });
+        }
+        const splitToggle = savedEl('expenses-split-toggle');
+        if (splitToggle && !expensesSheetSplit) {
+            splitToggle.textContent = L('Split this expense', 'इस खर्च को बांटें');
+        }
+        const splitAdd = savedEl('expenses-split-add');
+        if (splitAdd) splitAdd.textContent = L('+ Add person', '+ व्यक्ति जोड़ें');
+        const splitClear = savedEl('expenses-split-clear');
+        if (splitClear) splitClear.textContent = L('Remove split', 'बंटवारा हटाएं');
+
+        const merchant = savedEl('expenses-merchant');
+        if (merchant) merchant.placeholder = L('e.g., Sharma Store', 'जैसे, शर्मा स्टोर');
+        const reference = savedEl('expenses-reference');
+        if (reference) reference.placeholder = L('UTR or reference', 'UTR या रेफरेंस');
+        const notes = savedEl('expenses-notes');
+        if (notes) notes.placeholder = L('Optional note', 'वैकल्पिक नोट');
+        const tags = savedEl('expenses-tags');
+        if (tags) tags.placeholder = L('comma separated, e.g. work, family', 'कॉमा से अलग, जैसे work, family');
+
+        const transferNote = savedEl('expenses-transfer-note');
+        if (transferNote) {
+            transferNote.textContent = L(
+                'Transfers move money between your accounts and are not counted as spending.',
+                'ट्रांसफर खातों के बीच पैसा भेजता है और खर्च में नहीं गिना जाता।'
+            );
+        }
+
+        fillExpensesStaticSelects({
+            status: savedEl('expenses-status')?.value || 'completed',
+            paymentApp: savedEl('expenses-payment-app')?.value || '',
+            paymentMethod: savedEl('expenses-payment-method')?.value || ''
+        });
+        syncExpensesSheetType();
+    }
+
+    function populateExpensesSheet(record) {
+        const core = expensesCore();
+        if (!core || !expensesCatalog) return;
+        const isTransfer = expensesSheetType === 'transfer';
+        const accounts = (expensesCatalog.accounts || []).filter((account) => !account.isArchived);
+
+        let accountId = record ? record.accountId : '';
+        if (!accountId) {
+            const preferred = accounts.filter((account) =>
+                account.id === expensesDefaultAccountId)[0];
+            const cash = accounts.filter((account) => account.id === 'acc_cash' ||
+                account.accountType === 'cash')[0];
+            accountId = preferred ? preferred.id
+                : (cash ? cash.id : (accounts[0] ? accounts[0].id : 'acc_cash'));
+        }
+        let toId = '';
+        if (isTransfer) {
+            if (record) {
+                const legs = expensesSheetTransferLegs.length ? expensesSheetTransferLegs : [record];
+                const outLeg = legs.filter((leg) => leg.transferDirection === 'out')[0];
+                const inLeg = legs.filter((leg) => leg.transferDirection === 'in')[0];
+                if (outLeg) {
+                    accountId = outLeg.accountId;
+                    toId = outLeg.transferAccountId || '';
+                } else if (inLeg) {
+                    accountId = inLeg.transferAccountId || '';
+                    toId = inLeg.accountId || '';
+                } else {
+                    toId = record.transferAccountId || '';
+                }
+            }
+            if (!toId || toId === accountId) {
+                const other = accounts.filter((account) => account.id !== accountId)[0];
+                toId = other ? other.id : (toId || '');
+            }
+        }
+
+        const amount = savedEl('expenses-amount');
+        if (amount) amount.value = record ? core.minorToDecimalString(record.amountMinor) : '';
+        renderExpensesCategoryOptions(record && record.categoryId ? record.categoryId : '');
+        renderExpensesAccountOptions('expenses-account', accountId);
+        renderExpensesAccountOptions('expenses-transfer-account', toId);
+
+        const date = savedEl('expenses-date');
+        if (date) date.value = record && record.date ? record.date : core.todayIso();
+        const time = savedEl('expenses-time');
+        if (time) time.value = record && record.time ? record.time : '';
+        const merchant = savedEl('expenses-merchant');
+        if (merchant) merchant.value = record ? record.merchant || '' : '';
+
+        fillExpensesStaticSelects({
+            status: record ? record.status : 'completed',
+            paymentApp: record ? record.paymentApp || '' : '',
+            paymentMethod: record ? record.paymentMethod || '' : ''
+        });
+
+        const reference = savedEl('expenses-reference');
+        if (reference) reference.value = record ? record.reference || '' : '';
+        const notes = savedEl('expenses-notes');
+        if (notes) notes.value = record ? record.notes || '' : '';
+        const tags = savedEl('expenses-tags');
+        if (tags) tags.value = record && Array.isArray(record.tags) ? record.tags.join(', ') : '';
+        const refundKind = savedEl('expenses-refund-kind');
+        if (refundKind) refundKind.value = record && expensesIsRefundType(record.type)
+            ? record.type : 'refund';
+        expensesPopulateSplit(record && record.type === 'expense' ? record.split : null);
+        savedEl('expenses-receipt-field')?.classList.add('hidden');
+
+        clearExpensesSheetErrors();
+        syncExpensesSheetType();
+    }
+
+    async function openExpensesSheet(mode, record, options) {
+        bindExpensesSheetEvents();
+        const core = expensesCore();
+        if (!core) {
+            showAppToast(L('Expense tracker is not available', 'खर्च ट्रैकर उपलब्ध नहीं है'));
+            return;
+        }
+        if (!expenseStore || !expensesReady || expensesErrorCode) {
+            showAppToast(L('Expenses are still loading. Try again in a moment.',
+                'खर्च अभी लोड हो रहा है। थोड़ी देर में फिर कोशिश करें।'));
+            return;
+        }
+        if (expensesLocked || expenseStore.isLocked()) {
+            showAppToast(L('Saved data is locked — start fresh first',
+                'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
+            return;
+        }
+
+        const isEdit = mode === 'edit' && !!record;
+        const prefill = !isEdit && options && options.prefill ? options.prefill : null;
+        expensesSheetMode = isEdit ? 'edit' : 'new';
+        expensesSheetRecord = isEdit ? record : null;
+        expensesSheetOriginal = null;
+        expensesSheetRefundPool = [];
+        expensesSheetRefundCandidatesLoaded = false;
+        expensesSheetRefundLoading = false;
+        expensesSheetRefundLoadPromise = null;
+        expensesSheetType = isEdit
+            ? (expensesIsRefundType(record.type) ? 'refund' : record.type)
+            : ((options && options.type) || 'expense');
+        expensesSheetRecurringRuleId = !isEdit && options && options.recurringRuleId
+            ? String(options.recurringRuleId)
+            : '';
+        expensesSheetSaving = false;
+        expensesSheetMonth = isEdit ? core.monthKey(record.date) : '';
+        expensesSheetTransferLegs = isEdit ? [record] : [];
+
+        let catalog;
+        try {
+            catalog = await expenseStore.getCatalog();
+        } catch (error) {
+            expensesHandleError(error);
+            showAppToast(L('Could not open the expense form. Try again.',
+                'खर्च फॉर्म नहीं खुल सका। फिर कोशिश करें।'));
+            return;
+        }
+        expensesCatalog = catalog;
+
+        if (isEdit && record.type === 'transfer' && record.transferGroupId) {
+            try {
+                const list = await expenseStore.loadMonth(expensesSheetMonth);
+                const legs = list.filter((item) => item && item.type === 'transfer' &&
+                    item.transferGroupId === record.transferGroupId && !item.deletedAt);
+                if (legs.length) expensesSheetTransferLegs = legs;
+            } catch (error) {
+                // Keep the edited leg; saving still works without the pair.
+            }
+        }
+        if (isEdit && expensesIsRefundType(record.type) && record.originalTransactionId) {
+            try {
+                expensesSheetOriginal = await expenseStore.getTransaction(record.originalTransactionId);
+            } catch (error) {
+                expensesSheetOriginal = null;
+            }
+        }
+
+        populateExpensesSheet(isEdit ? record : prefill);
+        expensesSheetAttachmentId = isEdit && record ? (record.attachmentId || null) : null;
+        expensesSheetAttachmentOriginalId = expensesSheetAttachmentId;
+        expensesSheetAttachmentNew = false;
+        expensesSheetAttachmentBusy = false;
+        expensesSheetRenderReceipt();
+        expensesSheetAlert('');
+        expensesSheetOpen = true;
+        refreshExpensesSheetCopy();
+        const overlay = savedEl('expenses-sheet-overlay');
+        if (!overlay) return;
+        expensesCaptureDialogFocus('expenses-sheet-overlay');
+        overlay.classList.remove('hidden');
+        syncSavedBodyLock();
+        setTimeout(() => {
+            if (!expensesSheetOpen) return;
+            if (expensesSheetType === 'refund' && !expensesSheetOriginal) {
+                const originalSelect = savedEl('expenses-refund-original');
+                if (originalSelect && !originalSelect.disabled) {
+                    originalSelect.focus();
+                    return;
+                }
+            }
+            const amount = savedEl('expenses-amount');
+            if (amount) amount.focus();
+        }, 250);
+    }
+
+    function closeExpensesSheet(force) {
+        if (expensesSheetSaving && !force) return;
+        const overlay = savedEl('expenses-sheet-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) {
+            expensesSheetOpen = false;
+            return;
+        }
+        closeExpensesSheetReceiptZoom();
+        if (!force) expensesSheetCleanupNewAttachment();
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#expenses-sheet-overlay')) active.blur();
+        overlay.classList.add('hidden');
+        expensesSheetOpen = false;
+        expensesSheetRecord = null;
+        expensesSheetTransferLegs = [];
+        expensesSheetOriginal = null;
+        expensesSheetRefundPool = [];
+        expensesSheetRefundCandidatesLoaded = false;
+        expensesSheetRefundLoading = false;
+        expensesSheetRefundLoadPromise = null;
+        expensesSheetSplit = null;
+        expensesSheetMonth = '';
+        expensesSheetRecurringRuleId = '';
+        expensesSheetSaving = false;
+        expensesSheetAttachmentId = null;
+        expensesSheetAttachmentOriginalId = null;
+        expensesSheetAttachmentNew = false;
+        expensesSheetAttachmentBusy = false;
+        expensesSheetAlert('');
+        clearExpensesSheetErrors();
+        syncSavedBodyLock();
+        expensesRestoreDialogFocus('expenses-sheet-overlay', 'expenses-add');
+    }
+
+    function expensesSheetRenderReceipt() {
+        const field = savedEl('expenses-receipt-field');
+        if (!field) return;
+        const plugin = expensesOcrPlugin();
+        const preview = savedEl('expenses-receipt-preview');
+        const attach = savedEl('expenses-receipt-attach');
+        const remove = savedEl('expenses-receipt-remove');
+        const label = savedEl('expenses-receipt-label');
+
+        field.classList.toggle('hidden', !plugin);
+        if (!plugin) return;
+        if (label) label.textContent = L('Receipt', 'रसीद');
+        if (attach) {
+            attach.textContent = L('Attach image', 'तस्वीर जोड़ें');
+            attach.classList.toggle('hidden', expensesSheetAttachmentBusy);
+            attach.disabled = expensesSheetAttachmentBusy;
+        }
+        if (remove) {
+            remove.textContent = L('Remove', 'हटाएं');
+            remove.classList.toggle('hidden', !expensesSheetAttachmentId ||
+                expensesSheetAttachmentBusy);
+        }
+        if (!preview) return;
+        const attachmentId = expensesSheetAttachmentId;
+        const previewBtn = savedEl('expenses-receipt-preview-btn');
+        if (!attachmentId) {
+            preview.removeAttribute('src');
+            preview.classList.add('hidden');
+            if (previewBtn) previewBtn.classList.add('hidden');
+            return;
+        }
+        plugin.getAttachmentPreview({ attachmentId: attachmentId, maxEdge: 720 }).then((result) => {
+            if (!result || !result.previewDataUrl) return;
+            if (expensesSheetAttachmentId !== attachmentId) return;
+            preview.src = result.previewDataUrl;
+            preview.classList.remove('hidden');
+            if (previewBtn) previewBtn.classList.remove('hidden');
+        }, () => {
+            if (expensesSheetAttachmentId !== attachmentId) return;
+            preview.removeAttribute('src');
+            preview.classList.add('hidden');
+            if (previewBtn) previewBtn.classList.add('hidden');
+        });
+    }
+
+    async function expensesSheetOpenReceiptZoom() {
+        const attachmentId = expensesSheetAttachmentId;
+        const zoom = savedEl('expenses-sheet-receipt-zoom');
+        const img = savedEl('expenses-sheet-receipt-zoom-img');
+        if (!attachmentId || !zoom || !img) return;
+        const plugin = expensesOcrPlugin();
+        let source = savedEl('expenses-receipt-preview')?.src || '';
+        if (plugin && plugin.getAttachmentPreview) {
+            try {
+                const larger = await plugin.getAttachmentPreview({
+                    attachmentId: attachmentId,
+                    maxEdge: 1600
+                });
+                if (larger && larger.previewDataUrl) source = larger.previewDataUrl;
+            } catch (e) {
+                // Keep the bundled 720 px preview; the receipt is still readable.
+            }
+        }
+        if (expensesSheetAttachmentId !== attachmentId) return;
+        img.src = source;
+        zoom.classList.remove('hidden');
+        syncSavedBodyLock();
+        setTimeout(() => {
+            if (!zoom.classList.contains('hidden')) {
+                savedEl('expenses-sheet-receipt-zoom-close')?.focus();
+            }
+        }, 0);
+    }
+
+    function closeExpensesSheetReceiptZoom() {
+        const zoom = savedEl('expenses-sheet-receipt-zoom');
+        if (!zoom || zoom.classList.contains('hidden')) return;
+        zoom.classList.add('hidden');
+        savedEl('expenses-sheet-receipt-zoom-img')?.removeAttribute('src');
+        syncSavedBodyLock();
+        savedEl('expenses-receipt-preview-btn')?.focus();
+    }
+
+    function expensesSheetCleanupNewAttachment() {
+        if (!expensesSheetAttachmentNew || !expensesSheetAttachmentId) return;
+        if (expensesSheetAttachmentId === expensesSheetAttachmentOriginalId) return;
+        const plugin = expensesOcrPlugin();
+        if (plugin && plugin.deleteAttachment) {
+            plugin.deleteAttachment({ attachmentId: expensesSheetAttachmentId }).catch(() => {});
+        }
+        expensesSheetAttachmentId = null;
+        expensesSheetAttachmentNew = false;
+    }
+
+    function expensesReceiptQuotaWarning(attachment) {
+        if (!attachment || expensesReceiptQuotaWarned) return '';
+        const used = Number(attachment.attachmentsBytes);
+        const quota = Number(attachment.quotaBytes);
+        if (!isFinite(used) || !isFinite(quota) || quota <= 0) return '';
+        if (used < quota * 0.8) return '';
+        expensesReceiptQuotaWarned = true;
+        return L('Receipt storage is 80% full. Remove old receipt images soon.',
+            'रसीद स्टोरेज 80% भर गई है। पुरानी रसीद तस्वीरें जल्द हटाएं।');
+    }
+
+    async function expensesSheetAttachImage() {
+        const plugin = expensesOcrPlugin();
+        if (!plugin || !plugin.pickImage || expensesSheetAttachmentBusy) return;
+        expensesSheetAttachmentBusy = true;
+        expensesSheetRenderReceipt();
+        let picked = null;
+        try {
+            picked = await plugin.pickImage();
+            if (!picked || picked.cancelled) return;
+            const attachment = await plugin.saveAttachment({ token: picked.token });
+            if (!attachment || !attachment.attachmentId) {
+                if (plugin.deleteTemp) {
+                    try { await plugin.deleteTemp({ token: picked.token }); } catch (e) {}
+                }
+                showAppToast(expensesOcrErrorCopy('TEMP_STORAGE_FULL'));
+                return;
+            }
+            const previous = expensesSheetAttachmentId;
+            expensesSheetAttachmentId = attachment.attachmentId;
+            expensesSheetAttachmentNew = attachment.reused !== true;
+            if (previous && previous !== expensesSheetAttachmentId &&
+                previous !== expensesSheetAttachmentOriginalId && plugin.deleteAttachment) {
+                try { await plugin.deleteAttachment({ attachmentId: previous }); } catch (e) {}
+            }
+            const warning = expensesReceiptQuotaWarning(attachment);
+            if (warning) showAppToast(warning);
+        } catch (error) {
+            if (picked && picked.token && plugin.deleteTemp) {
+                plugin.deleteTemp({ token: picked.token }).catch(() => {});
+            }
+            showAppToast(expensesOcrErrorCopy(error && error.code));
+        } finally {
+            expensesSheetAttachmentBusy = false;
+            expensesSheetRenderReceipt();
+        }
+    }
+
+    function expensesSheetRemoveAttachment() {
+        if (expensesSheetAttachmentBusy) return;
+        const current = expensesSheetAttachmentId;
+        const orphan = current && current !== expensesSheetAttachmentOriginalId;
+        expensesSheetAttachmentId = null;
+        expensesSheetAttachmentNew = false;
+        expensesSheetRenderReceipt();
+        if (orphan) {
+            const plugin = expensesOcrPlugin();
+            if (plugin && plugin.deleteAttachment) {
+                plugin.deleteAttachment({ attachmentId: current }).catch(() => {});
+            }
+        }
+    }
+
+    function setExpensesSheetBusy(busy) {
+        expensesSheetSaving = busy;
+        const cancel = savedEl('expenses-sheet-cancel');
+        const close = savedEl('expenses-sheet-close');
+        if (cancel) cancel.disabled = busy;
+        if (close) close.disabled = busy;
+        syncExpensesSheetType();
+    }
+
+    function readExpensesSheet() {
+        const core = expensesCore();
+        if (!core) return { ok: false, payload: null, firstField: '' };
+
+        const sheetType = expensesSheetType;
+        const isRefund = sheetType === 'refund';
+        const refundKind = String(savedEl('expenses-refund-kind')?.value || 'refund');
+        const type = isRefund ? (refundKind === 'reversal' ? 'reversal' : 'refund') : sheetType;
+        const amountRaw = String(savedEl('expenses-amount')?.value || '').trim();
+        const amountMinor = core.parseAmountToMinor(amountRaw);
+        const dateRaw = String(savedEl('expenses-date')?.value || '').trim();
+        const date = core.normalizeDate(dateRaw);
+        const timeRaw = String(savedEl('expenses-time')?.value || '').trim();
+        const time = timeRaw ? core.normalizeTime(timeRaw) : null;
+        const accountId = String(savedEl('expenses-account')?.value || '');
+        const transferAccountId = String(savedEl('expenses-transfer-account')?.value || '');
+        const categoryId = String(savedEl('expenses-category')?.value || '');
+        const merchant = String(savedEl('expenses-merchant')?.value || '').trim().slice(0, 120);
+        const reference = String(savedEl('expenses-reference')?.value || '').trim().slice(0, 40);
+        const notes = String(savedEl('expenses-notes')?.value || '').trim().slice(0, 500);
+        const tagsRaw = String(savedEl('expenses-tags')?.value || '');
+        const rawTags = tagsRaw.split(',').map((tag) => tag.trim()).filter(Boolean);
+        const tags = core.normalizeTags(rawTags);
+        const status = String(savedEl('expenses-status')?.value || 'completed');
+        const paymentApp = String(savedEl('expenses-payment-app')?.value || '');
+        const paymentMethod = String(savedEl('expenses-payment-method')?.value || '');
+
+        clearExpensesSheetErrors();
+        let ok = true;
+        let firstField = '';
+        const fail = (field, message) => {
+            ok = false;
+            if (!firstField) firstField = field;
+            setExpensesSheetFieldError(field, message);
+        };
+
+        if (!amountRaw) {
+            fail('amount', L('Enter an amount.', 'रकम डालें।'));
+        } else if (amountMinor == null) {
+            fail('amount', L('Enter a valid amount up to ₹10 crore.', '₹10 करोड़ तक की सही रकम डालें।'));
+        }
+        if (!dateRaw) {
+            fail('date', L('Choose a date.', 'तारीख चुनें।'));
+        } else if (!date) {
+            fail('date', L('Enter a valid date.', 'सही तारीख डालें।'));
+        }
+        if (timeRaw && !time) {
+            fail('time', L('Enter a valid time.', 'सही समय डालें।'));
+        }
+        if (!accountId) {
+            fail('account', L('Choose an account.', 'खाता चुनें।'));
+        }
+        if (type === 'transfer') {
+            if (!transferAccountId) {
+                fail('transferAccount', L('Choose the destination account.', 'किस खाते में चुनें।'));
+            } else if (transferAccountId === accountId) {
+                fail('transferAccount', L('From and To accounts must be different.', 'दोनों खाते अलग होने चाहिए।'));
+            }
+        } else if (!isRefund && !categoryId) {
+            fail('category', L('Choose a category.', 'श्रेणी चुनें।'));
+        }
+        if (isRefund && amountMinor != null) {
+            if (!expensesSheetOriginal) {
+                fail('original', L('Choose the original expense.', 'मूल खर्च चुनें।'));
+            } else {
+                const check = core.validateRefundLink(
+                    expensesSheetOriginal,
+                    amountMinor,
+                    expensesSheetRefundPool,
+                    {
+                        excludeId: expensesSheetMode === 'edit' && expensesSheetRecord
+                            ? expensesSheetRecord.id : ''
+                    }
+                );
+                for (let i = 0; i < check.errors.length; i++) {
+                    const entry = check.errors[i];
+                    const field = String(entry.code).indexOf('REFUND_ORIGINAL') === 0
+                        ? 'original' : 'amount';
+                    fail(field, expensesRefundErrorCopy(entry.code));
+                }
+            }
+        }
+        let split = null;
+        if (type === 'expense' && amountMinor != null) {
+            const parsed = readExpensesSplit(amountMinor);
+            if (!parsed.ok) {
+                fail('split', expensesSplitErrorCopy(parsed.code));
+            } else {
+                split = parsed.split;
+            }
+        }
+        if (rawTags.length > core.LIMITS.tags) {
+            fail('tags', L('Use at most 10 tags.', '10 से ज़्यादा टैग नहीं।'));
+        } else if (rawTags.some((tag) => tag.length > core.LIMITS.tag)) {
+            fail('tags', L('Each tag must be 24 characters or fewer.', 'हर टैग 24 अक्षरों तक।'));
+        }
+
+        const inheritedCategory = isRefund
+            ? (expensesSheetOriginal ? expensesSheetOriginal.categoryId
+                : (expensesSheetRecord ? expensesSheetRecord.categoryId : categoryId))
+            : (categoryId || null);
+        return {
+            ok,
+            firstField,
+            payload: {
+                type,
+                status,
+                amountMinor,
+                date,
+                time,
+                merchant,
+                paymentApp: paymentApp || null,
+                paymentMethod: paymentMethod || null,
+                accountId,
+                transferAccountId: type === 'transfer' ? transferAccountId : null,
+                categoryId: type === 'transfer' ? null : inheritedCategory,
+                originalTransactionId: isRefund && expensesSheetOriginal
+                    ? expensesSheetOriginal.id : null,
+                split: split,
+                reference,
+                notes,
+                tags,
+                source: expensesSheetRecurringRuleId ? 'recurring' : 'manual',
+                recurringRuleId: expensesSheetRecurringRuleId || null,
+                attachmentId: isRefund ? null : (expensesSheetAttachmentId || null),
+                isVerified: status === 'completed'
+            }
+        };
+    }
+
+    function expensesApplySheetExtras(record, payload) {
+        const core = expensesCore();
+        if (!core || !record) return record;
+        return core.normalizeTransaction(Object.assign({}, record, {
+            status: payload.status,
+            isVerified: payload.isVerified,
+            merchant: payload.merchant,
+            tags: payload.tags,
+            reference: payload.reference,
+            notes: payload.notes,
+            time: payload.time,
+            paymentApp: payload.paymentApp,
+            paymentMethod: payload.paymentMethod,
+            attachmentId: payload.type === 'transfer' ? null : payload.attachmentId
+        }));
+    }
+
+    async function expensesSyncRefundStatus(originalId) {
+        const core = expensesCore();
+        if (!core || !expenseStore || !originalId) return null;
+        const original = await expenseStore.getTransaction(originalId);
+        if (!original || original.deletedAt || original.type !== 'expense') return null;
+        if (['pending', 'failed', 'cancelled', 'needs_review'].indexOf(original.status) !== -1) {
+            return original;
+        }
+        const all = await expenseStore.allTransactions();
+        const status = core.refundStatusFor(original, all);
+        if (status === original.status) return original;
+        const patched = core.updateTransaction(original, { status: status });
+        await expenseStore.putTransaction(patched, {
+            previousMonth: core.monthKey(original.date)
+        });
+        return patched;
+    }
+
+    async function expensesSyncRefundCategories(original) {
+        const core = expensesCore();
+        if (!core || !expenseStore || !original || original.type !== 'expense') return;
+        const all = await expenseStore.allTransactions();
+        for (let i = 0; i < all.length; i++) {
+            const record = all[i];
+            if (!record || record.deletedAt) continue;
+            if (!expensesIsRefundType(record.type)) continue;
+            if (String(record.originalTransactionId) !== String(original.id)) continue;
+            if (record.categoryId === original.categoryId) continue;
+            try {
+                const updated = core.updateTransaction(record, {
+                    categoryId: original.categoryId || null
+                });
+                await expenseStore.putTransaction(updated, {
+                    previousMonth: core.monthKey(record.date)
+                });
+            } catch (error) {
+                // Best effort: the refund still nets against its stored category.
+            }
+        }
+    }
+
+    async function expensesCreateRecord(payload) {
+        const core = expensesCore();
+        if (expensesIsRefundType(payload.type)) {
+            const record = core.createRefundTransaction(expensesSheetOriginal, payload);
+            if (!record) {
+                const error = new Error('Refund could not be created');
+                error.code = 'INVALID_INPUT';
+                throw error;
+            }
+            const month = core.monthKey(record.date);
+            await expenseStore.putTransaction(record);
+            try {
+                await expensesSyncRefundStatus(record.originalTransactionId);
+            } catch (error) {
+                try {
+                    await expenseStore.deleteTransaction(record.id, month, true);
+                } catch (e) {}
+                throw error;
+            }
+            return;
+        }
+        if (payload.type === 'transfer') {
+            const pair = core.createTransferPair({
+                amountMinor: payload.amountMinor,
+                date: payload.date,
+                time: payload.time,
+                notes: payload.notes,
+                reference: payload.reference,
+                paymentApp: payload.paymentApp,
+                paymentMethod: payload.paymentMethod,
+                fromAccountId: payload.accountId,
+                toAccountId: payload.transferAccountId,
+                source: 'manual'
+            });
+            if (!pair.ok) {
+                const error = new Error('Transfer could not be created');
+                error.code = 'INVALID_INPUT';
+                error.details = pair.errors;
+                throw error;
+            }
+            const outLeg = expensesApplySheetExtras(pair.out, payload);
+            const inLeg = expensesApplySheetExtras(pair.in, payload);
+            const month = core.monthKey(outLeg.date);
+            await expenseStore.putTransaction(outLeg);
+            try {
+                await expenseStore.putTransaction(inLeg);
+            } catch (error) {
+                try { await expenseStore.deleteTransaction(outLeg.id, month, true); } catch (e) {}
+                throw error;
+            }
+            return;
+        }
+        const record = core.createTransaction(payload);
+        await expenseStore.putTransaction(record);
+    }
+
+    function expensesTransferPatch(payload, direction) {
+        return {
+            status: payload.status,
+            amountMinor: payload.amountMinor,
+            date: payload.date,
+            time: payload.time,
+            merchant: payload.merchant,
+            reference: payload.reference,
+            notes: payload.notes,
+            paymentApp: payload.paymentApp,
+            paymentMethod: payload.paymentMethod,
+            tags: payload.tags,
+            isVerified: payload.isVerified,
+            accountId: direction === 'out' ? payload.accountId : payload.transferAccountId,
+            transferAccountId: direction === 'out' ? payload.transferAccountId : payload.accountId,
+            transferDirection: direction
+        };
+    }
+
+    function expensesNewTransferLeg(payload, direction, groupId) {
+        const core = expensesCore();
+        const patch = expensesTransferPatch(payload, direction);
+        return core.normalizeTransaction(Object.assign({
+            type: 'transfer',
+            source: 'manual',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            revision: 1
+        }, patch, {
+            transferGroupId: groupId
+        }));
+    }
+
+    async function expensesUpdateRecord(payload) {
+        const core = expensesCore();
+        const record = expensesSheetRecord;
+        if (!core || !record) return;
+
+        if (expensesIsRefundType(record.type)) {
+            const originalId = record.originalTransactionId ||
+                (expensesSheetOriginal ? expensesSheetOriginal.id : null);
+            const updated = core.updateTransaction(record, {
+                type: expensesIsRefundType(payload.type) ? payload.type : record.type,
+                status: payload.status,
+                amountMinor: payload.amountMinor,
+                date: payload.date,
+                time: payload.time,
+                merchant: payload.merchant,
+                paymentApp: payload.paymentApp,
+                paymentMethod: payload.paymentMethod,
+                accountId: payload.accountId,
+                categoryId: payload.categoryId,
+                originalTransactionId: originalId,
+                reference: payload.reference,
+                notes: payload.notes,
+                tags: payload.tags,
+                split: null,
+                attachmentId: null,
+                isVerified: payload.isVerified
+            });
+            await expenseStore.putTransaction(updated, {
+                previousMonth: core.monthKey(record.date)
+            });
+            try {
+                await expensesSyncRefundStatus(originalId);
+            } catch (error) {
+                try {
+                    await expenseStore.putTransaction(record, {
+                        previousMonth: core.monthKey(updated.date)
+                    });
+                } catch (e) {}
+                throw error;
+            }
+            return;
+        }
+
+        if (record.type !== 'transfer') {
+            const updated = core.updateTransaction(record, {
+                type: payload.type,
+                status: payload.status,
+                amountMinor: payload.amountMinor,
+                date: payload.date,
+                time: payload.time,
+                merchant: payload.merchant,
+                paymentApp: payload.paymentApp,
+                paymentMethod: payload.paymentMethod,
+                accountId: payload.accountId,
+                categoryId: payload.categoryId,
+                reference: payload.reference,
+                notes: payload.notes,
+                tags: payload.tags,
+                split: payload.type === 'expense' ? payload.split : null,
+                attachmentId: payload.attachmentId || null,
+                isVerified: payload.isVerified
+            });
+            await expenseStore.putTransaction(updated, {
+                previousMonth: core.monthKey(record.date)
+            });
+            if (record.type === 'expense' && record.categoryId !== updated.categoryId) {
+                try { await expensesSyncRefundCategories(updated); } catch (e) {}
+            }
+            return;
+        }
+
+        const legs = expensesSheetTransferLegs.length
+            ? expensesSheetTransferLegs.slice()
+            : [record];
+        let outOld = legs.filter((leg) => leg.transferDirection === 'out')[0] || null;
+        let inOld = legs.filter((leg) => leg.transferDirection === 'in')[0] || null;
+        if (!outOld && !inOld) outOld = record;
+
+        const groupId = (outOld && outOld.transferGroupId) ||
+            (inOld && inOld.transferGroupId) || record.transferGroupId ||
+            core.newId('trfgrp', Date.now());
+
+        const newOut = outOld
+            ? core.updateTransaction(outOld, expensesTransferPatch(payload, 'out'))
+            : expensesNewTransferLeg(payload, 'out', groupId);
+        const newIn = inOld
+            ? core.updateTransaction(inOld, expensesTransferPatch(payload, 'in'))
+            : expensesNewTransferLeg(payload, 'in', groupId);
+        if (newOut && !newOut.transferGroupId) newOut.transferGroupId = groupId;
+        if (newIn && !newIn.transferGroupId) newIn.transferGroupId = groupId;
+
+        const newMonth = core.monthKey(newOut.date);
+        const oldOutMonth = outOld ? core.monthKey(outOld.date) : null;
+        const oldInMonth = inOld ? core.monthKey(inOld.date) : null;
+
+        await expenseStore.putTransaction(newOut, { previousMonth: oldOutMonth });
+        try {
+            await expenseStore.putTransaction(newIn, { previousMonth: oldInMonth });
+        } catch (error) {
+            // Best-effort rollback so a failed second leg never leaves a
+            // half-moved transfer behind.
+            try {
+                if (inOld) {
+                    await expenseStore.putTransaction(inOld, { previousMonth: newMonth });
+                } else if (newIn && newIn.id) {
+                    await expenseStore.deleteTransaction(newIn.id, newMonth, true);
+                }
+            } catch (e) {}
+            try {
+                if (outOld) {
+                    await expenseStore.putTransaction(outOld, { previousMonth: newMonth });
+                } else {
+                    await expenseStore.deleteTransaction(newOut.id, newMonth, true);
+                }
+            } catch (e) {}
+            throw error;
+        }
+    }
+
+    function expensesWriteErrorCopy(error) {
+        const code = error && error.code;
+        if (code === 'VAULT_LOCKED') {
+            return L('Saved data is locked. Start fresh from Backup & Restore to continue.',
+                'सेव डेटा लॉक है। जारी रखने के लिए Backup & Restore से नई शुरुआत करें।');
+        }
+        if (code === 'LIMIT_REACHED') {
+            return L('The 50,000 transaction limit is reached. Export a backup before adding more.',
+                '50,000 लेन-देन की सीमा पूरी हो गई। और जोड़ने से पहले बैकअप निकालें।');
+        }
+        if (code === 'MONTH_LIMIT_REACHED') {
+            return L('This month has reached its transaction limit.',
+                'इस महीने की लेन-देन सीमा पूरी हो गई।');
+        }
+        if (code === 'QUOTA_EXCEEDED') {
+            return L('Device storage is full. Free some space, then try again.',
+                'डिवाइस स्टोरेज भर गई है। जगह खाली करके फिर कोशिश करें।');
+        }
+        if (code === 'INVALID_INPUT') {
+            return L('Some details are not valid. Check the highlighted fields and try again.',
+                'कुछ जानकारी सही नहीं है। हाइलाइट किए फ़ील्ड जांचें और फिर कोशिश करें।');
+        }
+        return L('Could not save. Your typed details are still here — try again.',
+            'सेव नहीं हो सका। आपकी जानकारी यहीं है — फिर कोशिश करें।');
+    }
+
+    async function refreshExpensesAfterWrite() {
+        try {
+            await refreshExpenseCounts();
+            await loadExpenseSettings();
+            updateBackupReminder();
+            expensesRerender();
+            expensesBudgetsEvaluateAlerts();
+        } catch (e) {}
+    }
+
+    async function saveExpensesSheet() {
+        if (expensesSheetSaving || !expensesSheetOpen) return;
+        if (expensesSheetType === 'refund') {
+            const loaded = await expensesEnsureRefundCandidates();
+            if (!loaded) {
+                expensesSheetAlert(L(
+                    'Could not check existing refunds. Try again in a moment.',
+                    'मौजूदा रिफंड नहीं जांचे जा सके। थोड़ी देर में फिर कोशिश करें।'
+                ));
+                return;
+            }
+        }
+        const result = readExpensesSheet();
+        if (!result.ok) {
+            expensesFocusField(result.firstField);
+            return;
+        }
+
+        const wasEdit = expensesSheetMode === 'edit';
+        const recurringRuleId = expensesSheetRecurringRuleId;
+        const oldAttachmentId = expensesSheetAttachmentOriginalId;
+        const newAttachmentId = expensesSheetAttachmentId;
+        setExpensesSheetBusy(true);
+        expensesSheetAlert('');
+        try {
+            if (wasEdit && expensesSheetRecord) {
+                await expensesUpdateRecord(result.payload);
+            } else {
+                await expensesCreateRecord(result.payload);
+                if (recurringRuleId) {
+                    try {
+                        await expensesRecurringComplete(recurringRuleId);
+                    } catch (e) {
+                        // The transaction is saved; a rule sync failure must not
+                        // make the user save it twice.
+                    }
+                }
+            }
+            expensesSheetAttachmentNew = false;
+            if (oldAttachmentId && oldAttachmentId !== newAttachmentId) {
+                const plugin = expensesOcrPlugin();
+                if (plugin && plugin.deleteAttachment) {
+                    try { await plugin.deleteAttachment({ attachmentId: oldAttachmentId }); } catch (e) {}
+                }
+            }
+            setExpensesSheetBusy(false);
+            closeExpensesSheet(true);
+            showAppToast(wasEdit
+                ? L('Changes saved', 'बदलाव सेव हो गए')
+                : L('Transaction saved', 'लेन-देन सेव हो गया'));
+            await refreshExpensesAfterWrite();
+        } catch (error) {
+            setExpensesSheetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+            } else if (isExpenseStoreError(error && error.code)) {
+                expensesHandleError(error);
+            }
+            expensesSheetAlert(expensesWriteErrorCopy(error));
+        }
+    }
+
+    async function expensesRestoreDeleted(records) {
+        const core = expensesCore();
+        if (!core || !expenseStore) return;
+        let failed = false;
+        const originalIds = {};
+        for (let i = 0; i < records.length; i++) {
+            const record = records[i];
+            try {
+                const restored = core.restoreTransaction(record);
+                await expenseStore.putTransaction(restored, {
+                    previousMonth: core.monthKey(record.date)
+                });
+                if (expensesIsRefundType(restored.type) && restored.originalTransactionId) {
+                    originalIds[restored.originalTransactionId] = true;
+                }
+            } catch (error) {
+                failed = true;
+            }
+        }
+        const ids = Object.keys(originalIds);
+        for (let i = 0; i < ids.length; i++) {
+            try { await expensesSyncRefundStatus(ids[i]); } catch (e) {}
+        }
+        await refreshExpensesAfterWrite();
+        showAppToast(failed
+            ? L('Some entries could not be restored', 'कुछ प्रविष्टियां वापस नहीं आईं')
+            : L('Restored', 'वापस आ गया'));
+    }
+
+    async function deleteExpensesSheetRecord() {
+        if (expensesSheetSaving || !expensesSheetRecord) return;
+        const core = expensesCore();
+        const record = expensesSheetRecord;
+        const legs = (expensesSheetTransferLegs.length
+            ? expensesSheetTransferLegs.slice()
+            : [record]).map((leg) => Object.assign({}, leg));
+        const month = core.monthKey(record.date);
+        const attachmentId = record.attachmentId || expensesSheetAttachmentId;
+        const isRefund = expensesIsRefundType(record.type);
+
+        if (record.type === 'expense') {
+            let linked = [];
+            try {
+                const all = await expenseStore.allTransactions();
+                linked = core.linkedRefundRecords(record.id, all);
+            } catch (error) {
+                linked = [];
+            }
+            if (linked.length) {
+                showAppToast(L('Delete the linked refunds before deleting this expense.',
+                    'इस खर्च को हटाने से पहले जुड़े रिफंड हटाएं।'));
+                return;
+            }
+        }
+
+        setExpensesSheetBusy(true);
+        try {
+            await expenseStore.deleteTransaction(record.id, month);
+            if (isRefund) {
+                try {
+                    await expensesSyncRefundStatus(record.originalTransactionId);
+                } catch (error) {
+                    try {
+                        const restored = core.restoreTransaction(record);
+                        await expenseStore.putTransaction(restored, {
+                            previousMonth: month
+                        });
+                    } catch (e) {}
+                    throw error;
+                }
+            }
+            if (attachmentId) {
+                const plugin = expensesOcrPlugin();
+                if (plugin && plugin.deleteAttachment) {
+                    try { await plugin.deleteAttachment({ attachmentId: attachmentId }); } catch (e) {}
+                }
+            }
+            expensesSheetAttachmentNew = false;
+            setExpensesSheetBusy(false);
+            closeExpensesSheet(true);
+            showAppToast(
+                L('Transaction deleted', 'लेन-देन हटाया गया'),
+                L('Undo', 'वापस लाएं'),
+                () => { expensesRestoreDeleted(legs); }
+            );
+            await refreshExpensesAfterWrite();
+        } catch (error) {
+            setExpensesSheetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+            } else if (isExpenseStoreError(error && error.code)) {
+                expensesHandleError(error);
+            }
+            expensesSheetAlert(expensesWriteErrorCopy(error));
+        }
+    }
+
+    function bindExpensesSheetEvents() {
+        if (expensesSheetBound) return;
+        expensesSheetBound = true;
+
+        const overlay = savedEl('expenses-sheet-overlay');
+        overlay?.addEventListener('click', (event) => {
+            if (event.target === overlay) closeExpensesSheet();
+        });
+
+        savedEl('expenses-sheet-close')?.addEventListener('click', () => closeExpensesSheet());
+        savedEl('expenses-sheet-cancel')?.addEventListener('click', () => closeExpensesSheet());
+        savedEl('expenses-sheet-delete')?.addEventListener('click', () => deleteExpensesSheetRecord());
+        savedEl('expenses-receipt-attach')?.addEventListener('click', () => expensesSheetAttachImage());
+        savedEl('expenses-receipt-remove')?.addEventListener('click', () => expensesSheetRemoveAttachment());
+        savedEl('expenses-receipt-preview-btn')?.addEventListener('click', () => expensesSheetOpenReceiptZoom());
+        savedEl('expenses-sheet-receipt-zoom-close')?.addEventListener('click', () => closeExpensesSheetReceiptZoom());
+        savedEl('expenses-sheet-receipt-zoom')?.addEventListener('click', (event) => {
+            if (event.target === savedEl('expenses-sheet-receipt-zoom')) closeExpensesSheetReceiptZoom();
+        });
+
+        savedEl('expenses-sheet-form')?.addEventListener('submit', (event) => {
+            event.preventDefault();
+            saveExpensesSheet();
+        });
+
+        document.querySelectorAll('.expenses-seg-btn[data-expenses-type]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (btn.disabled) return;
+                playClickSound();
+                expensesSheetType = btn.getAttribute('data-expenses-type');
+                clearExpensesSheetErrors();
+                syncExpensesSheetType();
+            });
+        });
+
+        const clearFieldError = (event) => {
+            const field = event.target.closest && event.target.closest('.expenses-field');
+            if (!field) return;
+            const error = field.querySelector('[data-expenses-error]');
+            if (error) {
+                error.hidden = true;
+                error.textContent = '';
+            }
+            if (event.target.removeAttribute) event.target.removeAttribute('aria-invalid');
+        };
+        overlay?.addEventListener('input', clearFieldError);
+        overlay?.addEventListener('change', clearFieldError);
+
+        savedEl('expenses-account')?.addEventListener('change', () => {
+            if (expensesSheetType === 'transfer') ensureExpensesTransferAccountsDiffer();
+        });
+
+        savedEl('expenses-refund-original')?.addEventListener('change', (event) => {
+            expensesSelectRefundOriginal(event.target.value);
+        });
+        savedEl('expenses-split-toggle')?.addEventListener('click', () => expensesToggleSplitPanel());
+        savedEl('expenses-split-add')?.addEventListener('click', () => expensesAddSplitPerson());
+        savedEl('expenses-split-clear')?.addEventListener('click', () => expensesClearSplit());
+        savedEl('expenses-split-mode')?.addEventListener('change', () => expensesChangeSplitMode());
+        savedEl('expenses-split-people')?.addEventListener('input', () => expensesUpdateSplitSummary());
+        savedEl('expenses-split-people')?.addEventListener('click', (event) => {
+            const remove = event.target.closest && event.target.closest('[data-split-remove]');
+            if (remove) expensesRemoveSplitPerson(remove);
+        });
+        savedEl('expenses-amount')?.addEventListener('input', () => expensesUpdateSplitSummary());
+    }
+
+    // ============================================================
+    // Transactions list and search (WP-7)
+    // Month-scoped by default; "All time" opts into a full scan.
+    // Rows are rendered by delegation so filter changes never rebind.
+    // ============================================================
+
+    function expensesTxPad2(value) {
+        return (value < 10 ? '0' : '') + String(value);
+    }
+
+    function expensesTxEnsureMonth() {
+        if (expensesTxMonth) return;
+        const core = expensesCore();
+        const today = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+        expensesTxMonth = today.slice(0, 7);
+    }
+
+    function expensesTxMonthLabel() {
+        if (expensesTxAllTime) return L('All time', 'सभी समय');
+        expensesTxEnsureMonth();
+        const parts = expensesTxMonth.split('-');
+        const d = new Date(Number(parts[0]), Number(parts[1]) - 1, 1);
+        return d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
+            month: 'long',
+            year: 'numeric'
+        });
+    }
+
+    function expensesTxShiftMonth(delta) {
+        expensesTxEnsureMonth();
+        const parts = expensesTxMonth.split('-');
+        const d = new Date(Number(parts[0]), Number(parts[1]) - 1 + delta, 1);
+        expensesTxMonth = String(d.getFullYear()) + '-' + expensesTxPad2(d.getMonth() + 1);
+        expensesTxAllTime = false;
+        expensesTxVisible = 50;
+        renderExpensesTransactionsShell();
+    }
+
+    function expensesTxSetAllTime(on) {
+        expensesTxAllTime = !!on;
+        expensesTxVisible = 50;
+        renderExpensesTransactionsShell();
+    }
+
+    function expensesTxActiveFilterCount() {
+        let count = 0;
+        ['categoryId', 'accountId', 'status', 'paymentApp', 'from', 'to'].forEach((key) => {
+            if (expensesTxFilters[key]) count += 1;
+        });
+        return count;
+    }
+
+    function expensesTxUpdateFilterBadge() {
+        const count = expensesTxActiveFilterCount();
+        const badge = document.querySelector('[data-expenses-tx-filter-count]');
+        if (badge) {
+            badge.textContent = count ? String(count) : '';
+            badge.classList.toggle('hidden', count <= 0);
+        }
+        const btn = savedEl('expenses-tx-filter');
+        if (btn) {
+            btn.classList.toggle('active', count > 0);
+            btn.setAttribute('aria-label', count > 0
+                ? L('Filters, ' + count + ' active', 'फ़िल्टर, ' + count + ' चालू')
+                : L('Filters', 'फ़िल्टर'));
+        }
+    }
+
+    function expensesTxUpdateSearchClear() {
+        const btn = savedEl('expenses-tx-search-clear');
+        if (btn) btn.classList.toggle('hidden', !expensesTxQuery);
+    }
+
+    function expensesTxChipCopy(type) {
+        if (type === 'expense') return L('Expense', 'खर्च');
+        if (type === 'income') return L('Income', 'आय');
+        if (type === 'transfer') return L('Transfer', 'स्थानांतरण');
+        if (type === 'refund') return L('Refund', 'रिफंड');
+        if (type === 'deleted') return L('Recently deleted', 'हाल में हटाए');
+        return L('All', 'सभी');
+    }
+
+    function expensesTxSyncChips() {
+        document.querySelectorAll('[data-expenses-tx-type]').forEach((btn) => {
+            const on = btn.getAttribute('data-expenses-tx-type') === expensesTxType;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+    }
+
+    function expensesTxAccountName(accountId) {
+        const core = expensesCore();
+        const account = core && expensesCatalog
+            ? core.accountById(expensesCatalog.accounts, accountId)
+            : null;
+        if (account) return core.accountLabel(account, uiLang);
+        return accountId || L('Account', 'खाता');
+    }
+
+    function expensesTxCategoryFor(record) {
+        const core = expensesCore();
+        if (!core || !expensesCatalog || !record || !record.categoryId) return null;
+        return core.categoryById(expensesCatalog.categories, record.categoryId);
+    }
+
+    function expensesTxRecordById(id) {
+        const list = expensesTxRecords;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && String(list[i].id) === String(id)) return list[i];
+        }
+        return null;
+    }
+
+    function expensesTxGroupRecords(record) {
+        if (!record) return [];
+        if (record.type !== 'transfer' || !record.transferGroupId) return [record];
+        const legs = expensesTxRecords.filter((item) => item && item.type === 'transfer' &&
+            item.transferGroupId === record.transferGroupId);
+        return legs.length ? legs : [record];
+    }
+
+    function expensesTxRow(record) {
+        const core = expensesCore();
+        if (!core || !record) return '';
+        const isTransfer = record.type === 'transfer';
+        const isRefund = expensesIsRefundType(record.type);
+        const deleted = !!record.deletedAt;
+        const cat = expensesTxCategoryFor(record);
+        let icon = record.type === 'income' ? 'bi-arrow-down-left-circle'
+            : isRefund ? 'bi-arrow-counterclockwise' : 'bi-arrow-up-right-circle';
+        if (cat && cat.iconKey && !isRefund) icon = cat.iconKey;
+        let title;
+        if (isTransfer) {
+            icon = 'bi-arrow-left-right';
+            title = expensesTxAccountName(record.accountId) + ' → ' +
+                expensesTxAccountName(record.transferAccountId);
+        } else {
+            title = record.merchant || (cat ? core.categoryLabel(cat, uiLang)
+                : (record.type === 'income' ? L('Income', 'आय')
+                    : isRefund ? L('Refund', 'रिफंड') : L('Expense', 'खर्च')));
+        }
+
+        const bits = [];
+        if (isTransfer) bits.push(L('Transfer', 'स्थानांतरण'));
+        else if (isRefund) {
+            bits.push(record.type === 'reversal' ? L('Reversal', 'उलटा') : L('Refund', 'रिफंड'));
+            if (cat) bits.push(core.categoryLabel(cat, uiLang));
+        } else if (cat && record.merchant) bits.push(core.categoryLabel(cat, uiLang));
+        if (record.paymentMethod) bits.push(expensesPaymentMethodLabel(record.paymentMethod));
+        if (record.paymentApp) bits.push(expensesPaymentAppLabel(record.paymentApp));
+        const subtitle = bits.map(escapeHtml).join(' · ');
+
+        const chips = [];
+        if (deleted) {
+            chips.push('<span class="expenses-chip danger">' + escapeHtml(L('Deleted', 'हटाया')) + '</span>');
+        } else if (record.status && record.status !== 'completed') {
+            chips.push('<span class="expenses-chip">' + escapeHtml(expensesStatusLabel(record.status)) + '</span>');
+        }
+        if (!deleted && record.split && Array.isArray(record.split.participants) &&
+            record.split.participants.length >= 2) {
+            chips.push('<span class="expenses-chip split">' + escapeHtml(
+                L('Split ' + record.split.participants.length, record.split.participants.length + ' हिस्से')
+            ) + '</span>');
+        }
+        const chip = chips.join('');
+
+        const amountClass = record.type === 'income' ? 'income'
+            : isRefund ? 'refund'
+                : record.type === 'transfer' ? 'transfer' : 'expense';
+        const sign = isTransfer ? '' : (record.type === 'income' ? '+' : (isRefund ? '−' : ''));
+        const amount = sign + core.formatAmountMinor(record.amountMinor);
+        const id = escapeHtml(String(record.id));
+        const actions = deleted
+            ? '<span class="expenses-tx-actions">' +
+                '<button type="button" class="saved-btn soft expenses-tx-action" data-expenses-tx-restore="' + id + '">' +
+                escapeHtml(L('Restore', 'वापस लाएं')) + '</button>' +
+                '<button type="button" class="saved-btn danger expenses-tx-action" data-expenses-tx-forever="' + id + '">' +
+                escapeHtml(L('Delete forever', 'हमेशा हटाएं')) + '</button>' +
+              '</span>'
+            : '';
+
+        const inner =
+            '<span class="expenses-tx-icon' + (isTransfer ? ' transfer' : '') + '">' +
+            '<i class="bi ' + escapeHtml(icon) + '" aria-hidden="true"></i></span>' +
+            '<span class="expenses-tx-main">' +
+            '<span class="expenses-tx-title">' + escapeHtml(title) + '</span>' +
+            (subtitle ? '<span class="expenses-tx-sub">' + subtitle + '</span>' : '') +
+            '</span>' +
+            '<span class="expenses-tx-right">' +
+            '<span class="expenses-amount expenses-tx-amt ' + amountClass + '">' +
+            escapeHtml(amount) + '</span>' + chip +
+            '</span>' + actions;
+
+        if (deleted) {
+            return '<div class="expenses-row expenses-tx-row expenses-tx-row-deleted" data-expenses-tx-id="' + id + '">' +
+                inner + '</div>';
+        }
+        return '<button type="button" class="expenses-row expenses-tx-row" data-expenses-tx-id="' + id + '">' +
+            inner + '</button>';
+    }
+
+    function expensesTxDayHead(date, group) {
+        const core = expensesCore();
+        let net = 0;
+        for (let i = 0; i < group.length; i++) {
+            const record = group[i];
+            if (!record || record.deletedAt) continue;
+            const isRefundRow = expensesIsRefundType(record.type);
+            if (isRefundRow || record.type === 'income') {
+                if (record.status !== 'completed') continue;
+            } else if (record.type === 'expense') {
+                if (core.SPEND_STATUSES.indexOf(record.status) === -1) continue;
+            } else {
+                continue;
+            }
+            const amount = Number(record.amountMinor) || 0;
+            if (record.type === 'expense') net += amount;
+            else if (isRefundRow) net -= amount;
+            else if (record.categoryId === 'refund_income') net -= amount;
+        }
+        let label = date;
+        const parts = String(date || '').split('-');
+        if (parts.length === 3) {
+            const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+            if (!isNaN(d.getTime())) {
+                label = d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short'
+                });
+            }
+        }
+        return '<div class="expenses-day-head">' +
+            '<span class="expenses-day-date">' + escapeHtml(label) + '</span>' +
+            (net !== 0 ? '<span class="expenses-amount expenses-day-amt">' +
+                escapeHtml(core.formatAmountMinor(net)) + '</span>' : '') +
+            '</div>';
+    }
+
+    function expensesTxEmptyMarkup() {
+        const deletedMode = expensesTxType === 'deleted';
+        const filtered = !!expensesTxQuery || expensesTxActiveFilterCount() > 0;
+        let icon = 'bi-receipt';
+        let title;
+        let copy;
+        let action = '';
+        if (deletedMode) {
+            icon = 'bi-trash3';
+            title = L('No recently deleted transactions', 'हाल में हटाया कोई लेन-देन नहीं');
+            copy = L('Deleted transactions appear here for 30 days.',
+                'हटाए गए लेन-देन 30 दिनों तक यहां दिखते हैं।');
+        } else if (filtered) {
+            icon = 'bi-search';
+            title = L('No transactions match', 'कोई लेन-देन नहीं मिला');
+            copy = L('Try a different search or clear the filters.',
+                'दूसरी खोज करें या फ़िल्टर साफ करें।');
+            action = '<button type="button" class="saved-btn soft" data-expenses-tx-reset>' +
+                escapeHtml(L('Clear filters', 'फ़िल्टर साफ करें')) + '</button>';
+        } else {
+            title = expensesTxAllTime
+                ? L('No transactions yet', 'अभी कोई लेन-देन नहीं')
+                : L('No transactions in ' + expensesTxMonthLabel(),
+                    expensesTxMonthLabel() + ' में कोई लेन-देन नहीं');
+            copy = L('Add an expense or income entry to get started.',
+                'शुरू करने के लिए कोई खर्च या आय जोड़ें।');
+            if (typeof openExpensesSheet === 'function' && !expensesLocked) {
+                action = '<button type="button" class="saved-btn primary" data-expenses-add>' +
+                    escapeHtml(L('Add transaction', 'लेन-देन जोड़ें')) + '</button>';
+            }
+        }
+        return '<div class="expenses-tx-empty">' +
+            '<span class="expenses-tx-emptyicon"><i class="bi ' + icon + '" aria-hidden="true"></i></span>' +
+            '<h3>' + escapeHtml(title) + '</h3>' +
+            '<p>' + escapeHtml(copy) + '</p>' + action +
+            '</div>';
+    }
+
+    function expensesTxRenderList() {
+        const list = savedEl('expenses-tx-list');
+        if (!list) return;
+        const rows = expensesTxFiltered;
+        const deletedMode = expensesTxType === 'deleted';
+        const meta = savedEl('expenses-tx-meta');
+        if (meta) {
+            const noun = deletedMode
+                ? L(rows.length === 1 ? 'deleted entry' : 'deleted entries',
+                    'हटाए गए')
+                : L(rows.length === 1 ? 'transaction' : 'transactions', 'लेन-देन');
+            meta.textContent = rows.length + ' ' + noun;
+        }
+        const loadMore = savedEl('expenses-tx-loadmore');
+        expensesTxUpdateFilterBadge();
+        expensesTxUpdateSearchClear();
+
+        if (!rows.length) {
+            list.innerHTML = expensesTxEmptyMarkup();
+            if (loadMore) loadMore.classList.add('hidden');
+            return;
+        }
+
+        const slice = rows.slice(0, expensesTxVisible);
+        let html = '';
+        if (expensesTxSortKey === 'date_desc' || expensesTxSortKey === 'date_asc') {
+            let i = 0;
+            while (i < slice.length) {
+                const date = slice[i].date || '';
+                const group = [];
+                while (i < slice.length && (slice[i].date || '') === date) {
+                    group.push(slice[i]);
+                    i += 1;
+                }
+                html += expensesTxDayHead(date, group);
+                for (let g = 0; g < group.length; g++) html += expensesTxRow(group[g]);
+            }
+        } else {
+            for (let i = 0; i < slice.length; i++) html += expensesTxRow(slice[i]);
+        }
+        list.innerHTML = html;
+
+        if (loadMore) {
+            const remaining = rows.length - slice.length;
+            loadMore.classList.toggle('hidden', remaining <= 0);
+            if (remaining > 0) {
+                loadMore.textContent = L('Load more', 'और दिखाएं') + ' (' + remaining + ')';
+            }
+        }
+    }
+
+    function expensesTxApply(resetPage) {
+        const core = expensesCore();
+        if (!core) return;
+        if (resetPage) expensesTxVisible = 50;
+        const type = expensesTxType === 'deleted' ? 'all'
+            : expensesTxType === 'refund' ? ['refund', 'reversal'] : expensesTxType;
+        expensesTxFiltered = core.filterTransactions(expensesTxRecords, {
+            includeDeleted: expensesTxType === 'deleted',
+            type: type,
+            status: expensesTxFilters.status || 'all',
+            categoryId: expensesTxFilters.categoryId || 'all',
+            accountId: expensesTxFilters.accountId || 'all',
+            paymentApp: expensesTxFilters.paymentApp || 'all',
+            from: expensesTxFilters.from || '',
+            to: expensesTxFilters.to || '',
+            query: expensesTxQuery,
+            categories: expensesCatalog ? expensesCatalog.categories : [],
+            accounts: expensesCatalog ? expensesCatalog.accounts : [],
+            sort: expensesTxSortKey
+        });
+        if (expensesTxType === 'deleted') {
+            expensesTxFiltered = expensesTxFiltered.filter((record) => !!record.deletedAt);
+        }
+        expensesTxRenderList();
+    }
+
+    function expensesTxLoadingMarkup() {
+        return '<div class="expenses-tx-loading" aria-hidden="true">' +
+            '<div class="expenses-skel-row"></div>' +
+            '<div class="expenses-skel-row"></div>' +
+            '<div class="expenses-skel-row"></div>' +
+            '</div>';
+    }
+
+    function expensesTxRefresh() {
+        const core = expensesCore();
+        if (!core || !expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked()) return Promise.resolve();
+        expensesTxEnsureMonth();
+        const token = ++expensesTxRequest;
+        const list = savedEl('expenses-tx-list');
+        if (list) list.innerHTML = expensesTxLoadingMarkup();
+        const load = expensesTxAllTime
+            ? expenseStore.listRange()
+            : expenseStore.loadMonth(expensesTxMonth);
+
+        return load.then((records) => {
+            if (token !== expensesTxRequest) return null;
+            expensesTxRecords = Array.isArray(records) ? records : [];
+            if (expensesCatalog) return expensesCatalog;
+            return expenseStore.getCatalog().then((catalog) => {
+                if (token === expensesTxRequest) expensesCatalog = catalog;
+                return catalog;
+            });
+        }).then(() => {
+            if (token !== expensesTxRequest) return;
+            expensesTxApply(true);
+        }).catch((error) => {
+            if (token !== expensesTxRequest) return;
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            if (isExpenseStoreError(error && error.code)) {
+                expensesHandleError(error);
+                return;
+            }
+            const target = savedEl('expenses-tx-list');
+            if (target) {
+                target.innerHTML = '<div class="expenses-tx-empty">' +
+                    '<span class="expenses-tx-emptyicon"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i></span>' +
+                    '<h3>' + escapeHtml(L('Could not load transactions', 'लेन-देन लोड नहीं हो सके')) + '</h3>' +
+                    '<p>' + escapeHtml(L('Try again in a moment.', 'थोड़ी देर में फिर कोशिश करें।')) + '</p>' +
+                    '</div>';
+            }
+        });
+    }
+
+    function renderExpensesTransactionsShell() {
+        const shell = savedEl('expenses-shell');
+        if (!shell) return;
+        expensesTxEnsureMonth();
+        const filterCount = expensesTxActiveFilterCount();
+
+        const chips = ['all', 'expense', 'income', 'transfer', 'refund', 'deleted'].map((type) => {
+            const on = type === expensesTxType;
+            return '<button type="button" class="expenses-tx-chip' + (on ? ' active' : '') +
+                '" data-expenses-tx-type="' + type + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+                escapeHtml(expensesTxChipCopy(type)) + '</button>';
+        }).join('');
+
+        const sortOptions = [
+            ['date_desc', L('Newest first', 'नए पहले')],
+            ['date_asc', L('Oldest first', 'पुराने पहले')],
+            ['amount_desc', L('Highest amount', 'सबसे बड़ी रकम')],
+            ['amount_asc', L('Lowest amount', 'सबसे छोटी रकम')],
+            ['merchant_asc', L('Merchant A–Z', 'दुकानदार A–Z')]
+        ];
+        const sortHtml = sortOptions.map((option) =>
+            '<option value="' + option[0] + '"' +
+            (option[0] === expensesTxSortKey ? ' selected' : '') + '>' +
+            escapeHtml(option[1]) + '</option>').join('');
+
+        const allTime = expensesTxAllTime;
+        shell.innerHTML =
+            '<div class="expenses-tx">' +
+            '<div class="expenses-tx-tools">' +
+            '<div class="expenses-tx-search">' +
+            '<i class="bi bi-search" aria-hidden="true"></i>' +
+            '<input type="search" id="expenses-tx-search" autocomplete="off" value="' +
+            escapeHtml(expensesTxQuery) + '" placeholder="' +
+            escapeHtml(L('Search merchant, notes, category…', 'दुकानदार, नोट्स, श्रेणी खोजें…')) +
+            '" aria-label="' + escapeHtml(L('Search transactions', 'लेन-देन खोजें')) + '">' +
+            '<button type="button" class="expenses-tx-search-clear' +
+            (expensesTxQuery ? '' : ' hidden') + '" id="expenses-tx-search-clear" aria-label="' +
+            escapeHtml(L('Clear search', 'खोज साफ करें')) + '"><i class="bi bi-x-circle"></i></button>' +
+            '</div>' +
+            '<button type="button" class="expenses-tx-filterbtn' + (filterCount ? ' active' : '') +
+            '" id="expenses-tx-filter" aria-label="' +
+            escapeHtml(filterCount
+                ? L('Filters, ' + filterCount + ' active', 'फ़िल्टर, ' + filterCount + ' चालू')
+                : L('Filters', 'फ़िल्टर')) + '">' +
+            '<i class="bi bi-funnel" aria-hidden="true"></i>' +
+            '<span>' + escapeHtml(L('Filter', 'फ़िल्टर')) + '</span>' +
+            '<span class="expenses-tx-filtercount' + (filterCount ? '' : ' hidden') +
+            '" data-expenses-tx-filter-count>' + (filterCount || '') + '</span>' +
+            '</button>' +
+            '</div>' +
+            '<div class="expenses-tx-chips" role="group" aria-label="' +
+            escapeHtml(L('Transaction type', 'लेन-देन प्रकार')) + '">' + chips + '</div>' +
+            '<div class="expenses-tx-month">' +
+            '<button type="button" class="expenses-tx-monthnav" id="expenses-tx-prev"' +
+            (allTime ? ' disabled' : '') + ' aria-label="' +
+            escapeHtml(L('Previous month', 'पिछला महीना')) + '">' +
+            '<i class="bi bi-chevron-left"></i></button>' +
+            '<span class="expenses-tx-monthlabel" id="expenses-tx-monthlabel">' +
+            escapeHtml(expensesTxMonthLabel()) + '</span>' +
+            '<button type="button" class="expenses-tx-monthnav" id="expenses-tx-next"' +
+            (allTime ? ' disabled' : '') + ' aria-label="' +
+            escapeHtml(L('Next month', 'अगला महीना')) + '">' +
+            '<i class="bi bi-chevron-right"></i></button>' +
+            '<button type="button" class="expenses-tx-alltime' + (allTime ? ' active' : '') +
+            '" id="expenses-tx-alltime" aria-pressed="' + (allTime ? 'true' : 'false') + '">' +
+            escapeHtml(L('All time', 'सभी समय')) + '</button>' +
+            '</div>' +
+            '<div class="expenses-tx-meta">' +
+            '<span id="expenses-tx-meta" aria-live="polite"></span>' +
+            '<label class="expenses-tx-sortwrap"><span class="saved-label">' +
+            escapeHtml(L('Sort', 'क्रम')) + '</span>' +
+            '<select id="expenses-tx-sort" aria-label="' +
+            escapeHtml(L('Sort transactions', 'लेन-देन क्रम')) + '">' + sortHtml + '</select></label>' +
+            '</div>' +
+            '<div class="expenses-tx-list" id="expenses-tx-list"></div>' +
+            '<button type="button" class="saved-btn soft expenses-tx-loadmore hidden" id="expenses-tx-loadmore">' +
+            escapeHtml(L('Load more', 'और दिखाएं')) + '</button>' +
+            '</div>';
+
+        expensesTxUpdateFilterBadge();
+        expensesTxUpdateSearchClear();
+        expensesTxRefresh();
+    }
+
+    function expensesTxResetAllFilters() {
+        expensesTxQuery = '';
+        expensesTxFilters = {
+            categoryId: '', accountId: '', status: '', paymentApp: '', from: '', to: ''
+        };
+        expensesTxType = 'all';
+        expensesTxSortKey = 'date_desc';
+        expensesTxVisible = 50;
+        renderExpensesTransactionsShell();
+    }
+
+    async function expensesTxRestoreById(id) {
+        const record = expensesTxRecordById(id);
+        if (!record || !record.deletedAt) return;
+        const legs = expensesTxGroupRecords(record).filter((item) => item.deletedAt);
+        if (!legs.length) return;
+        await expensesRestoreDeleted(legs);
+    }
+
+    async function expensesTxDeleteForeverById(id) {
+        const record = expensesTxRecordById(id);
+        if (!record) return;
+        const legs = expensesTxGroupRecords(record);
+        const confirmed = await showConfirmModal(
+            legs.length > 1
+                ? L('Delete both transfer entries forever? This cannot be undone.',
+                    'ट्रांसफर की दोनों प्रविष्टियां हमेशा के लिए हटाएं? इसे वापस नहीं लाया जा सकता।')
+                : L('Delete this transaction forever? This cannot be undone.',
+                    'यह लेन-देन हमेशा के लिए हटाएं? इसे वापस नहीं लाया जा सकता।'),
+            L('Delete forever', 'हमेशा हटाएं')
+        );
+        if (!confirmed) return;
+        const core = expensesCore();
+        if (!core || !expenseStore) return;
+        if (record.type === 'expense') {
+            let linked = [];
+            try {
+                const all = await expenseStore.allTransactions();
+                linked = core.linkedRefundRecords(record.id, all);
+            } catch (error) {
+                linked = [];
+            }
+            if (linked.length) {
+                showAppToast(L('Delete the linked refunds before deleting this expense.',
+                    'इस खर्च को हटाने से पहले जुड़े रिफंड हटाएं।'));
+                return;
+            }
+        }
+        let failed = false;
+        const originalIds = {};
+        for (let i = 0; i < legs.length; i++) {
+            try {
+                await expenseStore.deleteTransaction(legs[i].id, core.monthKey(legs[i].date), true);
+                if (expensesIsRefundType(legs[i].type) && legs[i].originalTransactionId) {
+                    originalIds[legs[i].originalTransactionId] = true;
+                }
+            } catch (error) {
+                failed = true;
+                if (error && error.code === 'VAULT_LOCKED') {
+                    markVaultLockedFromExpenses();
+                    return;
+                }
+            }
+        }
+        const ids = Object.keys(originalIds);
+        for (let i = 0; i < ids.length; i++) {
+            try { await expensesSyncRefundStatus(ids[i]); } catch (e) {}
+        }
+        await refreshExpensesAfterWrite();
+        showAppToast(failed
+            ? L('Some entries could not be deleted', 'कुछ प्रविष्टियां नहीं हट सकीं')
+            : L('Deleted forever', 'हमेशा के लिए हटा दिया'));
+    }
+
+    function refreshExpensesFilterCopy() {
+        const title = savedEl('expenses-filter-title');
+        if (title) title.textContent = L('Filters', 'फ़िल्टर');
+        const close = savedEl('expenses-filter-close');
+        if (close) close.setAttribute('aria-label', L('Close', 'बंद करें'));
+        setExpensesLabel('expenses-filter-category-label', L('Category', 'श्रेणी'));
+        setExpensesLabel('expenses-filter-account-label', L('Account', 'खाता'));
+        setExpensesLabel('expenses-filter-status-label', L('Status', 'स्थिति'));
+        setExpensesLabel('expenses-filter-app-label', L('Payment app', 'पेमेंट ऐप'));
+        setExpensesLabel('expenses-filter-from-label', L('From date', 'से तारीख'));
+        setExpensesLabel('expenses-filter-to-label', L('To date', 'तक तारीख'));
+        const note = savedEl('expenses-filter-note');
+        if (note) {
+            note.textContent = L(
+                'Date range applies within the selected month, or across all time.',
+                'तारीख सीमा चुने महीने के अंदर, या सभी समय पर लागू होती है।'
+            );
+        }
+        const apply = savedEl('expenses-filter-apply');
+        if (apply) apply.textContent = L('Apply filters', 'फ़िल्टर लगाएं');
+        const clear = savedEl('expenses-filter-clear');
+        if (clear) clear.textContent = L('Clear all', 'सभी साफ करें');
+    }
+
+    function expensesFilterPopulate() {
+        const core = expensesCore();
+        if (!core || !expensesCatalog) return;
+        const categories = Array.isArray(expensesCatalog.categories) ? expensesCatalog.categories : [];
+        const accounts = Array.isArray(expensesCatalog.accounts) ? expensesCatalog.accounts : [];
+
+        const catSelect = savedEl('expenses-filter-category');
+        if (catSelect) {
+            let html = '<option value="">' + escapeHtml(L('All categories', 'सभी श्रेणियां')) + '</option>';
+            ['expense', 'income'].forEach((type) => {
+                const list = categories.filter((cat) => cat.type === type && !cat.isArchived);
+                if (!list.length) return;
+                list.sort((a, b) => (a.sortOrder || 999) - (b.sortOrder || 999));
+                html += '<optgroup label="' +
+                    escapeHtml(type === 'expense' ? L('Expense', 'खर्च') : L('Income', 'आय')) + '">';
+                list.forEach((cat) => {
+                    html += '<option value="' + escapeHtml(cat.id) + '">' +
+                        escapeHtml(core.categoryLabel(cat, uiLang)) + '</option>';
+                });
+                html += '</optgroup>';
+            });
+            catSelect.innerHTML = html;
+            catSelect.value = expensesTxFilters.categoryId || '';
+        }
+
+        const accSelect = savedEl('expenses-filter-account');
+        if (accSelect) {
+            let html = '<option value="">' + escapeHtml(L('All accounts', 'सभी खाते')) + '</option>';
+            accounts.filter((account) => !account.isArchived).forEach((account) => {
+                html += '<option value="' + escapeHtml(account.id) + '">' +
+                    escapeHtml(core.accountLabel(account, uiLang)) + '</option>';
+            });
+            accSelect.innerHTML = html;
+            accSelect.value = expensesTxFilters.accountId || '';
+        }
+
+        const statusSelect = savedEl('expenses-filter-status');
+        if (statusSelect) {
+            const statuses = ['completed', 'pending', 'failed', 'cancelled', 'refunded',
+                'partially_refunded', 'needs_review'];
+            let html = '<option value="">' + escapeHtml(L('All statuses', 'सभी स्थितियां')) + '</option>';
+            statuses.forEach((status) => {
+                html += '<option value="' + status + '">' +
+                    escapeHtml(expensesStatusLabel(status)) + '</option>';
+            });
+            statusSelect.innerHTML = html;
+            statusSelect.value = expensesTxFilters.status || '';
+        }
+
+        const appSelect = savedEl('expenses-filter-app');
+        if (appSelect) {
+            const apps = core.PAYMENT_APPS.slice();
+            let html = '<option value="">' + escapeHtml(L('All apps', 'सभी ऐप')) + '</option>';
+            apps.forEach((app) => {
+                html += '<option value="' + escapeHtml(app) + '">' +
+                    escapeHtml(expensesPaymentAppLabel(app)) + '</option>';
+            });
+            appSelect.innerHTML = html;
+            appSelect.value = expensesTxFilters.paymentApp || '';
+        }
+
+        const from = savedEl('expenses-filter-from');
+        if (from) from.value = expensesTxFilters.from || '';
+        const to = savedEl('expenses-filter-to');
+        if (to) to.value = expensesTxFilters.to || '';
+    }
+
+    function openExpensesFilterSheet() {
+        bindExpensesFilterEvents();
+        if (!expenseStore || !expensesReady || expensesLocked || expenseStore.isLocked()) return;
+        const show = () => {
+            refreshExpensesFilterCopy();
+            expensesFilterPopulate();
+            const overlay = savedEl('expenses-filter-overlay');
+            if (!overlay) return;
+            expensesCaptureDialogFocus('expenses-filter-overlay');
+            overlay.classList.remove('hidden');
+            expensesTxFilterOpen = true;
+            syncSavedBodyLock();
+            setTimeout(() => {
+                if (expensesTxFilterOpen) savedEl('expenses-filter-category')?.focus();
+            }, 150);
+        };
+        if (expensesCatalog) {
+            show();
+            return;
+        }
+        expenseStore.getCatalog().then((catalog) => {
+            expensesCatalog = catalog;
+            show();
+        }).catch((error) => {
+            if (error && error.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+            else expensesHandleError(error);
+        });
+    }
+
+    function closeExpensesFilterSheet() {
+        const overlay = savedEl('expenses-filter-overlay');
+        if (!overlay) return;
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#expenses-filter-overlay')) active.blur();
+        overlay.classList.add('hidden');
+        expensesTxFilterOpen = false;
+        syncSavedBodyLock();
+        expensesRestoreDialogFocus('expenses-filter-overlay', 'expenses-tx-filter');
+    }
+
+    function applyExpensesFilterSheet() {
+        const from = String(savedEl('expenses-filter-from')?.value || '');
+        const to = String(savedEl('expenses-filter-to')?.value || '');
+        if (from && to && from > to) {
+            showAppToast(L('From date must be before To date.', 'से तारीख तक तारीख से पहले होनी चाहिए।'));
+            return;
+        }
+        expensesTxFilters = {
+            categoryId: String(savedEl('expenses-filter-category')?.value || ''),
+            accountId: String(savedEl('expenses-filter-account')?.value || ''),
+            status: String(savedEl('expenses-filter-status')?.value || ''),
+            paymentApp: String(savedEl('expenses-filter-app')?.value || ''),
+            from: from,
+            to: to
+        };
+        closeExpensesFilterSheet();
+        expensesTxApply(true);
+        expensesTxUpdateFilterBadge();
+        setTimeout(() => {
+            if (!expensesTxFilterOpen) savedEl('expenses-tx-filter')?.focus();
+        }, 0);
+    }
+
+    function clearExpensesFilterSheet() {
+        expensesTxFilters = {
+            categoryId: '', accountId: '', status: '', paymentApp: '', from: '', to: ''
+        };
+        closeExpensesFilterSheet();
+        expensesTxApply(true);
+        expensesTxUpdateFilterBadge();
+        setTimeout(() => {
+            if (!expensesTxFilterOpen) savedEl('expenses-tx-filter')?.focus();
+        }, 0);
+        showAppToast(L('Filters cleared', 'फ़िल्टर साफ हो गए'));
+    }
+
+    function bindExpensesFilterEvents() {
+        if (expensesFilterBound) return;
+        expensesFilterBound = true;
+        const overlay = savedEl('expenses-filter-overlay');
+        overlay?.addEventListener('click', (event) => {
+            if (event.target === overlay) closeExpensesFilterSheet();
+        });
+        savedEl('expenses-filter-close')?.addEventListener('click', () => closeExpensesFilterSheet());
+        savedEl('expenses-filter-apply')?.addEventListener('click', () => applyExpensesFilterSheet());
+        savedEl('expenses-filter-clear')?.addEventListener('click', () => clearExpensesFilterSheet());
+    }
+
+    // ============================================================
+    // Dashboard (WP-8)
+    // One month at a time. Core summarize/categoryBreakdown exclude
+    // transfers and non-completed entries from verified totals.
+    // ============================================================
+
+    function expensesDashPad2(value) {
+        return (value < 10 ? '0' : '') + String(value);
+    }
+
+    function expensesDashMonthKey(period) {
+        const core = expensesCore();
+        const today = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+        let year = Number(today.slice(0, 4));
+        let month = Number(today.slice(5, 7));
+        if (period === 'last') {
+            month -= 1;
+            if (month < 1) {
+                month = 12;
+                year -= 1;
+            }
+        }
+        return String(year) + '-' + expensesDashPad2(month);
+    }
+
+    function expensesDashMonthName(key) {
+        const parts = String(key || '').split('-');
+        if (parts.length < 2) return key || '';
+        const d = new Date(Number(parts[0]), Number(parts[1]) - 1, 1);
+        if (isNaN(d.getTime())) return key || '';
+        return d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
+            month: 'long',
+            year: 'numeric'
+        });
+    }
+
+    function expensesDashSignedAmount(minor) {
+        const core = expensesCore();
+        if (!core) return '';
+        const value = Number(minor) || 0;
+        return (value > 0 ? '+' : '') + core.formatAmountMinor(value);
+    }
+
+    function expensesDashScanAvailable() {
+        const plugin = window.Capacitor && window.Capacitor.Plugins &&
+            window.Capacitor.Plugins.ExpenseOcr;
+        return typeof openExpenseScan === 'function' && !!plugin;
+    }
+
+    function expensesDashCategoryLabel(entry) {
+        if (!entry) return '';
+        return uiLang === 'hi' && entry.nameHi ? entry.nameHi : (entry.name || '');
+    }
+
+    function expensesDashRecordById(id) {
+        const list = expensesDashRecords;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && String(list[i].id) === String(id)) return list[i];
+        }
+        return null;
+    }
+
+    function expensesDashPercent(share) {
+        const pct = Math.round((Number(share) || 0) * 100);
+        if (pct > 0 && pct < 1) return '<1%';
+        return pct + '%';
+    }
+
+    function expensesDashDayLabel(date) {
+        const parts = String(date || '').split('-');
+        if (parts.length !== 3) return String(date || '');
+        const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+        if (isNaN(d.getTime())) return String(date || '');
+        return d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
+            weekday: 'short',
+            day: 'numeric',
+            month: 'short'
+        });
+    }
+
+    function expensesDashLoadingMarkup() {
+        return '<div class="expenses-dash-loading" aria-hidden="true">' +
+            '<div class="expenses-dash-grid">' +
+            '<div class="expenses-skel-card"></div>' +
+            '<div class="expenses-skel-card"></div>' +
+            '</div>' +
+            '<div class="expenses-skel-row"></div>' +
+            '<div class="expenses-skel-row"></div>' +
+            '<div class="expenses-skel-row"></div>' +
+            '</div>';
+    }
+
+    function expensesDashStatCard(kind, label, value, meta) {
+        return '<div class="expenses-dash-stat ' + kind + '">' +
+            '<span class="expenses-dash-statlabel">' + escapeHtml(label) + '</span>' +
+            '<b class="expenses-dash-statvalue">' + value + '</b>' +
+            '<span class="expenses-dash-statmeta">' + meta + '</span>' +
+            '</div>';
+    }
+
+    function expensesDashDraftPreview(draft) {
+        const raw = draft && (draft.previewDataUrl || draft.preview || draft.thumbnail);
+        return typeof raw === 'string' && raw.indexOf('data:image/') === 0 ? raw : '';
+    }
+
+    function expensesDashDraftCard(draft) {
+        if (!draft) return '';
+        const core = expensesCore();
+        const fields = draft.fields || {};
+        const id = escapeHtml(String(draft.id || ''));
+        const title = fields.merchant || draft.merchant || draft.fileName ||
+            L('Scanned receipt', 'स्कैन की रसीद');
+        const amountMinor = Number(fields.amountMinor || draft.amountMinor);
+        const amount = core && amountMinor > 0
+            ? '<span class="expenses-amount expenses-dash-draftamt">' +
+                escapeHtml(core.formatAmountMinor(amountMinor)) + '</span>'
+            : '';
+        const preview = expensesDashDraftPreview(draft);
+        const thumb = preview
+            ? '<img class="expenses-dash-draftthumb" src="' + escapeHtml(preview) + '" alt="">'
+            : '<span class="expenses-dash-draftthumb placeholder"><i class="bi bi-receipt" aria-hidden="true"></i></span>';
+        return '<div class="expenses-dash-draft">' +
+            thumb +
+            '<span class="expenses-dash-draftmain">' +
+            '<span class="expenses-dash-drafttitle">' + escapeHtml(title) + '</span>' +
+            amount +
+            '</span>' +
+            '<span class="expenses-dash-draftactions">' +
+            '<button type="button" class="saved-btn soft expenses-dash-draftbtn" data-expenses-dash-draft-resume="' +
+            id + '">' + escapeHtml(L('Resume', 'जारी रखें')) + '</button>' +
+            '<button type="button" class="saved-btn soft expenses-dash-draftbtn" data-expenses-dash-draft-discard="' +
+            id + '">' + escapeHtml(L('Discard', 'हटाएं')) + '</button>' +
+            '</span>' +
+            '</div>';
+    }
+
+    function expensesDashRecentRow(record) {
+        const core = expensesCore();
+        if (!core || !record) return '';
+        const isTransfer = record.type === 'transfer';
+        const isRefund = expensesIsRefundType(record.type);
+        const cat = expensesTxCategoryFor(record);
+        let icon = record.type === 'income' ? 'bi-arrow-down-left-circle'
+            : isRefund ? 'bi-arrow-counterclockwise' : 'bi-arrow-up-right-circle';
+        if (cat && cat.iconKey && !isRefund) icon = cat.iconKey;
+        let title;
+        let sub;
+        if (isTransfer) {
+            icon = 'bi-arrow-left-right';
+            title = expensesTxAccountName(record.accountId) + ' → ' +
+                expensesTxAccountName(record.transferAccountId);
+            sub = L('Transfer', 'स्थानांतरण');
+        } else {
+            title = record.merchant || (cat ? core.categoryLabel(cat, uiLang)
+                : (record.type === 'income' ? L('Income', 'आय')
+                    : isRefund ? L('Refund', 'रिफंड') : L('Expense', 'खर्च')));
+            const bits = [];
+            if (isRefund) {
+                bits.push(record.type === 'reversal' ? L('Reversal', 'उलटा') : L('Refund', 'रिफंड'));
+            }
+            if (cat && (record.merchant || isRefund)) bits.push(core.categoryLabel(cat, uiLang));
+            const account = expensesDashRecordAccount(record.accountId);
+            if (account) bits.push(account);
+            sub = bits.map(escapeHtml).join(' · ');
+        }
+        const amountClass = record.type === 'income' ? 'income'
+            : isRefund ? 'refund'
+                : record.type === 'transfer' ? 'transfer' : 'expense';
+        const amount = (isTransfer ? ''
+            : record.type === 'income' ? '+'
+                : isRefund ? '−' : '') +
+            core.formatAmountMinor(record.amountMinor);
+        const chip = record.status && record.status !== 'completed'
+            ? '<span class="expenses-chip">' + escapeHtml(expensesStatusLabel(record.status)) + '</span>'
+            : '';
+        return '<button type="button" class="expenses-dash-row" data-expenses-dash-edit="' +
+            escapeHtml(String(record.id)) + '">' +
+            '<span class="expenses-dash-rowicon"><i class="bi ' + escapeHtml(icon) + '" aria-hidden="true"></i></span>' +
+            '<span class="expenses-dash-rowmain">' +
+            '<span class="expenses-dash-rowtitle">' + escapeHtml(title) + '</span>' +
+            (sub ? '<span class="expenses-dash-rowsub">' + sub + '</span>' : '') +
+            '</span>' +
+            '<span class="expenses-dash-rowright">' +
+            '<span class="expenses-amount expenses-dash-rowamt ' + amountClass + '">' +
+            escapeHtml(amount) + '</span>' + chip +
+            '</span>' +
+            '</button>';
+    }
+
+    function expensesDashRecordAccount(accountId) {
+        const core = expensesCore();
+        if (!core || !expensesCatalog || !accountId) return '';
+        const account = core.accountById(expensesCatalog.accounts, accountId);
+        return account ? core.accountLabel(account, uiLang) : '';
+    }
+
+    function expensesDashCategoryMarkup(entries) {
+        if (!entries.length) {
+            return '<p class="expenses-dash-emptyline">' +
+                escapeHtml(L('No completed expenses in this period.', 'इस अवधि में कोई पूरा खर्च नहीं।')) +
+                '</p>';
+        }
+        const total = entries.reduce((sum, entry) => sum + (Number(entry.amountMinor) || 0), 0);
+        const top = entries.slice(0, 6);
+        const rest = entries.slice(6);
+        let html = '';
+        top.forEach((entry) => {
+            const share = total ? (Number(entry.amountMinor) || 0) / total : 0;
+            const width = Math.max(share * 100, 2);
+            html += '<div class="expenses-dash-catrow">' +
+                '<div class="expenses-dash-cathead">' +
+                '<span class="expenses-dash-catname"><i class="bi ' +
+                escapeHtml(entry.iconKey || 'bi-tag') + '" aria-hidden="true"></i>' +
+                escapeHtml(expensesDashCategoryLabel(entry)) + '</span>' +
+                '<span class="expenses-dash-catmeta">' +
+                '<span class="expenses-amount">' +
+                escapeHtml(expensesCore().formatAmountMinor(entry.amountMinor)) + '</span>' +
+                '<em>' + expensesDashPercent(share) + '</em></span>' +
+                '</div>' +
+                '<span class="expenses-dash-bar"><i style="width:' + width.toFixed(1) + '%"></i></span>' +
+                '</div>';
+        });
+        if (rest.length) {
+            const restAmount = rest.reduce((sum, entry) => sum + (Number(entry.amountMinor) || 0), 0);
+            const share = total ? restAmount / total : 0;
+            const width = Math.max(share * 100, 2);
+            html += '<div class="expenses-dash-catrow other">' +
+                '<div class="expenses-dash-cathead">' +
+                '<span class="expenses-dash-catname"><i class="bi bi-grid" aria-hidden="true"></i>' +
+                escapeHtml(L('Other', 'अन्य')) + '</span>' +
+                '<span class="expenses-dash-catmeta">' +
+                '<span class="expenses-amount">' +
+                escapeHtml(expensesCore().formatAmountMinor(restAmount)) + '</span>' +
+                '<em>' + expensesDashPercent(share) + '</em></span>' +
+                '</div>' +
+                '<span class="expenses-dash-bar"><i style="width:' + width.toFixed(1) + '%"></i></span>' +
+                '</div>';
+        }
+        return html;
+    }
+
+    function expensesDashChartMarkup(days) {
+        const core = expensesCore();
+        if (!core || !days.length) return '';
+        let max = 0;
+        let weekTotal = 0;
+        days.forEach((day) => {
+            const spent = Number(day.spentMinor) || 0;
+            weekTotal += spent;
+            if (spent > max) max = spent;
+        });
+        const today = core.todayIso();
+        let cols = '';
+        days.forEach((day) => {
+            const spent = Number(day.spentMinor) || 0;
+            const pct = max ? Math.max((spent / max) * 100, spent > 0 ? 3 : 0) : 0;
+            const date = String(day.date || '');
+            const parts = date.split('-');
+            let weekday = date;
+            let dayNum = '';
+            if (parts.length === 3) {
+                const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+                if (!isNaN(d.getTime())) {
+                    weekday = d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
+                        weekday: 'short'
+                    });
+                    dayNum = String(d.getDate());
+                }
+            }
+            const label = L('Spent', 'खर्च') + ' ' + core.formatAmountMinor(spent) +
+                ' ' + L('on', 'को') + ' ' + expensesDashDayLabel(date);
+            cols += '<div class="expenses-dash-col' + (date === today ? ' today' : '') + '"' +
+                ' role="img" aria-label="' + escapeHtml(label) + '">' +
+                '<span class="expenses-dash-colbar"><i style="height:' + pct.toFixed(1) + '%"></i></span>' +
+                '<span class="expenses-dash-colday">' + escapeHtml(weekday) + '</span>' +
+                '<span class="expenses-dash-coldate">' + escapeHtml(dayNum) + '</span>' +
+                '</div>';
+        });
+        return '<div class="expenses-dash-chart-head">' +
+            '<span class="expenses-dash-charttotal"><span class="expenses-amount">' +
+            escapeHtml(core.formatAmountMinor(weekTotal)) + '</span> ' +
+            escapeHtml(L('this week', 'इस हफ्ते')) + '</span>' +
+            '</div>' +
+            '<div class="expenses-dash-chart">' + cols + '</div>';
+    }
+
+    function expensesDashQuickActions() {
+        const canAdd = typeof openExpensesSheet === 'function';
+        if (!canAdd) return '';
+        const scan = expensesDashScanAvailable()
+            ? '<button type="button" class="saved-btn soft expenses-dash-action" data-expenses-dash-scan>' +
+                '<i class="bi bi-camera" aria-hidden="true"></i> ' +
+                escapeHtml(L('Scan', 'स्कैन')) + '</button>'
+            : '';
+        return '<div class="expenses-dash-actions">' +
+            '<button type="button" class="saved-btn primary expenses-dash-action" data-expenses-dash-add="expense">' +
+            escapeHtml(L('Add expense', 'खर्च जोड़ें')) + '</button>' +
+            '<button type="button" class="saved-btn soft expenses-dash-action" data-expenses-dash-add="income">' +
+            escapeHtml(L('Add income', 'आय जोड़ें')) + '</button>' +
+            scan +
+            '</div>';
+    }
+
+    function expensesDashEmptyMarkup(month, hasElsewhere) {
+        const monthName = expensesDashMonthName(month);
+        let html;
+        if (hasElsewhere) {
+            html = '<div class="expenses-card expenses-dash-empty">' +
+                '<span class="expenses-shell-icon"><i class="bi bi-calendar3" aria-hidden="true"></i></span>' +
+                '<h3>' + escapeHtml(L('No transactions in ' + monthName, monthName + ' में कोई लेन-देन नहीं')) + '</h3>' +
+                '<p>' + escapeHtml(L('Add one for this month, or switch to the other month.',
+                    'इस महीने के लिए एक जोड़ें, या दूसरे महीने पर जाएं।')) + '</p>' +
+                '<div class="expenses-dash-empty-actions">' +
+                '<button type="button" class="saved-btn primary" data-expenses-dash-add="expense">' +
+                escapeHtml(L('Add expense', 'खर्च जोड़ें')) + '</button>' +
+                '<button type="button" class="saved-btn soft" data-expenses-home-period="' +
+                (expensesDashPeriod === 'this' ? 'last' : 'this') + '">' +
+                escapeHtml(expensesDashPeriod === 'this'
+                    ? L('View last month', 'पिछला महीना देखें')
+                    : L('View this month', 'इस महीने को देखें')) + '</button>' +
+                '</div></div>';
+        } else {
+            const scan = expensesDashScanAvailable()
+                ? '<button type="button" class="saved-btn soft" data-expenses-dash-scan>' +
+                    escapeHtml(L('Scan a receipt', 'रसीद स्कैन करें')) + '</button>'
+                : '';
+            html = '<div class="expenses-card expenses-dash-empty">' +
+                '<span class="expenses-shell-icon"><i class="bi bi-wallet2" aria-hidden="true"></i></span>' +
+                '<h3>' + escapeHtml(L('Add your first expense', 'अपना पहला खर्च जोड़ें')) + '</h3>' +
+                '<p>' + escapeHtml(L('Track spending, income and transfers. Everything stays encrypted on this device.',
+                    'खर्च, आय और ट्रांसफर ट्रैक करें। सब कुछ इस डिवाइस पर एन्क्रिप्टेड रहता है।')) + '</p>' +
+                '<div class="expenses-dash-empty-actions">' +
+                '<button type="button" class="saved-btn primary" data-expenses-dash-add="expense">' +
+                escapeHtml(L('Add expense', 'खर्च जोड़ें')) + '</button>' + scan +
+                '</div></div>';
+        }
+        return html;
+    }
+
+    function expensesDashErrorMarkup() {
+        return '<div class="expenses-dash-error" role="alert">' +
+            '<i class="bi bi-exclamation-triangle" aria-hidden="true"></i>' +
+            '<p>' + escapeHtml(L('Could not load the dashboard. Your data is unchanged.',
+                'डैशबोर्ड लोड नहीं हो सका। आपका डेटा सुरक्षित है।')) + '</p>' +
+            '<button type="button" class="saved-btn soft" data-expenses-home-retry>' +
+            escapeHtml(L('Retry', 'फिर कोशिश करें')) + '</button>' +
+            '</div>';
+    }
+
+    function expensesDashReviewMarkup(drafts, needsReview) {
+        if (!drafts.length && !needsReview.length) return '';
+        let draftsHtml = '';
+        if (drafts.length) {
+            let cards = '';
+            drafts.forEach((draft) => { cards += expensesDashDraftCard(draft); });
+            draftsHtml = '<div class="expenses-dash-drafts">' + cards + '</div>';
+        }
+        let reviewRows = '';
+        needsReview.forEach((record) => { reviewRows += expensesDashRecentRow(record); });
+        return '<section class="expenses-dash-section expenses-dash-review">' +
+            '<div class="expenses-dash-shead"><h3>' +
+            escapeHtml(L('To review', 'समीक्षा बाकी')) + '</h3><span>' +
+            escapeHtml(String(drafts.length + needsReview.length)) + '</span></div>' +
+            draftsHtml + reviewRows +
+            '</section>';
+    }
+
+    function expensesDashContentMarkup(month, summary, categories, days, recent) {
+        const core = expensesCore();
+        const drafts = expensesDashDrafts;
+        const needsReview = expensesDashRecords.filter((record) =>
+            record && !record.deletedAt && record.status === 'needs_review');
+        const reviewCount = drafts.length + needsReview.length;
+        const reviewMeta = reviewCount
+            ? L((drafts.length ? drafts.length + ' scan' + (drafts.length === 1 ? '' : 's') + ' · ' : '') +
+                needsReview.length + ' transaction' + (needsReview.length === 1 ? '' : 's') + ' to check',
+              'जांच बाकी')
+            : L('All caught up', 'सब देख लिया');
+
+        let html = '<div class="expenses-dash-grid">' +
+            expensesDashStatCard('spent', L('Spent', 'खर्च'),
+                '<span class="expenses-amount">' + escapeHtml(core.formatAmountMinor(summary.spentMinor)) + '</span>',
+                escapeHtml(L(summary.expenseCount + (summary.expenseCount === 1 ? ' expense' : ' expenses'),
+                    summary.expenseCount + ' खर्च'))) +
+            expensesDashStatCard('received', L('Received', 'प्राप्त'),
+                '<span class="expenses-amount">' + escapeHtml(core.formatAmountMinor(summary.receivedMinor)) + '</span>',
+                escapeHtml(L(summary.incomeCount + (summary.incomeCount === 1 ? ' income' : ' incomes'),
+                    summary.incomeCount + ' आय'))) +
+            expensesDashStatCard('net', L('Net cash flow', 'नेट कैश फ्लो'),
+                '<span class="expenses-amount">' + escapeHtml(expensesDashSignedAmount(summary.netMinor)) + '</span>',
+                escapeHtml(L('Received minus spent', 'प्राप्त में से खर्च'))) +
+            expensesDashStatCard('review', L('To review', 'समीक्षा बाकी'),
+                escapeHtml(String(reviewCount)), escapeHtml(reviewMeta)) +
+            '</div>';
+
+        html += expensesDashReviewMarkup(drafts, needsReview);
+
+        html += '<section class="expenses-dash-section">' +
+            '<div class="expenses-dash-shead"><h3>' +
+            escapeHtml(L('Category breakdown', 'श्रेणी विवरण')) + '</h3><span>' +
+            escapeHtml(expensesDashMonthName(month)) + '</span></div>' +
+            expensesDashCategoryMarkup(categories) +
+            '</section>';
+
+        html += '<section class="expenses-dash-section">' +
+            '<div class="expenses-dash-shead"><h3>' +
+            escapeHtml(L('Last 7 days', 'पिछले 7 दिन')) + '</h3>' +
+            '<span class="expenses-dash-sheadnote">' +
+            escapeHtml(L('Daily spending', 'रोज का खर्च')) + '</span></div>' +
+            expensesDashChartMarkup(days) +
+            '</section>';
+
+        if (recent.length) {
+            html += '<section class="expenses-dash-section">' +
+                '<div class="expenses-dash-shead"><h3>' +
+                escapeHtml(L('Recent transactions', 'हाल के लेन-देन')) + '</h3>' +
+                '<button type="button" class="expenses-dash-link" data-expenses-dash-viewall>' +
+                escapeHtml(L('View all', 'सभी देखें')) + '</button></div>';
+            const groups = core.groupByDate(recent);
+            groups.forEach((group) => {
+                html += '<div class="expenses-dash-daylabel">' +
+                    escapeHtml(expensesDashDayLabel(group.date)) + '</div>';
+                group.records.forEach((record) => {
+                    html += expensesDashRecentRow(record);
+                });
+            });
+            html += '</section>';
+        }
+
+        html += expensesDashQuickActions();
+        return html;
+    }
+
+    function renderExpensesDashboardShell() {
+        const shell = savedEl('expenses-shell');
+        if (!shell) return;
+        const month = expensesDashMonthKey(expensesDashPeriod);
+        const periodBtn = (period, label) =>
+            '<button type="button" class="expenses-dash-periodbtn' +
+            (expensesDashPeriod === period ? ' active' : '') + '" data-expenses-home-period="' + period +
+            '" aria-pressed="' + (expensesDashPeriod === period ? 'true' : 'false') + '">' +
+            escapeHtml(label) + '</button>';
+        shell.innerHTML = '<div class="expenses-dash">' +
+            '<div class="expenses-dash-top">' +
+            '<div class="expenses-dash-period" role="group" aria-label="' +
+            escapeHtml(L('Dashboard period', 'डैशबोर्ड अवधि')) + '">' +
+            periodBtn('this', L('This month', 'इस महीने')) +
+            periodBtn('last', L('Last month', 'पिछला महीना')) +
+            '</div>' +
+            '<span class="expenses-dash-monthname">' +
+            escapeHtml(expensesDashMonthName(month)) + '</span>' +
+            '</div>' +
+            '<div class="expenses-dash-content" id="expenses-dash-content">' +
+            expensesDashLoadingMarkup() +
+            '</div>' +
+            '</div>';
+        expensesDashRefresh();
+    }
+
+    function expensesDashRefresh() {
+        const core = expensesCore();
+        if (!core || !expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked()) {
+            return Promise.resolve();
+        }
+        const month = expensesDashMonthKey(expensesDashPeriod);
+        const token = ++expensesDashRequest;
+        const content = savedEl('expenses-dash-content');
+        if (content) content.innerHTML = expensesDashLoadingMarkup();
+
+        const today = core.todayIso();
+        const chartFrom = core.addDaysIso(today, -6);
+        const chartTo = today;
+        const chartMonths = [chartFrom.slice(0, 7), chartTo.slice(0, 7)];
+        const extraMonths = chartMonths.filter((key, index) =>
+            key && key !== month && chartMonths.indexOf(key) === index);
+
+        const catalogPromise = expensesCatalog
+            ? Promise.resolve(expensesCatalog)
+            : expenseStore.getCatalog().then((catalog) => {
+                if (token === expensesDashRequest) expensesCatalog = catalog;
+                return catalog;
+            });
+        const draftsPromise = expenseDraftCount > 0
+            ? expenseStore.listDrafts().catch(() => [])
+            : Promise.resolve([]);
+        const monthsPromise = expenseStore.listMonths().catch(() => []);
+        const extraPromise = Promise.all(extraMonths.map((key) =>
+            expenseStore.loadMonth(key).catch(() => [])));
+
+        return Promise.all([
+            expenseStore.loadMonth(month),
+            catalogPromise,
+            draftsPromise,
+            monthsPromise,
+            extraPromise
+        ]).then((result) => {
+            if (token !== expensesDashRequest) return;
+            const records = Array.isArray(result[0]) ? result[0] : [];
+            const catalog = result[1] || { categories: [], accounts: [] };
+            expensesCatalog = catalog;
+            expensesDashRecords = records;
+            const drafts = (Array.isArray(result[2]) ? result[2] : [])
+                .filter((draft) => draft && draft.status === 'review');
+            expensesDashDrafts = drafts;
+            const months = Array.isArray(result[3]) ? result[3] : [];
+            const extras = Array.isArray(result[4]) ? result[4] : [];
+
+            const summary = core.summarize(records);
+            const categories = core.categoryBreakdown(records, catalog.categories);
+            const filtered = core.filterTransactions(records, {
+                includeDeleted: false,
+                categories: catalog.categories,
+                accounts: catalog.accounts,
+                sort: 'date_desc'
+            });
+            const recent = filtered.slice(0, 10);
+            let chartRecords = records.slice();
+            extras.forEach((list) => {
+                if (Array.isArray(list)) chartRecords = chartRecords.concat(list);
+            });
+            const days = core.dailyTotals(chartRecords, chartFrom, chartTo);
+
+            const target = savedEl('expenses-dash-content');
+            if (!target) return;
+            const monthEmpty = summary.count === 0 && drafts.length === 0;
+            if (monthEmpty) {
+                const hasElsewhere = months.some((key) => key !== month) ||
+                    expenseTransactionCount > 0;
+                target.innerHTML = expensesDashEmptyMarkup(month, hasElsewhere);
+                return;
+            }
+            target.innerHTML = expensesDashContentMarkup(month, summary, categories, days, recent);
+        }).catch((error) => {
+            if (token !== expensesDashRequest) return;
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            if (isExpenseStoreError(error && error.code)) {
+                expensesHandleError(error);
+                return;
+            }
+            const target = savedEl('expenses-dash-content');
+            if (target) target.innerHTML = expensesDashErrorMarkup();
+        });
+    }
+
+    function expensesDashFindDraft(id) {
+        const list = expensesDashDrafts;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i] && String(list[i].id) === String(id)) return list[i];
+        }
+        return null;
+    }
+
+    function expensesDashResumeDraft(id) {
+        const draft = expensesDashFindDraft(id);
+        if (!draft) return;
+        if (typeof window.openExpenseReview === 'function') {
+            window.openExpenseReview(draft);
+            return;
+        }
+        showAppToast(L('Receipt review will be available with receipt scanning.',
+            'रसीद समीक्षा रसीद स्कैनिंग के साथ उपलब्ध होगी।'));
+    }
+
+    async function expensesDashDiscardDraft(id) {
+        const draft = expensesDashFindDraft(id);
+        if (!draft || !expenseStore) return;
+        const confirmed = await showConfirmModal(
+            L('Discard this scanned receipt?', 'यह स्कैन की रसीद हटाएं?'),
+            L('Discard', 'हटाएं')
+        );
+        if (!confirmed) return;
+        const plugin = expensesOcrPlugin();
+        try {
+            await expenseStore.deleteDraft(draft.id);
+            if (plugin && draft.imageToken && plugin.deleteTemp) {
+                try { await plugin.deleteTemp({ token: draft.imageToken }); } catch (e) {}
+            }
+            if (plugin && draft.shareId && plugin.ackPendingShare) {
+                try { await plugin.ackPendingShare({ shareId: draft.shareId }); } catch (e) {}
+            }
+            await refreshExpenseCounts();
+            renderExpensesDashboardShell();
+            showAppToast(L('Scan discarded', 'स्कैन हटा दिया'));
+        } catch (error) {
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            expensesHandleError(error);
+        }
+    }
+
+    // ============================================================
+    // Reports (WP-9)
+    // Range is month-granular, max 24 months per view. Transfers are
+    // excluded from spending totals; account flow includes both legs.
+    // ============================================================
+
+    function expensesReportEnsureCustomDefault() {
+        if (expensesReportCustomFrom && expensesReportCustomTo) return;
+        const core = expensesCore();
+        const today = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+        const key = today.slice(0, 7);
+        if (!expensesReportCustomFrom) expensesReportCustomFrom = key;
+        if (!expensesReportCustomTo) expensesReportCustomTo = key;
+    }
+
+    function expensesReportMonthInput(value) {
+        const text = String(value || '').trim();
+        if (/^\d{4}-\d{2}$/.test(text)) return text;
+        const match = /^(\d{4})-(\d{2})/.exec(text);
+        return match ? match[1] + '-' + match[2] : '';
+    }
+
+    function expensesReportMonthIndex(month) {
+        const parts = String(month || '').split('-');
+        if (parts.length !== 2) return null;
+        const y = Number(parts[0]);
+        const m = Number(parts[1]);
+        if (!isFinite(y) || !isFinite(m) || m < 1 || m > 12) return null;
+        return y * 12 + (m - 1);
+    }
+
+    function expensesReportRecentMonths(count) {
+        const core = expensesCore();
+        const today = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+        const index = expensesReportMonthIndex(today.slice(0, 7));
+        if (index == null) return [];
+        const months = [];
+        for (let i = count - 1; i >= 0; i--) {
+            const value = index - i;
+            months.push(String(Math.floor(value / 12)) + '-' + core.pad2((value % 12) + 1));
+        }
+        return months;
+    }
+
+    function expensesReportMonthShort(month) {
+        const index = expensesReportMonthIndex(month);
+        if (index == null) return String(month || '');
+        const y = Math.floor(index / 12);
+        const m = (index % 12) + 1;
+        const label = new Date(y, m - 1, 1)
+            .toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', { month: 'short' });
+        return label + ' ' + String(y).slice(2);
+    }
+
+    function expensesReportMonthName(month) {
+        const index = expensesReportMonthIndex(month);
+        if (index == null) return String(month || '');
+        const y = Math.floor(index / 12);
+        const m = (index % 12) + 1;
+        return new Date(y, m - 1, 1)
+            .toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
+                month: 'long',
+                year: 'numeric'
+            });
+    }
+
+    function expensesReportChartAmount(minor) {
+        const value = Math.abs(Number(minor) || 0) / 100;
+        const trim = (text) => text.replace(/\.0$/, '');
+        if (value >= 10000000) return '₹' + trim((value / 10000000).toFixed(1)) + 'Cr';
+        if (value >= 100000) return '₹' + trim((value / 100000).toFixed(1)) + 'L';
+        if (value >= 1000) return '₹' + trim((value / 1000).toFixed(1)) + 'k';
+        return '₹' + Math.round(value);
+    }
+
+    function expensesReportDestroyCharts() {
+        expensesReportChartSeq += 1;
+        expensesReportCharts.forEach((chart) => {
+            try { chart.destroy(); } catch (e) { /* chart already gone */ }
+        });
+        expensesReportCharts = [];
+    }
+
+    function expensesReportResolvedRange() {
+        const core = expensesCore();
+        if (!core) return null;
+        if (expensesReportPreset === 'custom') {
+            expensesReportEnsureCustomDefault();
+            const fromBounds = core.monthBounds(expensesReportCustomFrom);
+            const toBounds = core.monthBounds(expensesReportCustomTo);
+            if (!fromBounds || !toBounds || expensesReportCustomFrom > expensesReportCustomTo) return null;
+            const span = expensesReportMonthIndex(expensesReportCustomTo) -
+                expensesReportMonthIndex(expensesReportCustomFrom) + 1;
+            if (!isFinite(span) || span < 1 || span > 24) return null;
+            return {
+                preset: 'custom',
+                from: fromBounds.from,
+                to: toBounds.to,
+                fromMonth: expensesReportCustomFrom,
+                toMonth: expensesReportCustomTo
+            };
+        }
+        const bounds = core.rangeForPreset(expensesReportPreset);
+        if (!bounds) return null;
+        return {
+            preset: expensesReportPreset,
+            from: bounds.from,
+            to: bounds.to,
+            fromMonth: bounds.from.slice(0, 7),
+            toMonth: bounds.to.slice(0, 7)
+        };
+    }
+
+    function expensesReportPresetLabel(preset) {
+        if (preset === 'last_month') return L('Last month', 'पिछला महीना');
+        if (preset === 'last_3_months') return L('Last 3 months', 'पिछले 3 महीने');
+        if (preset === 'this_year') return L('This year', 'यह साल');
+        if (preset === 'custom') return L('Custom', 'कस्टम');
+        return L('This month', 'इस महीने');
+    }
+
+    function expensesReportShortDate(iso) {
+        const parts = String(iso || '').split('-');
+        if (parts.length !== 3) return String(iso || '');
+        const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+        if (isNaN(d.getTime())) return String(iso || '');
+        return d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric'
+        });
+    }
+
+    function expensesReportRangeLabel(range) {
+        if (!range) return '';
+        if (range.preset === 'this_year') {
+            return L('This year', 'यह साल') + ' · ' + range.from.slice(0, 4);
+        }
+        if (range.fromMonth === range.toMonth) {
+            return expensesDashMonthName(range.fromMonth);
+        }
+        return expensesReportShortDate(range.from) + ' – ' + expensesReportShortDate(range.to);
+    }
+
+    function expensesReportCountText(count) {
+        const n = Number(count) || 0;
+        return L(n + (n === 1 ? ' transaction' : ' transactions'), n + ' लेन-देन');
+    }
+
+    function expensesReportEmptyLine(text) {
+        return '<p class="expenses-report-emptyline">' + escapeHtml(text) + '</p>';
+    }
+
+    function expensesReportRow(label, sub, amountHtml, shareText, icon) {
+        return '<div class="expenses-report-row">' +
+            '<span class="expenses-report-main">' +
+            '<span class="expenses-report-name">' +
+            (icon ? '<i class="bi ' + escapeHtml(icon) + '" aria-hidden="true"></i>' : '') +
+            escapeHtml(label) + '</span>' +
+            (sub ? '<span class="expenses-report-sub">' + escapeHtml(sub) + '</span>' : '') +
+            '</span>' +
+            '<span class="expenses-report-right">' +
+            '<span class="expenses-amount expenses-report-amt">' + amountHtml + '</span>' +
+            (shareText ? '<em>' + escapeHtml(shareText) + '</em>' : '') +
+            '</span>' +
+            '</div>';
+    }
+
+    function expensesReportSection(title, noteHtml, body) {
+        return '<section class="expenses-card expenses-report-section">' +
+            '<div class="expenses-report-shead"><h3>' + escapeHtml(title) + '</h3>' +
+            (noteHtml ? '<span>' + noteHtml + '</span>' : '') +
+            '</div>' + body + '</section>';
+    }
+
+    function expensesReportCustomMarkup() {
+        const core = expensesCore();
+        const today = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+        const currentMonth = today.slice(0, 7);
+        const hidden = expensesReportPreset === 'custom' ? '' : ' hidden';
+        return '<div class="expenses-report-custom' + hidden + '">' +
+            '<div class="expenses-field-row">' +
+            '<div class="expenses-field">' +
+            '<label class="saved-label" for="expenses-report-from">' +
+            escapeHtml(L('From month', 'किस महीने से')) + '</label>' +
+            '<input id="expenses-report-from" type="month" autocomplete="off" placeholder="YYYY-MM" max="' +
+            escapeHtml(currentMonth) + '" value="' + escapeHtml(expensesReportCustomFrom) + '">' +
+            '</div>' +
+            '<div class="expenses-field">' +
+            '<label class="saved-label" for="expenses-report-to">' +
+            escapeHtml(L('To month', 'किस महीने तक')) + '</label>' +
+            '<input id="expenses-report-to" type="month" autocomplete="off" placeholder="YYYY-MM" max="' +
+            escapeHtml(currentMonth) + '" value="' + escapeHtml(expensesReportCustomTo) + '">' +
+            '</div>' +
+            '</div>' +
+            '<div class="expenses-field-error" id="expenses-report-range-error" role="alert" hidden></div>' +
+            '<button type="button" class="saved-btn primary expenses-report-apply" data-expenses-report-apply>' +
+            escapeHtml(L('Apply range', 'अवधि लागू करें')) + '</button>' +
+            '</div>';
+    }
+
+    function expensesReportSummaryMarkup(range, summary, avgMinor, elapsedDays, highest) {
+        const core = expensesCore();
+        const highHtml = highest
+            ? '<div class="expenses-report-high">' +
+                '<span class="expenses-report-highmain">' +
+                '<i class="bi bi-graph-up-arrow" aria-hidden="true"></i>' +
+                '<span><b>' + escapeHtml(L('Highest day', 'सबसे ज़्यादा खर्च वाला दिन')) + '</b>' +
+                '<small>' + escapeHtml(expensesDashDayLabel(highest.date)) + '</small></span></span>' +
+                '<span class="expenses-amount expenses-report-highamt">' +
+                escapeHtml(core.formatAmountMinor(highest.spentMinor)) + '</span>' +
+                '</div>'
+            : expensesReportEmptyLine(L('No spending in this range.',
+                'इस अवधि में कोई खर्च नहीं।'));
+        return expensesReportSection(
+            L('Summary', 'सारांश'),
+            escapeHtml(expensesReportRangeLabel(range)),
+            '<div class="expenses-dash-grid">' +
+            expensesDashStatCard('spent', L('Spent', 'खर्च'),
+                '<span class="expenses-amount">' +
+                escapeHtml(core.formatAmountMinor(summary.spentMinor)) + '</span>',
+                escapeHtml(expensesReportCountText(summary.expenseCount))) +
+            expensesDashStatCard('received', L('Received', 'प्राप्त'),
+                '<span class="expenses-amount">' +
+                escapeHtml(core.formatAmountMinor(summary.receivedMinor)) + '</span>',
+                escapeHtml(expensesReportCountText(summary.incomeCount))) +
+            expensesDashStatCard('net', L('Net cash flow', 'नेट कैश फ्लो'),
+                '<span class="expenses-amount">' +
+                escapeHtml(expensesDashSignedAmount(summary.netMinor)) + '</span>',
+                escapeHtml(L('Received minus spent', 'प्राप्त में से खर्च'))) +
+            expensesDashStatCard('review', L('Avg spend / day', 'औसत खर्च प्रति दिन'),
+                '<span class="expenses-amount">' +
+                escapeHtml(core.formatAmountMinor(avgMinor)) + '</span>',
+                escapeHtml(L('over ' + elapsedDays + (elapsedDays === 1 ? ' day' : ' days'),
+                    elapsedDays + ' दिनों पर'))) +
+            '</div>' + highHtml
+        );
+    }
+
+    function expensesReportMomDelta(kind, data) {
+        const core = expensesCore();
+        if (!data.previousMinor) {
+            return '<span class="expenses-report-momdelta flat">' +
+                escapeHtml(L('No amount last month', 'पिछले महीने कोई रकम नहीं')) + '</span>';
+        }
+        if (!data.deltaMinor) {
+            return '<span class="expenses-report-momdelta flat">' +
+                escapeHtml(L('No change', 'कोई बदलाव नहीं')) + '</span>';
+        }
+        const up = data.deltaMinor > 0;
+        const good = kind === 'spent' ? !up : up;
+        const percent = kind === 'net' || data.percent == null
+            ? ''
+            : '<em>' + escapeHtml((up ? '+' : '') + data.percent.toFixed(1) + '%') + '</em>';
+        return '<span class="expenses-report-momdelta ' + (good ? 'good' : 'bad') + '">' +
+            '<i class="bi ' + (up ? 'bi-arrow-up' : 'bi-arrow-down') + '" aria-hidden="true"></i>' +
+            '<span class="expenses-amount">' +
+            escapeHtml(core.formatAmountMinor(Math.abs(data.deltaMinor))) + '</span>' +
+            percent +
+            '</span>';
+    }
+
+    function expensesReportMomentumMarkup(series) {
+        if (!Array.isArray(series) || series.length < 2) return '';
+        const core = expensesCore();
+        const current = series[series.length - 1];
+        const previous = series[series.length - 2];
+        const total = current.spentMinor + current.receivedMinor +
+            previous.spentMinor + previous.receivedMinor;
+        const note = escapeHtml(expensesReportMonthName(current.month) +
+            L(' so far vs ', ' अब तक बनाम ') + expensesReportMonthName(previous.month));
+        if (!total) {
+            return expensesReportSection(
+                L('Month-over-month', 'महीने-दर-महीने'),
+                note,
+                expensesReportEmptyLine(L('No activity this month or last month.',
+                    'इस महीने या पिछले महीने कोई गतिविधि नहीं।'))
+            );
+        }
+        const mom = core.monthOverMonth(current, previous);
+        const card = (kind, label, data) =>
+            '<div class="expenses-report-momcard">' +
+            '<span class="expenses-report-momlabel">' + escapeHtml(label) + '</span>' +
+            '<span class="expenses-amount expenses-report-momamt">' +
+            escapeHtml(core.formatAmountMinor(data.currentMinor)) + '</span>' +
+            '<span class="expenses-report-momprev">' +
+            escapeHtml(L('Last month', 'पिछले महीने')) + ' ' +
+            '<span class="expenses-amount">' +
+            escapeHtml(core.formatAmountMinor(data.previousMinor)) + '</span></span>' +
+            expensesReportMomDelta(kind, data) +
+            '</div>';
+        return expensesReportSection(
+            L('Month-over-month', 'महीने-दर-महीने'),
+            note,
+            '<div class="expenses-report-mom">' +
+            card('spent', L('Spent', 'खर्च'), mom.spent) +
+            card('received', L('Received', 'प्राप्त'), mom.received) +
+            card('net', L('Net cash flow', 'नेट कैश फ्लो'), mom.net) +
+            '</div>'
+        );
+    }
+
+    function expensesReportTrendMarkup(series) {
+        if (!Array.isArray(series) || !series.length) return '';
+        const first = series[0].month;
+        const last = series[series.length - 1].month;
+        const note = escapeHtml(L('Last 6 months', 'पिछले 6 महीने') + ' · ' +
+            expensesReportMonthName(first) + ' – ' + expensesReportMonthName(last));
+        const active = series.some((entry) =>
+            entry.spentMinor > 0 || entry.receivedMinor > 0);
+        const body = expensesHideAmounts
+            ? expensesReportEmptyLine(L('Amounts are hidden. Charts are paused while amounts are hidden.',
+                'रकम छिपी है। रकम छिपी रहने तक चार्ट रोके गए हैं।'))
+            : active
+            ? '<div class="expenses-report-chart">' +
+                '<canvas id="expenses-report-trend-chart" role="img" aria-label="' +
+                escapeHtml(L('Bar chart of monthly spending and income for the last 6 months',
+                    'पिछले 6 महीनों के मासिक खर्च और आय का बार चार्ट')) + '"></canvas>' +
+                '</div>'
+            : expensesReportEmptyLine(L('No income or spending in the last 6 months.',
+                'पिछले 6 महीनों में कोई आय या खर्च नहीं।'));
+        return expensesReportSection(
+            L('Income vs expense', 'आय बनाम खर्च'),
+            note,
+            body
+        );
+    }
+
+    function expensesReportMethodChartMarkup(entries) {
+        if (expensesHideAmounts || !entries.length) return '';
+        return '<div class="expenses-report-chart expenses-report-methodchart">' +
+            '<canvas id="expenses-report-method-chart" role="img" aria-label="' +
+            escapeHtml(L('Doughnut chart of spending by payment method',
+                'पेमेंट तरीके से खर्च का डोनट चार्ट')) + '"></canvas>' +
+            '</div>';
+    }
+
+    function expensesReportRenderCharts() {
+        expensesReportDestroyCharts();
+        const core = expensesCore();
+        if (!core || expensesView !== 'reports' || expensesHideAmounts) return;
+        const trendCanvas = savedEl('expenses-report-trend-chart');
+        const methodCanvas = savedEl('expenses-report-method-chart');
+        if (!trendCanvas && !methodCanvas) return;
+        const token = expensesReportChartSeq;
+
+        loadVendor('chart').then(() => {
+            if (token !== expensesReportChartSeq || expensesView !== 'reports' ||
+                expensesHideAmounts || !window.Chart) {
+                return;
+            }
+            const palette = ['#A9703F', '#2F7D5B', '#C79A45', '#B4503B',
+                '#7C4B24', '#4FB08A', '#D9A56E', '#8C6A4B'];
+            const textColor = '#8C6A4B';
+            const strongText = '#3A2415';
+            const gridColor = 'rgba(169,112,63,0.14)';
+
+            if (trendCanvas && trendCanvas.isConnected) {
+                const series = core.monthlyTotals(
+                    expensesReportAnalyticsRecords, expensesReportRecentMonths(6));
+                const chart = new window.Chart(trendCanvas.getContext('2d'), {
+                    type: 'bar',
+                    data: {
+                        labels: series.map((entry) => expensesReportMonthShort(entry.month)),
+                        datasets: [
+                            {
+                                label: L('Spent', 'खर्च'),
+                                data: series.map((entry) => entry.spentMinor),
+                                backgroundColor: 'rgba(180,80,59,0.82)',
+                                borderRadius: 6,
+                                maxBarThickness: 26
+                            },
+                            {
+                                label: L('Received', 'प्राप्त'),
+                                data: series.map((entry) => entry.receivedMinor),
+                                backgroundColor: 'rgba(47,125,91,0.82)',
+                                borderRadius: 6,
+                                maxBarThickness: 26
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: false,
+                        interaction: { mode: 'index', intersect: false },
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: {
+                                    color: strongText,
+                                    boxWidth: 10,
+                                    boxHeight: 10,
+                                    padding: 10,
+                                    font: { size: 11, family: 'Manrope, sans-serif' }
+                                }
+                            },
+                            tooltip: {
+                                callbacks: {
+                                    label: (item) => ' ' + item.dataset.label + ': ' +
+                                        core.formatAmountMinor(item.parsed.y)
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                grid: { display: false },
+                                ticks: {
+                                    color: textColor,
+                                    font: { size: 10, family: 'Manrope, sans-serif' }
+                                }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: gridColor },
+                                ticks: {
+                                    color: textColor,
+                                    maxTicksLimit: 5,
+                                    font: { size: 10, family: 'Manrope, sans-serif' },
+                                    callback: (value) => expensesReportChartAmount(value)
+                                }
+                            }
+                        }
+                    }
+                });
+                expensesReportCharts.push(chart);
+            }
+
+            if (methodCanvas && methodCanvas.isConnected) {
+                const methods = core.paymentMethodBreakdown(expensesReportRecords);
+                const chart = new window.Chart(methodCanvas.getContext('2d'), {
+                    type: 'doughnut',
+                    data: {
+                        labels: methods.map((entry) => expensesPaymentMethodLabel(entry.key)),
+                        datasets: [{
+                            data: methods.map((entry) => entry.amountMinor),
+                            backgroundColor: methods.map((entry, index) =>
+                                palette[index % palette.length]),
+                            borderColor: 'rgba(255,248,236,0.9)',
+                            borderWidth: 2,
+                            hoverOffset: 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: false,
+                        cutout: '62%',
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: {
+                                    color: strongText,
+                                    boxWidth: 10,
+                                    boxHeight: 10,
+                                    padding: 8,
+                                    font: { size: 11, family: 'Manrope, sans-serif' }
+                                }
+                            },
+                            tooltip: {
+                                callbacks: {
+                                    label: (item) => ' ' + item.label + ': ' +
+                                        core.formatAmountMinor(item.parsed)
+                                }
+                            }
+                        }
+                    }
+                });
+                expensesReportCharts.push(chart);
+            }
+        }).catch(() => {
+            // Charts are optional; the tables below stay usable.
+        });
+    }
+
+    function expensesReportCategoriesMarkup(entries) {
+        if (!entries.length) {
+            return expensesReportEmptyLine(L('No completed expenses in this range.',
+                'इस अवधि में कोई पूरा खर्च नहीं।'));
+        }
+        const core = expensesCore();
+        let html = '';
+        entries.forEach((entry) => {
+            html += expensesReportRow(
+                expensesDashCategoryLabel(entry),
+                expensesReportCountText(entry.count),
+                escapeHtml(core.formatAmountMinor(entry.amountMinor)),
+                expensesDashPercent(entry.share),
+                entry.iconKey || 'bi-tag'
+            );
+        });
+        return html;
+    }
+
+    function expensesReportMerchantsMarkup(entries) {
+        if (!entries.length) {
+            return expensesReportEmptyLine(L('No merchants recorded in this range.',
+                'इस अवधि में कोई व्यापारी दर्ज नहीं।'));
+        }
+        const core = expensesCore();
+        let html = '';
+        entries.slice(0, 10).forEach((entry) => {
+            html += expensesReportRow(
+                entry.label || entry.key,
+                expensesReportCountText(entry.count),
+                escapeHtml(core.formatAmountMinor(entry.amountMinor)),
+                expensesDashPercent(entry.share),
+                'bi-shop'
+            );
+        });
+        return html;
+    }
+
+    function expensesReportSplitMarkup(entries, kind) {
+        const empty = kind === 'app'
+            ? L('No payment apps recorded in this range.', 'इस अवधि में कोई पेमेंट ऐप दर्ज नहीं।')
+            : L('No payment methods recorded in this range.', 'इस अवधि में कोई पेमेंट तरीका दर्ज नहीं।');
+        if (!entries.length) return expensesReportEmptyLine(empty);
+        const core = expensesCore();
+        let html = '';
+        entries.forEach((entry) => {
+            const label = kind === 'app'
+                ? expensesPaymentAppLabel(entry.key)
+                : expensesPaymentMethodLabel(entry.key);
+            html += expensesReportRow(
+                label,
+                expensesReportCountText(entry.count),
+                escapeHtml(core.formatAmountMinor(entry.amountMinor)),
+                expensesDashPercent(entry.share),
+                kind === 'app' ? 'bi-phone' : 'bi-credit-card'
+            );
+        });
+        return html;
+    }
+
+    function expensesReportAccountsMarkup(flows) {
+        const active = flows.filter((entry) =>
+            (Number(entry.inflowMinor) || 0) > 0 || (Number(entry.outflowMinor) || 0) > 0);
+        if (!active.length) {
+            return expensesReportEmptyLine(L('No account flow in this range.',
+                'इस अवधि में किसी खाते में कोई फ्लो नहीं।'));
+        }
+        const core = expensesCore();
+        active.sort((a, b) =>
+            ((Number(b.inflowMinor) || 0) + (Number(b.outflowMinor) || 0)) -
+            ((Number(a.inflowMinor) || 0) + (Number(a.outflowMinor) || 0)));
+        let html = '';
+        active.forEach((entry) => {
+            const name = uiLang === 'hi' && entry.nameHi ? entry.nameHi : entry.name;
+            const bits = [];
+            if ((Number(entry.inflowMinor) || 0) > 0) {
+                bits.push('<span class="expenses-amount expenses-report-flowamt in">+' +
+                    escapeHtml(core.formatAmountMinor(entry.inflowMinor)) + '</span>');
+            }
+            if ((Number(entry.outflowMinor) || 0) > 0) {
+                bits.push('<span class="expenses-amount expenses-report-flowamt out">−' +
+                    escapeHtml(core.formatAmountMinor(entry.outflowMinor)) + '</span>');
+            }
+            html += '<div class="expenses-report-row">' +
+                '<span class="expenses-report-main">' +
+                '<span class="expenses-report-name"><i class="bi bi-bank" aria-hidden="true"></i>' +
+                escapeHtml(name) + '</span>' +
+                '<span class="expenses-report-sub">' +
+                escapeHtml(expensesReportCountText(entry.count)) + '</span>' +
+                '</span>' +
+                '<span class="expenses-report-flow">' + bits.join('') + '</span>' +
+                '</div>';
+        });
+        return html;
+    }
+
+    function expensesReportCsvMarkup() {
+        const locked = expensesLocked || !expenseStore || expenseStore.isLocked();
+        const rangeDisabled = locked || expensesReportExporting || expensesReportVisibleCount <= 0;
+        const allDisabled = locked || expensesReportExporting || expenseTransactionCount <= 0;
+        return expensesReportSection(
+            L('CSV export', 'CSV एक्सपोर्ट'),
+            '',
+            '<p class="expenses-report-csvnote">' +
+            escapeHtml(L('CSV files are not encrypted. Anyone who gets the file can read it.',
+                'CSV फाइलें एन्क्रिप्टेड नहीं हैं। जिसके पास फाइल होगी वह पढ़ सकता है।')) + '</p>' +
+            '<div class="expenses-report-csv">' +
+            '<button type="button" class="saved-btn primary" data-expenses-report-export="range"' +
+            (rangeDisabled ? ' disabled' : '') + '>' +
+            escapeHtml(L('Export this range', 'इस अवधि का CSV')) + '</button>' +
+            '<button type="button" class="saved-btn soft" data-expenses-report-export="all"' +
+            (allDisabled ? ' disabled' : '') + '>' +
+            escapeHtml(L('Export all time', 'सारा CSV')) + '</button>' +
+            '</div>'
+        );
+    }
+
+    function expensesReportPdfMarkup() {
+        const locked = expensesLocked || !expenseStore || expenseStore.isLocked();
+        const pdfDisabled = locked || expensesReportExporting ||
+            expensesReportVisibleCount <= 0 || expensesHideAmounts;
+        const warnText = expensesHideAmounts
+            ? L('Unhide amounts to export the PDF report.',
+                'PDF रिपोर्ट एक्सपोर्ट करने के लिए रकम दिखाएँ।')
+            : '';
+        return expensesReportSection(
+            L('PDF monthly report', 'PDF मासिक रिपोर्ट'),
+            escapeHtml(L('Not encrypted', 'एन्क्रिप्टेड नहीं')),
+            '<p class="expenses-report-csvnote">' +
+            escapeHtml(L(
+                'A4 PDF with summary, category, person, merchant, payment and account tables. Uses Rs. instead of the rupee symbol and is not encrypted.',
+                'A4 PDF में सारांश, श्रेणी, व्यक्ति, व्यापारी, पेमेंट और खाता टेबल। इसमें ₹ की जगह Rs. रहता है और फाइल एन्क्रिप्टेड नहीं होती।'
+            )) + '</p>' +
+            '<p class="expenses-report-pdfwarn' + (warnText ? '' : ' hidden') +
+            '" id="expenses-report-pdf-warn" role="status"' +
+            (warnText ? '' : ' hidden') + '>' + escapeHtml(warnText) + '</p>' +
+            '<div class="expenses-report-csv expenses-report-pdf">' +
+            '<button type="button" class="saved-btn primary" data-expenses-report-pdf' +
+            (pdfDisabled ? ' disabled' : '') + '>' +
+            escapeHtml(L('Export PDF report', 'PDF रिपोर्ट एक्सपोर्ट करें')) + '</button>' +
+            '</div>'
+        );
+    }
+
+    function expensesReportErrorMarkup() {
+        return '<div class="expenses-dash-error" role="alert">' +
+            '<i class="bi bi-exclamation-triangle" aria-hidden="true"></i>' +
+            '<p>' + escapeHtml(L('Could not load reports. Your data is unchanged.',
+                'रिपोर्ट लोड नहीं हो सकी। आपका डेटा सुरक्षित है।')) + '</p>' +
+            '<button type="button" class="saved-btn soft" data-expenses-report-retry>' +
+            escapeHtml(L('Retry', 'फिर कोशिश करें')) + '</button>' +
+            '</div>';
+    }
+
+    function expensesReportContentMarkup(range, summary, avgMinor, elapsedDays, highest, catalog, series) {
+        const core = expensesCore();
+        const categories = core.categoryBreakdown(expensesReportRecords, catalog.categories);
+        const merchants = core.merchantBreakdown(expensesReportRecords);
+        const apps = core.paymentAppBreakdown(expensesReportRecords);
+        const methods = core.paymentMethodBreakdown(expensesReportRecords);
+        const flows = core.accountFlows(expensesReportRecords, catalog.accounts);
+
+        let html = expensesReportSummaryMarkup(range, summary, avgMinor, elapsedDays, highest);
+        html += expensesReportMomentumMarkup(series);
+        html += expensesReportTrendMarkup(series);
+        html += expensesReportSection(
+            L('Category breakdown', 'श्रेणी विवरण'),
+            escapeHtml(expensesReportCountText(summary.expenseCount)),
+            expensesReportCategoriesMarkup(categories)
+        );
+        html += expensesReportSection(
+            L('Top merchants', 'प्रमुख व्यापारी'),
+            escapeHtml(L('Top 10 by spend', 'खर्च के हिसाब से टॉप 10')),
+            expensesReportMerchantsMarkup(merchants)
+        );
+        html += expensesReportSection(
+            L('Payment app split', 'पेमेंट ऐप विभाजन'),
+            '',
+            expensesReportSplitMarkup(apps, 'app')
+        );
+        html += expensesReportSection(
+            L('Payment method split', 'पेमेंट तरीका विभाजन'),
+            '',
+            expensesReportMethodChartMarkup(methods) +
+                expensesReportSplitMarkup(methods, 'method')
+        );
+        html += expensesReportSection(
+            L('Account recorded flow', 'खातों का रिकॉर्डेड फ्लो'),
+            escapeHtml(L('Recorded flow — not a balance', 'रिकॉर्डेड फ्लो — बैलेंस नहीं')),
+            expensesReportAccountsMarkup(flows)
+        );
+        html += expensesReportPdfMarkup();
+        html += expensesReportCsvMarkup();
+        return html;
+    }
+
+    // ------------------------------------------------------------------
+    // People / udhaar (WP-28)
+    // ------------------------------------------------------------------
+
+    function expensesPersonFindById(id) {
+        const key = String(id || '');
+        for (let i = 0; i < expensesPeople.length; i++) {
+            if (expensesPeople[i].id === key) return expensesPeople[i];
+        }
+        return null;
+    }
+
+    function expensesPeoplePersonCard(row) {
+        const core = expensesCore();
+        if (!core || !row || !row.person) return '';
+        const person = row.person;
+        const stats = row.stats;
+        const name = escapeHtml(person.displayName);
+        const detail = [person.phoneLabel, person.notes].filter(Boolean).join(' · ');
+        const archived = person.isArchived
+            ? '<span class="expenses-person-chip">' +
+                escapeHtml(L('Archived', 'संग्रहीत')) + '</span>'
+            : '';
+        let side;
+        if (stats.linked) {
+            side = '<span class="expenses-person-money">' +
+                escapeHtml(core.formatAmountMinor(stats.pendingMinor)) + '</span>' +
+                '<span class="expenses-person-due">' +
+                (stats.pendingMinor > 0
+                    ? (stats.overdueMinor > 0
+                        ? escapeHtml(L(core.formatAmountMinor(stats.overdueMinor) + ' overdue',
+                            core.formatAmountMinor(stats.overdueMinor) + ' बकाया'))
+                        : escapeHtml(L('Udhaar pending', 'उधार बाकी')))
+                    : escapeHtml(L('Settled', 'हिसाब बराबर'))) +
+                '</span>';
+        } else {
+            side = '<span class="expenses-person-money is-muted">' +
+                escapeHtml(L('No link', 'लिंक नहीं')) + '</span>' +
+                '<span class="expenses-person-due">' +
+                escapeHtml(L('Not in Khata', 'खाते में नहीं')) + '</span>';
+        }
+        const meta = stats.linked
+            ? L(stats.openBills + ' open bill' + (stats.openBills === 1 ? '' : 's') +
+                ' · ' + stats.billCount + ' total',
+                stats.openBills + ' खुले बिल · कुल ' + stats.billCount)
+            : L('Link a Khata party to see the udhaar balance.',
+                'उधार बाकी देखने के लिए खाता पार्टी लिंक करें।');
+        const actions = stats.linked
+            ? '<button type="button" class="saved-btn soft expenses-person-action" ' +
+                'data-expenses-person-khata="' + escapeHtml(person.id) + '">' +
+                '<i class="bi bi-journal-text" aria-hidden="true"></i> ' +
+                escapeHtml(L('Khata bills', 'खाता बिल')) + '</button>'
+            : '<button type="button" class="saved-btn soft expenses-person-action" ' +
+                'data-expenses-person-edit="' + escapeHtml(person.id) + '">' +
+                '<i class="bi bi-link-45deg" aria-hidden="true"></i> ' +
+                escapeHtml(L('Link Khata', 'खाता लिंक करें')) + '</button>';
+        return '<article class="expenses-person-card' +
+            (person.isArchived ? ' is-archived' : '') + '">' +
+            '<button type="button" class="expenses-person-main" ' +
+            'data-expenses-person-edit="' + escapeHtml(person.id) + '">' +
+            '<span class="expenses-person-avatar" aria-hidden="true">' +
+            escapeHtml(ledgerInitial(person.displayName)) + '</span>' +
+            '<span class="expenses-person-text">' +
+            '<span class="expenses-person-name">' + name + archived + '</span>' +
+            (detail ? '<span class="expenses-person-sub">' +
+                escapeHtml(detail) + '</span>' : '') +
+            '<span class="expenses-person-meta">' + escapeHtml(meta) + '</span>' +
+            '</span><span class="expenses-person-side">' + side + '</span></button>' +
+            '<div class="expenses-person-actions">' + actions + '</div></article>';
+    }
+
+    function expensesPeoplePartyRow(party) {
+        const core = expensesCore();
+        if (!core || !party) return '';
+        return '<div class="expenses-person-party">' +
+            '<div class="expenses-person-party-text">' +
+            '<b>' + escapeHtml(party.name) + '</b>' +
+            '<small>' + escapeHtml([
+                party.phone,
+                party.openBills + L(' open', ' खुले'),
+                core.formatAmountMinor(party.pendingMinor) + L(' due', ' बाकी')
+            ].filter(Boolean).join(' · ')) + '</small></div>' +
+            '<button type="button" class="saved-btn soft expenses-person-party-link" ' +
+            'data-expenses-person-link-party="' + escapeHtml(party.key) + '">' +
+            escapeHtml(L('Link', 'लिंक')) + '</button></div>';
+    }
+
+    function expensesPeopleSummaryMarkup(summary) {
+        const core = expensesCore();
+        if (!core || !summary) return '';
+        const items = [
+            {
+                icon: 'bi-people',
+                label: L('People', 'लोग'),
+                value: String(summary.people)
+            },
+            {
+                icon: 'bi-journal-text',
+                label: L('Udhaar pending', 'उधार बाकी'),
+                value: core.formatAmountMinor(summary.pendingMinor)
+            },
+            {
+                icon: 'bi-exclamation-octagon',
+                label: L('Overdue', 'बकाया'),
+                value: core.formatAmountMinor(summary.overdueMinor),
+                alert: summary.overdueMinor > 0
+            },
+            {
+                icon: 'bi-link-45deg',
+                label: L('Linked', 'लिंक'),
+                value: summary.linked + '/' + summary.people
+            }
+        ];
+        return items.map((item) => '<div class="expenses-person-stat' +
+            (item.alert ? ' is-alert' : '') + '">' +
+            '<i class="bi ' + item.icon + '" aria-hidden="true"></i>' +
+            '<small>' + escapeHtml(item.label) + '</small>' +
+            '<b>' + escapeHtml(item.value) + '</b></div>').join('');
+    }
+
+    function expensesPeopleEmptyMarkup() {
+        return '<div class="expenses-budget-empty">' +
+            '<span class="expenses-budget-empty-icon">' +
+            '<i class="bi bi-people" aria-hidden="true"></i></span>' +
+            '<h3>' + escapeHtml(L('No people yet', 'अभी कोई व्यक्ति नहीं')) + '</h3>' +
+            '<p>' + escapeHtml(L(
+                'Add a person once, then link their Khata party. The udhaar balance stays in Khata and is never counted twice.',
+                'एक बार व्यक्ति जोड़ें, फिर उनकी खाता पार्टी लिंक करें। उधार बाकी खाते में ही रहता है, दो बार नहीं गिना जाता।'
+            )) + '</p>' +
+            '<button type="button" class="saved-btn primary expenses-budget-empty-btn" ' +
+            'data-expenses-person-add>' +
+            escapeHtml(L('Add person', 'व्यक्ति जोड़ें')) + '</button></div>';
+    }
+
+    function expensesPeopleErrorMarkup() {
+        return '<div class="expenses-budget-error">' +
+            '<p>' + escapeHtml(L('People could not be loaded.',
+                'लोग लोड नहीं हो सके।')) + '</p>' +
+            '<button type="button" class="saved-btn soft" data-expenses-person-retry>' +
+            escapeHtml(L('Retry', 'फिर कोशिश करें')) + '</button></div>';
+    }
+
+    function expensesPeopleRender(now) {
+        const core = expensesCore();
+        if (!core || expensesView !== 'people') return;
+        const summaryBox = savedEl('expenses-people-summary');
+        const partiesBox = savedEl('expenses-people-parties');
+        const list = savedEl('expenses-people-list');
+        if (!list) return;
+        const rows = core.peopleWithBalances(expensesPeople, ledgerBills, now);
+        const summary = core.peopleSummary(expensesPeople, ledgerBills, now);
+        if (summaryBox) summaryBox.innerHTML = expensesPeopleSummaryMarkup(summary);
+        if (partiesBox) {
+            const parties = core.khataPartySummaries(ledgerBills, expensesPeople, now)
+                .filter((party) => !party.linked);
+            partiesBox.innerHTML = parties.length
+                ? '<div class="expenses-person-parties-head">' +
+                    '<b>' + escapeHtml(L('Khata parties not linked',
+                        'बिना लिंक वाली खाता पार्टियां')) + '</b>' +
+                    '<small>' + escapeHtml(L('Link one to a person to show its balance.',
+                        'बाकी दिखाने के लिए किसी व्यक्ति से लिंक करें।')) + '</small></div>' +
+                    parties.map(expensesPeoplePartyRow).join('')
+                : '';
+        }
+        if (!rows.length) {
+            list.innerHTML = expensesPeopleEmptyMarkup();
+            return;
+        }
+        list.innerHTML = rows.map(expensesPeoplePersonCard).join('');
+    }
+
+    function expensesPeopleRefresh() {
+        const core = expensesCore();
+        if (!core || !expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked()) {
+            return Promise.resolve();
+        }
+        const token = ++expensesPeopleRequest;
+        const ledgerReady = ledgerLoaded ? Promise.resolve() : loadLedger();
+        return ledgerReady.then(() => expenseStore.getPeople()).then((people) => {
+            if (token !== expensesPeopleRequest) return;
+            expensesPeople = Array.isArray(people) ? people : [];
+            if (expensesView === 'people') expensesPeopleRender(new Date());
+            if (ledgerLoaded && !appLocked) renderLedger();
+        }).catch((error) => {
+            if (token !== expensesPeopleRequest) return;
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            const list = savedEl('expenses-people-list');
+            if (list) list.innerHTML = expensesPeopleErrorMarkup();
+        });
+    }
+
+    function expensesPeopleSyncCache() {
+        if (!expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked()) {
+            return Promise.resolve();
+        }
+        return expenseStore.getPeople().then((people) => {
+            expensesPeople = Array.isArray(people) ? people : [];
+            if (ledgerLoaded && !appLocked) renderLedger();
+        }).catch(() => {});
+    }
+
+    function expensesPersonOpenKhata(id) {
+        const person = expensesPersonFindById(id);
+        if (!person) return;
+        ledgerQuery = person.phoneLabel || person.displayName;
+        const search = savedEl('khata-search-input');
+        if (search) search.value = ledgerQuery;
+        openSavedPage('khata-page');
+        loadLedger().then(renderLedger);
+    }
+
+    function renderExpensesPeopleShell() {
+        const shell = savedEl('expenses-shell');
+        if (!shell) return;
+        shell.innerHTML = '<div class="expenses-budgets expenses-people">' +
+            '<div class="expenses-budget-toolbar">' +
+            '<div class="expenses-budget-intro">' +
+            '<h3>' + escapeHtml(L('People & udhaar', 'लोग और उधार')) + '</h3>' +
+            '<p>' + escapeHtml(L(
+                'One person, one Khata party. Balances come from Khata bills only.',
+                'एक व्यक्ति, एक खाता पार्टी। बाकी सिर्फ खाता बिलों से आती है।'
+            )) + '</p></div>' +
+            '<button type="button" class="saved-btn primary expenses-budget-add" ' +
+            'data-expenses-person-add>' +
+            '<i class="bi bi-plus-lg" aria-hidden="true"></i> ' +
+            escapeHtml(L('Add person', 'व्यक्ति जोड़ें')) + '</button></div>' +
+            '<div class="expenses-people-summary" id="expenses-people-summary"></div>' +
+            '<div class="expenses-people-parties" id="expenses-people-parties"></div>' +
+            '<div class="expenses-budget-list" id="expenses-people-list">' +
+            '<div class="expenses-budget-loading" role="status">' +
+            escapeHtml(L('Loading people…', 'लोग लोड हो रहे हैं…')) + '</div></div></div>';
+        expensesPeopleRefresh();
+    }
+
+    function renderExpensesReportsShell() {
+        const shell = savedEl('expenses-shell');
+        if (!shell) return;
+        expensesReportDestroyCharts();
+        expensesReportEnsureCustomDefault();
+        let range = expensesReportResolvedRange();
+        if (!range) {
+            expensesReportPreset = 'this_month';
+            expensesReportCustomFrom = '';
+            expensesReportCustomTo = '';
+            expensesReportEnsureCustomDefault();
+            range = expensesReportResolvedRange();
+        }
+
+        const presets = ['this_month', 'last_month', 'last_3_months', 'this_year', 'custom'];
+        let chips = '';
+        presets.forEach((preset) => {
+            const on = expensesReportPreset === preset;
+            chips += '<button type="button" class="expenses-tx-chip' + (on ? ' active' : '') +
+                '" data-expenses-report-preset="' + preset + '" aria-pressed="' +
+                (on ? 'true' : 'false') + '">' +
+                escapeHtml(expensesReportPresetLabel(preset)) + '</button>';
+        });
+
+        shell.innerHTML = '<div class="expenses-report">' +
+            '<div class="expenses-card expenses-report-presets-card">' +
+            '<div class="expenses-report-presets" role="group" aria-label="' +
+            escapeHtml(L('Report range', 'रिपोर्ट अवधि')) + '">' + chips + '</div>' +
+            '<div class="expenses-report-range" aria-live="polite">' +
+            escapeHtml(expensesReportRangeLabel(range)) + '</div>' +
+            expensesReportCustomMarkup() +
+            '</div>' +
+            '<div id="expenses-report-content" aria-live="polite">' + expensesDashLoadingMarkup() + '</div>' +
+            '</div>';
+        expensesReportsRefresh();
+    }
+
+    function expensesReportApplyCustom() {
+        const core = expensesCore();
+        const fromInput = savedEl('expenses-report-from');
+        const toInput = savedEl('expenses-report-to');
+        const error = savedEl('expenses-report-range-error');
+        const from = expensesReportMonthInput(fromInput && fromInput.value);
+        const to = expensesReportMonthInput(toInput && toInput.value);
+        const fail = (message) => {
+            if (error) {
+                error.textContent = message;
+                error.classList.remove('hidden');
+                error.removeAttribute('hidden');
+            }
+            if (fromInput) fromInput.setAttribute('aria-invalid', 'true');
+            if (toInput) toInput.setAttribute('aria-invalid', 'true');
+        };
+
+        if (error) {
+            error.textContent = '';
+            error.classList.add('hidden');
+            error.setAttribute('hidden', '');
+        }
+        if (fromInput) fromInput.removeAttribute('aria-invalid');
+        if (toInput) toInput.removeAttribute('aria-invalid');
+
+        if (!core || !core.monthBounds(from) || !core.monthBounds(to)) {
+            fail(L('Choose both months.', 'दोनों महीने चुनें।'));
+            return;
+        }
+        if (from > to) {
+            fail(L('Start month must be before the end month.',
+                'शुरुआती महीना आखिरी महीने से पहले होना चाहिए।'));
+            return;
+        }
+        const span = expensesReportMonthIndex(to) - expensesReportMonthIndex(from) + 1;
+        if (span > 24) {
+            fail(L('Choose 24 months or less.', '24 महीने या कम चुनें।'));
+            return;
+        }
+        expensesReportCustomFrom = from;
+        expensesReportCustomTo = to;
+        expensesReportPreset = 'custom';
+        renderExpensesReportsShell();
+    }
+
+    function expensesReportsRefresh() {
+        const core = expensesCore();
+        if (!core || !expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked()) {
+            return Promise.resolve();
+        }
+        expensesReportDestroyCharts();
+        const range = expensesReportResolvedRange();
+        const token = ++expensesReportRequest;
+        const content = savedEl('expenses-report-content');
+        if (content) content.innerHTML = expensesDashLoadingMarkup();
+        if (!range) {
+            if (content) content.innerHTML = expensesReportErrorMarkup();
+            return Promise.resolve();
+        }
+
+        const catalogPromise = expensesCatalog
+            ? Promise.resolve(expensesCatalog)
+            : expenseStore.getCatalog().then((catalog) => {
+                if (token === expensesReportRequest) expensesCatalog = catalog;
+                return catalog;
+            });
+
+        const analyticsMonths = expensesReportRecentMonths(6);
+        const analyticsFrom = analyticsMonths.length ? analyticsMonths[0] : range.fromMonth;
+        const analyticsTo = analyticsMonths.length
+            ? analyticsMonths[analyticsMonths.length - 1]
+            : range.toMonth;
+
+        return Promise.all([
+            expenseStore.listRange(range.fromMonth, range.toMonth),
+            expenseStore.listRange(analyticsFrom, analyticsTo),
+            catalogPromise
+        ]).then((result) => {
+            if (token !== expensesReportRequest) return;
+            const records = Array.isArray(result[0]) ? result[0] : [];
+            const analyticsRecords = Array.isArray(result[1]) ? result[1] : [];
+            const catalog = result[2] || { categories: [], accounts: [] };
+            expensesCatalog = catalog;
+            expensesReportRecords = records;
+            expensesReportAnalyticsRecords = analyticsRecords;
+            expensesReportVisibleCount = core.filterTransactions(records, {
+                from: range.from,
+                to: range.to
+            }).length;
+
+            const series = core.monthlyTotals(analyticsRecords, analyticsMonths);
+            const summary = core.summarize(records);
+            const days = core.dailyTotals(records, range.from, range.to);
+            let highest = null;
+            days.forEach((day) => {
+                const spent = Number(day.spentMinor) || 0;
+                if (spent > (highest ? highest.spentMinor : 0)) highest = day;
+            });
+            const today = core.todayIso();
+            let calcTo = range.to;
+            if (range.to > today) {
+                calcTo = range.from > today ? range.from : today;
+            }
+            const elapsedDays = Math.max(0, (core.dateDiffDays(range.from, calcTo) || 0) + 1);
+            const avgMinor = elapsedDays
+                ? Math.round(summary.spentMinor / elapsedDays)
+                : 0;
+
+            const target = savedEl('expenses-report-content');
+            if (!target) return;
+            target.innerHTML = expensesReportContentMarkup(
+                range, summary, avgMinor, elapsedDays, highest, catalog, series
+            );
+            expensesReportRefreshExportButtons();
+            expensesReportRenderCharts();
+        }).catch((error) => {
+            if (token !== expensesReportRequest) return;
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            if (isExpenseStoreError(error && error.code)) {
+                expensesHandleError(error);
+                return;
+            }
+            const target = savedEl('expenses-report-content');
+            if (target) target.innerHTML = expensesReportErrorMarkup();
+        });
+    }
+
+    function expensesReportRefreshExportButtons() {
+        const rangeBtn = document.querySelector('[data-expenses-report-export="range"]');
+        const allBtn = document.querySelector('[data-expenses-report-export="all"]');
+        const pdfBtn = document.querySelector('[data-expenses-report-pdf]');
+        const locked = expensesLocked || !expenseStore || expenseStore.isLocked();
+        if (rangeBtn) {
+            rangeBtn.disabled = locked || expensesReportExporting ||
+                expensesReportVisibleCount <= 0;
+        }
+        if (allBtn) {
+            allBtn.disabled = locked || expensesReportExporting ||
+                expenseTransactionCount <= 0;
+        }
+        if (pdfBtn) {
+            pdfBtn.disabled = locked || expensesReportExporting ||
+                expensesReportVisibleCount <= 0 || expensesHideAmounts;
+        }
+        const pdfWarn = savedEl('expenses-report-pdf-warn');
+        if (pdfWarn) {
+            const warnText = expensesHideAmounts
+                ? L('Unhide amounts to export the PDF report.',
+                    'PDF रिपोर्ट एक्सपोर्ट करने के लिए रकम दिखाएँ।')
+                : '';
+            pdfWarn.textContent = warnText;
+            if (warnText) {
+                pdfWarn.classList.remove('hidden');
+                pdfWarn.removeAttribute('hidden');
+            } else {
+                pdfWarn.classList.add('hidden');
+                pdfWarn.setAttribute('hidden', '');
+            }
+        }
+    }
+
+    function expensesReportCsvFilename() {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return 'expenses_' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' +
+            pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.csv';
+    }
+
+    async function writeExpensesCsv(filename, csv, title) {
+        const cap = window.Capacitor;
+        const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+        const share = cap && cap.Plugins && cap.Plugins.Share;
+        let written = false;
+        try {
+            if (fs && fs.writeFile && share && share.share) {
+                const result = await fs.writeFile({
+                    path: filename,
+                    data: csv,
+                    directory: 'CACHE',
+                    encoding: 'utf8'
+                });
+                written = true;
+                await share.share({ title, files: [result.uri] });
+                showAppToast(L('CSV shared', 'CSV शेयर हो गई'));
+                return true;
+            }
+
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            showAppToast(L('CSV downloaded', 'CSV डाउनलोड हो गई'));
+            return true;
+        } catch (e) {
+            const msg = String((e && e.message) || '');
+            if (!/abort|cancel/i.test(msg)) {
+                showAppToast(L('Could not export CSV', 'CSV एक्सपोर्ट नहीं हो सकी'));
+            }
+            return false;
+        } finally {
+            if (written) {
+                try { await fs.deleteFile({ path: filename, directory: 'CACHE' }); } catch (e) {}
+            }
+            await sweepExportCache();
+        }
+    }
+
+    async function exportExpensesCsv(scope) {
+        if (expensesReportExporting) return;
+        const core = expensesCore();
+        if (!core || !expenseStore || expensesLocked || expenseStore.isLocked()) return;
+
+        const confirmed = await showConfirmModal(
+            L('CSV file is not encrypted. Anyone who gets this file can read it.',
+                'CSV फाइल एन्क्रिप्टेड नहीं है। जिसके पास होगी वह पढ़ सकता है।'),
+            L('Export', 'एक्सपोर्ट')
+        );
+        if (!confirmed) return;
+
+        expensesReportExporting = true;
+        expensesReportRefreshExportButtons();
+        try {
+            const range = expensesReportResolvedRange();
+            const source = scope === 'all'
+                ? await expenseStore.allTransactions()
+                : expensesReportRecords;
+            let records = core.filterTransactions(source, {
+                includeDeleted: false,
+                includeTransferIn: false,
+                sort: 'date_asc'
+            });
+            if (scope !== 'all' && range) {
+                records = core.filterTransactions(records, {
+                    from: range.from,
+                    to: range.to,
+                    sort: 'date_asc'
+                });
+            }
+            if (!records.length) {
+                showAppToast(L('Nothing to export in this range',
+                    'इस अवधि में एक्सपोर्ट के लिए कुछ नहीं'));
+                return;
+            }
+            if (records.length > core.MAX_TRANSACTIONS) {
+                showAppToast(L('Too many records. Narrow the range.',
+                    'बहुत ज़्यादा रिकॉर्ड। अवधि छोटी करें।'));
+                return;
+            }
+
+            const catalog = expensesCatalog || { categories: [], accounts: [] };
+            const rows = records.map((record) => core.toCsvRow(record, {
+                categories: catalog.categories,
+                accounts: catalog.accounts,
+                lang: uiLang
+            }));
+            const csv = core.buildExpenseCsv(
+                rows,
+                core.EXPENSE_CSV_COLUMNS,
+                core.EXPENSE_CSV_NUMERIC_COLUMNS
+            );
+            const label = scope === 'all'
+                ? L('All time', 'सारा समय')
+                : expensesReportRangeLabel(range);
+            await writeExpensesCsv(
+                expensesReportCsvFilename(),
+                csv,
+                L('Expenses', 'खर्च') + (label ? ' · ' + label : '')
+            );
+        } catch (error) {
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            if (isExpenseStoreError(error && error.code)) {
+                expensesHandleError(error);
+                return;
+            }
+            showAppToast(L('Could not export CSV', 'CSV एक्सपोर्ट नहीं हो सकी'));
+        } finally {
+            await sweepExportCache();
+            expensesReportExporting = false;
+            expensesReportRefreshExportButtons();
+        }
+    }
+
+    // ============================================================
+    // PDF monthly report (WP-31)
+    // jsPDF's built-in WinAnsi fonts cannot render the rupee glyph or
+    // Devanagari, so exported PDFs use English labels, ASCII-sanitised data
+    // values and Rs. amounts. The HTML UI and CSV keep the localized copy.
+    // ============================================================
+
+    function expensesReportPdfMonthName(month, shortName) {
+        const parts = String(month || '').split('-');
+        const year = Number(parts[0]);
+        const index = Number(parts[1]);
+        const names = shortName
+            ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+            : ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+                'August', 'September', 'October', 'November', 'December'];
+        if (!isFinite(year) || !isFinite(index) || index < 1 || index > 12) {
+            return String(month || '');
+        }
+        return names[index - 1] + ' ' + year;
+    }
+
+    function expensesReportPdfRangeLabel(range) {
+        if (!range) return '';
+        const from = expensesReportPdfMonthName(range.fromMonth);
+        const to = expensesReportPdfMonthName(range.toMonth);
+        return from === to ? from : from + ' - ' + to;
+    }
+
+    function expensesReportPdfDate(iso, withWeekday) {
+        const parts = String(iso || '').split('-');
+        const year = Number(parts[0]);
+        const month = Number(parts[1]);
+        const day = Number(parts[2]);
+        if (!isFinite(year) || !isFinite(month) || !isFinite(day) ||
+            month < 1 || month > 12 || day < 1 || day > 31) {
+            return expensesReportPdfText(iso, '-');
+        }
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+            'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        let text = day + ' ' + months[month - 1] + ' ' + year;
+        if (withWeekday) {
+            const date = new Date(year, month - 1, day);
+            if (!isNaN(date.getTime())) text = days[date.getDay()] + ', ' + text;
+        }
+        return text;
+    }
+
+    function expensesReportPdfDateTime(date) {
+        const d = date instanceof Date ? date : new Date();
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+            'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const pad = (n) => (n < 10 ? '0' : '') + n;
+        return d.getDate() + ' ' + months[d.getMonth()] + ' ' + d.getFullYear() +
+            ', ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    }
+
+    function expensesReportPdfAscii(value) {
+        let text = String(value == null ? '' : value)
+            .replace(/\u20B9/g, 'Rs. ')
+            .replace(/[\u2018\u2019]/g, "'")
+            .replace(/[\u201C\u201D]/g, '"')
+            .replace(/\u2026/g, '...')
+            .replace(/[\u2013\u2014\u2212]/g, '-')
+            .replace(/[\u00B7\u2022]/g, '|')
+            .replace(/\u00A0/g, ' ');
+        try {
+            text = text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+        } catch (e) {
+            // Old WebViews without String.normalize keep the map above.
+        }
+        return text
+            .replace(/[^\x20-\x7E]+/g, '?')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function expensesReportPdfText(value, fallback) {
+        let text = expensesReportPdfAscii(value);
+        if (!/[A-Za-z0-9]/.test(text)) {
+            const alt = expensesReportPdfAscii(fallback);
+            text = /[A-Za-z0-9]/.test(alt) ? alt : (alt || '?');
+        }
+        return text;
+    }
+
+    function expensesReportPdfShare(share) {
+        const pct = (Number(share) || 0) * 100;
+        if (pct > 0 && pct < 1) return '<1%';
+        return Math.round(pct) + '%';
+    }
+
+    function expensesReportPdfPaymentAppLabel(app) {
+        const labels = {
+            phonepe: 'PhonePe',
+            gpay: 'Google Pay',
+            paytm: 'Paytm',
+            bhim: 'BHIM',
+            amazonpay: 'Amazon Pay',
+            bankapp: 'Bank app',
+            cred: 'CRED',
+            other: 'Other',
+            unknown: 'Unknown'
+        };
+        return labels[app] || expensesReportPdfText(app, 'Other');
+    }
+
+    function expensesReportPdfPaymentMethodLabel(method) {
+        const labels = {
+            upi: 'UPI',
+            cash: 'Cash',
+            card: 'Card',
+            bank_transfer: 'Bank transfer',
+            wallet: 'Wallet',
+            cheque: 'Cheque',
+            other: 'Other',
+            unknown: 'Unknown'
+        };
+        return labels[method] || expensesReportPdfText(method, 'Other');
+    }
+
+    function expensesReportPdfFilename() {
+        const d = new Date();
+        const pad = (n) => (n < 10 ? '0' : '') + n;
+        return 'expenses_report_' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' +
+            pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.pdf';
+    }
+
+    async function writeExpensesPdf(filename, base64, title) {
+        const cap = window.Capacitor;
+        const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+        const share = cap && cap.Plugins && cap.Plugins.Share;
+        let written = false;
+        try {
+            if (fs && fs.writeFile && share && share.share) {
+                const result = await fs.writeFile({
+                    path: filename,
+                    data: base64,
+                    directory: 'CACHE'
+                });
+                written = true;
+                await share.share({ title, files: [result.uri] });
+                showAppToast(L('PDF shared', 'PDF शेयर हो गई'));
+                return true;
+            }
+
+            const binary = atob(base64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const blob = new Blob([bytes], { type: 'application/pdf' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            showAppToast(L('PDF downloaded', 'PDF डाउनलोड हो गई'));
+            return true;
+        } catch (e) {
+            const msg = String((e && e.message) || '');
+            if (!/abort|cancel/i.test(msg)) {
+                showAppToast(L('Could not share the PDF', 'PDF शेयर नहीं हो सकी'));
+            }
+            return false;
+        } finally {
+            if (written) {
+                try { await fs.deleteFile({ path: filename, directory: 'CACHE' }); } catch (e) {}
+            }
+            await sweepExportCache();
+        }
+    }
+
+    function expensesReportBuildPdf(lib, core, range, records, catalog, people) {
+        const doc = new lib.jsPDF({ unit: 'mm', format: 'a4' });
+        const M = 14;
+        const PW = 210;
+        const W = PW - M * 2;
+        const PH = doc.internal.pageSize.height;
+        const BOTTOM = PH - 24;
+        const paper = [255, 253, 247];
+        const cream = [252, 247, 238];
+        const dark = [58, 36, 21];
+        const copper = [169, 112, 63];
+        const muted = [124, 100, 78];
+        const lineColor = [224, 205, 182];
+        const headerText = [255, 248, 236];
+        const gold = [242, 211, 164];
+        const stripe = [250, 245, 235];
+
+        const rangeLabel = expensesReportPdfRangeLabel(range);
+        const generated = expensesReportPdfDateTime(new Date());
+        const summary = core.summarize(records);
+        const days = core.dailyTotals(records, range.from, range.to);
+        let highest = null;
+        days.forEach((day) => {
+            const spent = Number(day.spentMinor) || 0;
+            if (spent > (highest ? highest.spentMinor : 0)) highest = day;
+        });
+        const today = core.todayIso();
+        let calcTo = range.to;
+        if (range.to > today) calcTo = range.from > today ? range.from : today;
+        const elapsedDays = Math.max(0, (core.dateDiffDays(range.from, calcTo) || 0) + 1);
+        const avgMinor = elapsedDays ? Math.round(summary.spentMinor / elapsedDays) : 0;
+        const catalogSafe = catalog || { categories: [], accounts: [] };
+        const categories = core.categoryBreakdown(records, catalogSafe.categories || []);
+        const persons = core.personBreakdown(records, people || []);
+        const merchants = core.merchantBreakdown(records).slice(0, 10);
+        const apps = core.paymentAppBreakdown(records);
+        const methods = core.paymentMethodBreakdown(records);
+        const flows = core.accountFlows(records, catalogSafe.accounts || [])
+            .filter((entry) => (Number(entry.inflowMinor) || 0) > 0 ||
+                (Number(entry.outflowMinor) || 0) > 0);
+        let totalFlow = 0;
+        flows.forEach((entry) => {
+            totalFlow += (Number(entry.inflowMinor) || 0) + (Number(entry.outflowMinor) || 0);
+        });
+        flows.forEach((entry) => {
+            entry.share = totalFlow
+                ? ((Number(entry.inflowMinor) || 0) + (Number(entry.outflowMinor) || 0)) / totalFlow
+                : 0;
+        });
+        flows.sort((a, b) =>
+            ((Number(b.inflowMinor) || 0) + (Number(b.outflowMinor) || 0)) -
+            ((Number(a.inflowMinor) || 0) + (Number(a.outflowMinor) || 0)));
+
+        const signed = (minor) => {
+            const n = Number(minor) || 0;
+            const formatted = core.formatAmountRs(n);
+            return n > 0 ? '+' + formatted : formatted;
+        };
+
+        let y = 0;
+
+        function fillPaper() {
+            doc.setFillColor(paper[0], paper[1], paper[2]);
+            doc.rect(0, 0, PW, PH, 'F');
+        }
+
+        function addPage() {
+            doc.addPage();
+            fillPaper();
+            doc.setFillColor(copper[0], copper[1], copper[2]);
+            doc.rect(0, 0, PW, 2.4, 'F');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(7);
+            doc.setTextColor(copper[0], copper[1], copper[2]);
+            doc.text('EXPENSE REPORT', M, 11);
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(muted[0], muted[1], muted[2]);
+            doc.text(rangeLabel, PW - M, 11, { align: 'right' });
+            doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+            doc.setLineWidth(0.3);
+            doc.line(M, 14, PW - M, 14);
+            y = 21;
+        }
+
+        function ensureSpace(height) {
+            if (y + height > BOTTOM) addPage();
+        }
+
+        function fitText(text, maxWidth) {
+            let value = String(text == null ? '' : text);
+            if (doc.getTextWidth(value) <= maxWidth) return value;
+            while (value.length > 1 && doc.getTextWidth(value + '...') > maxWidth) {
+                value = value.slice(0, -1);
+            }
+            return value.replace(/\s+$/, '') + '...';
+        }
+
+        function drawSectionTitle(title, note) {
+            ensureSpace(14);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(9.2);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
+            doc.text(String(title), M, y + 2);
+            if (note) {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.8);
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                doc.text(String(note), PW - M, y + 2, { align: 'right' });
+            }
+            y += 4.4;
+            doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+            doc.setLineWidth(0.3);
+            doc.line(M, y, PW - M, y);
+            y += 2.6;
+        }
+
+        function drawTable(title, note, columns, rows, emptyText) {
+            ensureSpace(29);
+            drawSectionTitle(title, note);
+            if (!rows.length) {
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7.6);
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                doc.text(String(emptyText || 'No data in this range.'), M + 1, y + 3);
+                y += 10;
+                return;
+            }
+            const headH = 7;
+            const rowH = 6.6;
+            const drawHead = () => {
+                doc.setFillColor(copper[0], copper[1], copper[2]);
+                doc.rect(M, y, W, headH, 'F');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(6.6);
+                doc.setTextColor(headerText[0], headerText[1], headerText[2]);
+                columns.forEach((col) => {
+                    doc.text(col.label, col.x, y + 4.7, { align: col.align });
+                });
+                y += headH;
+            };
+            drawHead();
+            rows.forEach((row, index) => {
+                if (y + rowH > BOTTOM) {
+                    addPage();
+                    drawHead();
+                }
+                if (index % 2 === 1) {
+                    doc.setFillColor(stripe[0], stripe[1], stripe[2]);
+                    doc.rect(M, y, W, rowH, 'F');
+                }
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7.8);
+                columns.forEach((col, colIndex) => {
+                    const cell = expensesReportPdfText(row[colIndex], '-');
+                    doc.setTextColor(
+                        col.role === 'count' || col.role === 'share' ? muted[0] : dark[0],
+                        col.role === 'count' || col.role === 'share' ? muted[1] : dark[1],
+                        col.role === 'count' || col.role === 'share' ? muted[2] : dark[2]
+                    );
+                    doc.text(fitText(cell, col.maxWidth), col.x, y + 4.6, { align: col.align });
+                });
+                y += rowH;
+            });
+            y += 1;
+            doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+            doc.setLineWidth(0.3);
+            doc.line(M, y, PW - M, y);
+            y += 5;
+        }
+
+        // First page header.
+        fillPaper();
+        doc.setFillColor(dark[0], dark[1], dark[2]);
+        doc.rect(0, 0, PW, 34, 'F');
+        doc.setFillColor(copper[0], copper[1], copper[2]);
+        doc.rect(0, 34, PW, 2, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(18);
+        doc.setTextColor(headerText[0], headerText[1], headerText[2]);
+        doc.text('EXPENSE REPORT', M, 15.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(gold[0], gold[1], gold[2]);
+        doc.text('Category, person, merchant, payment and account tables', M, 22);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.setTextColor(gold[0], gold[1], gold[2]);
+        doc.text(rangeLabel, PW - M, 14.5, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.4);
+        doc.setTextColor(headerText[0], headerText[1], headerText[2]);
+        doc.text('Generated ' + generated, PW - M, 20.5, { align: 'right' });
+        doc.text('Amounts in Rs. | Not encrypted', PW - M, 25.5, { align: 'right' });
+        y = 44;
+
+        // Summary cards.
+        drawSectionTitle('SUMMARY', 'Net of completed refunds');
+        const cardGap = 5;
+        const cardW = (W - cardGap) / 2;
+        const cardH = 20;
+        const drawCard = (x, top, label, value, sub) => {
+            doc.setFillColor(cream[0], cream[1], cream[2]);
+            doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+            doc.setLineWidth(0.3);
+            doc.roundedRect(x, top, cardW, cardH, 2.2, 2.2, 'FD');
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.4);
+            doc.setTextColor(copper[0], copper[1], copper[2]);
+            doc.text(label, x + 4, top + 5.4);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(11.8);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
+            doc.text(fitText(value, cardW - 8), x + 4, top + 12.4);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(6.4);
+            doc.setTextColor(muted[0], muted[1], muted[2]);
+            doc.text(fitText(sub, cardW - 8), x + 4, top + 17);
+        };
+        drawCard(M, y, 'SPENT (NET)', core.formatAmountRs(summary.spentMinor),
+            summary.expenseCount + ' completed expense' + (summary.expenseCount === 1 ? '' : 's'));
+        drawCard(M + cardW + cardGap, y, 'RECEIVED', core.formatAmountRs(summary.receivedMinor),
+            summary.incomeCount + ' completed income ' + (summary.incomeCount === 1 ? 'entry' : 'entries'));
+        drawCard(M, y + cardH + 4, 'NET CASH FLOW', signed(summary.netMinor), 'Received minus spent');
+        drawCard(M + cardW + cardGap, y + cardH + 4, 'AVG SPEND / DAY', core.formatAmountRs(avgMinor),
+            elapsedDays
+                ? 'Over ' + elapsedDays + ' elapsed day' + (elapsedDays === 1 ? '' : 's')
+                : 'No elapsed days');
+        y += cardH * 2 + 4 + 6;
+
+        if (highest) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.6);
+            doc.setTextColor(copper[0], copper[1], copper[2]);
+            doc.text('HIGHEST SPENDING DAY', M, y + 1.5);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(9);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
+            doc.text(expensesReportPdfDate(highest.date, true), M, y + 7);
+            doc.setFontSize(9.5);
+            doc.text(core.formatAmountRs(highest.spentMinor), PW - M, y + 7, { align: 'right' });
+            y += 11;
+        } else {
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.6);
+            doc.setTextColor(muted[0], muted[1], muted[2]);
+            doc.text('No completed spending in this range.', M, y + 3);
+            y += 8;
+        }
+
+        const refundNote = summary.refundedMinor > 0
+            ? 'Completed refunds and reversals (' + core.formatAmountRs(summary.refundedMinor) +
+                ') reduce spending and category, person, merchant, payment and account totals.'
+            : 'Spending is net of completed refunds and reversals.';
+        const policy = refundNote +
+            ' Pending, failed and deleted records are excluded; transfers are not income or expense.';
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        doc.setTextColor(muted[0], muted[1], muted[2]);
+        const policyLines = doc.splitTextToSize(policy, W);
+        ensureSpace(policyLines.length * 3.2 + 4);
+        policyLines.forEach((line) => {
+            doc.text(line, M, y);
+            y += 3.2;
+        });
+        y += 4;
+
+        const mainCols = [
+            { label: 'CATEGORY', x: M + 3, align: 'left', maxWidth: 96 },
+            { label: 'COUNT', x: 132, align: 'right', maxWidth: 14, role: 'count' },
+            { label: 'SHARE', x: 158, align: 'right', maxWidth: 16, role: 'share' },
+            { label: 'AMOUNT', x: PW - M - 3, align: 'right', maxWidth: 40 }
+        ];
+        const nameLabel = (title) => mainCols.map((col, index) =>
+            index === 0 ? Object.assign({}, col, { label: title }) : col);
+
+        drawTable(
+            'CATEGORY BREAKDOWN',
+            'Share of net spending',
+            nameLabel('CATEGORY'),
+            categories.map((entry) => [
+                expensesReportPdfText(entry.name, entry.categoryId || 'Category'),
+                String(entry.count),
+                expensesReportPdfShare(entry.share),
+                core.formatAmountRs(entry.amountMinor)
+            ]),
+            'No completed expense spending in this range.'
+        );
+
+        drawTable(
+            'PERSON BREAKDOWN',
+            'Share of net person-tagged spending',
+            nameLabel('PERSON'),
+            persons.map((entry) => [
+                expensesReportPdfText(
+                    entry.name,
+                    entry.personId ? 'Person ' + entry.personId : 'Person'
+                ),
+                String(entry.count),
+                expensesReportPdfShare(entry.share),
+                core.formatAmountRs(entry.amountMinor)
+            ]),
+            'No person-tagged completed spending in this range.'
+        );
+
+        drawTable(
+            'TOP MERCHANTS',
+            'Top 10 by net spending',
+            nameLabel('MERCHANT'),
+            merchants.map((entry) => [
+                expensesReportPdfText(entry.label || entry.key, 'Unnamed merchant'),
+                String(entry.count),
+                expensesReportPdfShare(entry.share),
+                core.formatAmountRs(entry.amountMinor)
+            ]),
+            'No merchants recorded in this range.'
+        );
+
+        drawTable(
+            'PAYMENT APP SPLIT',
+            'Share of net spending',
+            nameLabel('PAYMENT APP'),
+            apps.map((entry) => [
+                expensesReportPdfPaymentAppLabel(entry.key),
+                String(entry.count),
+                expensesReportPdfShare(entry.share),
+                core.formatAmountRs(entry.amountMinor)
+            ]),
+            'No payment apps recorded in this range.'
+        );
+
+        drawTable(
+            'PAYMENT METHOD SPLIT',
+            'Share of net spending',
+            nameLabel('PAYMENT METHOD'),
+            methods.map((entry) => [
+                expensesReportPdfPaymentMethodLabel(entry.key),
+                String(entry.count),
+                expensesReportPdfShare(entry.share),
+                core.formatAmountRs(entry.amountMinor)
+            ]),
+            'No payment methods recorded in this range.'
+        );
+
+        const accountCols = [
+            { label: 'ACCOUNT', x: M + 3, align: 'left', maxWidth: 51 },
+            { label: 'SHARE', x: 82, align: 'right', maxWidth: 12, role: 'share' },
+            { label: 'INFLOW', x: 119, align: 'right', maxWidth: 34 },
+            { label: 'OUTFLOW', x: 155, align: 'right', maxWidth: 34 },
+            { label: 'NET', x: PW - M - 3, align: 'right', maxWidth: 36 }
+        ];
+        drawTable(
+            'ACCOUNT RECORDED FLOW',
+            'Recorded flow - not a balance',
+            accountCols,
+            flows.map((entry) => [
+                expensesReportPdfText(entry.name, entry.accountId || 'Account'),
+                expensesReportPdfShare(entry.share),
+                core.formatAmountRs(entry.inflowMinor),
+                core.formatAmountRs(entry.outflowMinor),
+                signed(entry.netMinor)
+            ]),
+            'No account flow in this range.'
+        );
+
+        const flowNote = 'Share is of total recorded inflow and outflow. ' +
+            'Recorded flows are not account balances.';
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.5);
+        doc.setTextColor(muted[0], muted[1], muted[2]);
+        const flowNoteLines = doc.splitTextToSize(flowNote, W - 2);
+        ensureSpace(flowNoteLines.length * 3 + 2);
+        flowNoteLines.forEach((line) => {
+            doc.text(line, M + 1, y - 1);
+            y += 3;
+        });
+
+        const pageCount = doc.getNumberOfPages();
+        for (let p = 1; p <= pageCount; p++) {
+            doc.setPage(p);
+            const footerY = PH - 11;
+            doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+            doc.setLineWidth(0.3);
+            doc.line(M, footerY - 4, PW - M, footerY - 4);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(6.4);
+            doc.setTextColor(muted[0], muted[1], muted[2]);
+            doc.text(
+                fitText('Expense report | ' + rangeLabel + ' | Generated ' + generated, W - 30),
+                M,
+                footerY
+            );
+            doc.text('Page ' + p + ' of ' + pageCount, PW - M, footerY, { align: 'right' });
+        }
+
+        doc.setProperties({
+            title: 'Expense report - ' + rangeLabel,
+            subject: 'Monthly expense report',
+            author: 'Interest Calculator'
+        });
+        const dataUri = doc.output('datauristring');
+        const marker = dataUri.indexOf('base64,');
+        if (marker === -1) throw new Error('PDF output missing base64');
+        return dataUri.slice(marker + 7);
+    }
+
+    async function exportExpensesPdf() {
+        if (expensesReportExporting) return;
+        const core = expensesCore();
+        if (!core || !expenseStore || expensesLocked || expenseStore.isLocked()) return;
+        if (expensesHideAmounts) {
+            showAppToast(L('Unhide amounts to export the PDF report.',
+                'PDF रिपोर्ट एक्सपोर्ट करने के लिए रकम दिखाएँ।'));
+            return;
+        }
+        const range = expensesReportResolvedRange();
+        if (!range) return;
+
+        const confirmed = await showConfirmModal(
+            L('PDF report is not encrypted. Anyone who gets this file can read it.',
+                'PDF रिपोर्ट एन्क्रिप्टेड नहीं है। जिसके पास होगी वह पढ़ सकता है।'),
+            L('Export', 'एक्सपोर्ट')
+        );
+        if (!confirmed) return;
+
+        expensesReportExporting = true;
+        expensesReportRefreshExportButtons();
+        try {
+            const loaded = await Promise.all([
+                expenseStore.listRange(range.fromMonth, range.toMonth),
+                expenseStore.getCatalog(),
+                expenseStore.getPeople()
+            ]);
+            const raw = Array.isArray(loaded[0]) ? loaded[0] : [];
+            const catalog = loaded[1] || { categories: [], accounts: [] };
+            const people = Array.isArray(loaded[2]) ? loaded[2] : [];
+            const records = core.filterTransactions(raw, {
+                from: range.from,
+                to: range.to,
+                includeDeleted: false,
+                includeTransferIn: true,
+                sort: 'date_asc'
+            });
+            if (!records.length) {
+                showAppToast(L('Nothing to export in this range',
+                    'इस अवधि में एक्सपोर्ट के लिए कुछ नहीं'));
+                return;
+            }
+
+            let lib = window.jspdf || (typeof jspdf !== 'undefined' ? jspdf : null);
+            if (!lib || !lib.jsPDF) {
+                try {
+                    await loadVendor('jspdf');
+                } catch (e) {
+                    showAppToast(L('PDF library could not be loaded',
+                        'PDF लाइब्रेरी लोड नहीं हो सकी'));
+                    return;
+                }
+                lib = window.jspdf || (typeof jspdf !== 'undefined' ? jspdf : null);
+            }
+            if (!lib || !lib.jsPDF) {
+                showAppToast(L('PDF library could not be loaded',
+                    'PDF लाइब्रेरी लोड नहीं हो सकी'));
+                return;
+            }
+
+            const base64 = expensesReportBuildPdf(lib, core, range, records, catalog, people);
+            const label = expensesReportRangeLabel(range);
+            await writeExpensesPdf(
+                expensesReportPdfFilename(),
+                base64,
+                L('Expenses', 'खर्च') + (label ? ' | ' + label : '')
+            );
+        } catch (error) {
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            if (isExpenseStoreError(error && error.code)) {
+                expensesHandleError(error);
+                return;
+            }
+            showAppToast(L('Could not create the PDF report', 'PDF रिपोर्ट नहीं बन सकी'));
+        } finally {
+            await sweepExportCache();
+            expensesReportExporting = false;
+            expensesReportRefreshExportButtons();
+        }
+    }
+
+    // ============================================================
+    // Settings and catalog editor (WP-10)
+    // Categories/accounts live in the encrypted catalog blob. Archive is
+    // reversible and never drops historical references; default account
+    // and hide amounts live in the encrypted settings blob.
+    // ============================================================
+
+    function expensesSettingsAlert(message) {
+        const banner = savedEl('expenses-settings-error');
+        if (!banner) return;
+        banner.textContent = message || '';
+        banner.hidden = !message;
+    }
+
+    function expensesCatalogEditorAlert(message) {
+        const banner = savedEl('expenses-catalog-error');
+        if (!banner) return;
+        banner.textContent = message || '';
+        banner.hidden = !message;
+    }
+
+    function expensesCatalogAccountTypeLabel(type) {
+        const map = {
+            cash: ['Cash', 'नकद'],
+            bank: ['Bank', 'बैंक'],
+            upi: ['UPI', 'UPI'],
+            wallet: ['Wallet', 'वॉलेट'],
+            credit_card: ['Credit card', 'क्रेडिट कार्ड'],
+            savings: ['Savings', 'बचत'],
+            other: ['Other', 'अन्य']
+        };
+        const pair = map[type] || map.other;
+        return L(pair[0], pair[1]);
+    }
+
+    function expensesCatalogAccountTypeIcon(type) {
+        const map = {
+            cash: 'bi-cash-coin',
+            bank: 'bi-bank',
+            upi: 'bi-phone',
+            wallet: 'bi-wallet2',
+            credit_card: 'bi-credit-card',
+            savings: 'bi-piggy-bank',
+            other: 'bi-wallet'
+        };
+        return map[type] || 'bi-wallet';
+    }
+
+    function expensesCatalogFind(kind, id) {
+        if (!expensesCatalog || !id) return null;
+        const list = kind === 'account' ? expensesCatalog.accounts : expensesCatalog.categories;
+        const items = Array.isArray(list) ? list : [];
+        for (let i = 0; i < items.length; i++) {
+            if (items[i] && items[i].id === id) return items[i];
+        }
+        return null;
+    }
+
+    function expensesCatalogSortOrder(a, b) {
+        const sa = a && typeof a.sortOrder === 'number' ? a.sortOrder : 999;
+        const sb = b && typeof b.sortOrder === 'number' ? b.sortOrder : 999;
+        if (sa !== sb) return sa - sb;
+        return String((a && a.name) || '').localeCompare(String((b && b.name) || ''));
+    }
+
+    function expensesSettingsSegmentsSync() {
+        const buttons = Array.prototype.slice.call(
+            document.querySelectorAll('[data-expenses-settings-cat-type]')
+        );
+        buttons.forEach((btn) => {
+            const type = btn.getAttribute('data-expenses-settings-cat-type') === 'income'
+                ? 'income' : 'expense';
+            const on = type === expensesSettingsCategoryType;
+            btn.textContent = type === 'income' ? L('Income', 'आय') : L('Expense', 'खर्च');
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+    }
+
+    function expensesSettingsCategoryRowMarkup(category, isChild) {
+        const core = expensesCore();
+        if (!core || !category) return '';
+        const label = core.categoryLabel(category, uiLang);
+        const other = uiLang === 'hi' ? category.name : category.nameHi;
+        const parts = [];
+        if (other && other !== label) parts.push(other);
+        if (category.isArchived) parts.push(L('Archived', 'संग्रहीत'));
+        const id = escapeHtml(category.id);
+        const icon = escapeHtml(category.iconKey || 'bi-tag');
+        const actionLabel = category.isArchived
+            ? L('Restore category', 'श्रेणी बहाल करें')
+            : L('Archive category', 'श्रेणी संग्रहीत करें');
+        return '<div class="expenses-catalog-row' +
+            (isChild ? ' expenses-catalog-child' : '') +
+            (category.isArchived ? ' is-archived' : '') + '">' +
+            '<button type="button" class="expenses-catalog-main" data-expenses-catalog-edit="' +
+            id + '" data-expenses-catalog-kind="category">' +
+            '<span class="expenses-catalog-icon"><i class="bi ' + icon +
+            '" aria-hidden="true"></i></span>' +
+            '<span class="expenses-catalog-text">' +
+            '<span class="expenses-catalog-name"><span class="expenses-catalog-label">' +
+            escapeHtml(label) + '</span></span>' +
+            (parts.length ? '<span class="expenses-catalog-sub">' +
+                escapeHtml(parts.join(' · ')) + '</span>' : '') +
+            '</span></button>' +
+            '<button type="button" class="expenses-catalog-action" data-expenses-catalog-archive="' +
+            id + '" data-expenses-catalog-kind="category" aria-label="' +
+            escapeHtml(actionLabel) + '">' +
+            '<i class="bi ' + (category.isArchived ? 'bi-arrow-counterclockwise' : 'bi-archive') +
+            '" aria-hidden="true"></i></button>' +
+            '</div>';
+    }
+
+    function expensesSettingsCategoryTreeMarkup(list) {
+        const categories = Array.isArray(list) ? list.slice() : [];
+        const byId = {};
+        categories.forEach((category) => {
+            if (category && category.id) byId[category.id] = category;
+        });
+        const tops = categories.filter((category) =>
+            !category.parentId || !byId[category.parentId]);
+        tops.sort(expensesCatalogSortOrder);
+        let html = '';
+        tops.forEach((parent) => {
+            html += expensesSettingsCategoryRowMarkup(parent, false);
+            const children = categories.filter((category) =>
+                category.parentId === parent.id);
+            children.sort(expensesCatalogSortOrder);
+            children.forEach((child) => {
+                html += expensesSettingsCategoryRowMarkup(child, true);
+            });
+        });
+        return html;
+    }
+
+    function expensesSettingsAccountRowMarkup(account) {
+        const core = expensesCore();
+        if (!core || !account) return '';
+        const label = core.accountLabel(account, uiLang);
+        const other = uiLang === 'hi' ? account.name : account.nameHi;
+        const parts = [];
+        if (other && other !== label) parts.push(other);
+        parts.push(expensesCatalogAccountTypeLabel(account.accountType));
+        if (account.isArchived) parts.push(L('Archived', 'संग्रहीत'));
+        const id = escapeHtml(account.id);
+        const isDefault = !account.isArchived && account.id === expensesDefaultAccountId;
+        const defaultBadge = isDefault
+            ? '<span class="expenses-catalog-badge">' + escapeHtml(L('Default', 'डिफ़ॉल्ट')) +
+                '</span>'
+            : '';
+        const actionLabel = account.isArchived
+            ? L('Restore account', 'खाता बहाल करें')
+            : L('Archive account', 'खाता संग्रहीत करें');
+        return '<div class="expenses-catalog-row' +
+            (account.isArchived ? ' is-archived' : '') + '">' +
+            '<button type="button" class="expenses-catalog-main" data-expenses-catalog-edit="' +
+            id + '" data-expenses-catalog-kind="account">' +
+            '<span class="expenses-catalog-icon"><i class="bi ' +
+            expensesCatalogAccountTypeIcon(account.accountType) +
+            '" aria-hidden="true"></i></span>' +
+            '<span class="expenses-catalog-text">' +
+            '<span class="expenses-catalog-name"><span class="expenses-catalog-label">' +
+            escapeHtml(label) + '</span>' + defaultBadge + '</span>' +
+            '<span class="expenses-catalog-sub">' + escapeHtml(parts.join(' · ')) +
+            '</span></span></button>' +
+            '<button type="button" class="expenses-catalog-action" data-expenses-catalog-archive="' +
+            id + '" data-expenses-catalog-kind="account" aria-label="' +
+            escapeHtml(actionLabel) + '">' +
+            '<i class="bi ' + (account.isArchived ? 'bi-arrow-counterclockwise' : 'bi-archive') +
+            '" aria-hidden="true"></i></button>' +
+            '</div>';
+    }
+
+    // ============================================================
+    // Budgets (Phase 2, WP-26)
+    // ============================================================
+
+    const EXPENSES_BUDGET_CHANNEL = 'expense_budgets';
+
+    function expensesBudgetFindById(id) {
+        const key = String(id || '');
+        if (!key) return null;
+        for (let i = 0; i < expensesBudgets.length; i++) {
+            if (expensesBudgets[i] && expensesBudgets[i].id === key) return expensesBudgets[i];
+        }
+        return null;
+    }
+
+    function expensesBudgetPeriodLabel(periodType) {
+        if (periodType === 'weekly') return L('Weekly', 'साप्ताहिक');
+        if (periodType === 'custom') return L('Custom range', 'कस्टम अवधि');
+        return L('Monthly', 'मासिक');
+    }
+
+    function expensesBudgetCategoryName(categoryId) {
+        const core = expensesCore();
+        if (!categoryId) return L('All categories', 'सभी श्रेणियां');
+        if (!core || !expensesCatalog) return L('Unknown category', 'अज्ञात श्रेणी');
+        const category = core.categoryById(expensesCatalog.categories, categoryId);
+        return category
+            ? core.categoryLabel(category, uiLang)
+            : L('Unknown category', 'अज्ञात श्रेणी');
+    }
+
+    function expensesBudgetShortDate(iso) {
+        const parts = String(iso || '').split('-');
+        if (parts.length !== 3) return String(iso || '');
+        const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+        if (isNaN(d.getTime())) return String(iso || '');
+        return d.toLocaleDateString(uiLang === 'hi' ? 'hi-IN' : 'en-IN', {
+            day: 'numeric',
+            month: 'short'
+        });
+    }
+
+    function expensesBudgetRangeText(progress) {
+        if (!progress || !progress.bounds) return '';
+        const bounds = progress.bounds;
+        if (bounds.periodType === 'monthly') {
+            return expensesDashMonthName(bounds.periodFrom.slice(0, 7));
+        }
+        if (bounds.from.slice(0, 4) !== bounds.to.slice(0, 4)) {
+            return expensesReportShortDate(bounds.from) + ' – ' +
+                expensesReportShortDate(bounds.to);
+        }
+        return expensesBudgetShortDate(bounds.from) + ' – ' +
+            expensesBudgetShortDate(bounds.to);
+    }
+
+    function expensesBudgetStatusBadge(progress) {
+        const status = progress.bounds.status;
+        if (status === 'upcoming') {
+            return '<span class="expenses-budget-chip is-muted">' +
+                escapeHtml(L('Upcoming', 'आगामी')) + '</span>';
+        }
+        if (status === 'paused') {
+            return '<span class="expenses-budget-chip is-muted">' +
+                escapeHtml(L('Paused', 'रोका गया')) + '</span>';
+        }
+        if (status === 'ended') {
+            return '<span class="expenses-budget-chip is-muted">' +
+                escapeHtml(L('Ended', 'समाप्त')) + '</span>';
+        }
+        if (progress.isOver) {
+            return '<span class="expenses-budget-chip is-alert">' +
+                escapeHtml(L('Over', 'ज़्यादा')) + '</span>';
+        }
+        return '';
+    }
+
+    function expensesBudgetFootText(progress) {
+        const core = expensesCore();
+        if (!core) return '';
+        const bounds = progress.bounds;
+        if (expensesHideAmounts) return L('Amounts hidden', 'रकम छिपी है');
+        if (bounds.status === 'upcoming') {
+            return L('Starts ', 'शुरू ') + expensesBudgetShortDate(bounds.from);
+        }
+        if (bounds.status === 'paused') {
+            return L('Alerts paused', 'अलर्ट रोके गए');
+        }
+        if (bounds.status === 'ended') {
+            return L('Ended ', 'समाप्त ') + expensesBudgetShortDate(bounds.to);
+        }
+        if (progress.remainingMinor < 0) {
+            return core.formatAmountMinor(-progress.remainingMinor) + ' ' +
+                L('over', 'ज़्यादा');
+        }
+        return core.formatAmountMinor(progress.remainingMinor) + ' ' +
+            L('left', 'बचे');
+    }
+
+    function expensesBudgetCardMarkup(progress, now) {
+        const core = expensesCore();
+        if (!core || !progress) return '';
+        const budget = progress.budget;
+        const percent = Math.max(0, Math.round(progress.percent));
+        const width = Math.max(0, Math.min(100, percent));
+        const level = progress.bounds.status !== 'active'
+            ? progress.bounds.status
+            : (progress.level || 'ok');
+        const name = budget.name || L('Budget', 'बजट');
+        const meta = expensesBudgetCategoryName(budget.categoryId) + ' · ' +
+            expensesBudgetPeriodLabel(budget.periodType);
+        const badge = expensesBudgetStatusBadge(progress);
+        const aria = L(
+            'Edit ' + name + ', ' + percent + '% used',
+            name + ' संपादित करें, ' + percent + '% खर्च'
+        );
+        return '<button type="button" class="expenses-budget-card level-' + level +
+            '" data-expenses-budget-edit="' + escapeHtml(budget.id) + '" aria-label="' +
+            escapeHtml(aria) + '">' +
+            '<span class="expenses-budget-head">' +
+            '<span class="expenses-budget-name">' + escapeHtml(name) + '</span>' +
+            '<span class="expenses-budget-headside">' + badge +
+            '<span class="expenses-budget-pct">' + percent + '%</span></span></span>' +
+            '<span class="expenses-budget-sub">' + escapeHtml(meta) + '</span>' +
+            '<span class="expenses-budget-money expenses-amount">' +
+            '<span class="expenses-budget-spent">' +
+            escapeHtml(core.formatAmountMinor(progress.spentMinor)) + '</span>' +
+            '<span class="expenses-budget-of">' +
+            escapeHtml(L('of ', 'में से ')) +
+            escapeHtml(core.formatAmountMinor(progress.limitMinor)) + '</span></span>' +
+            '<span class="expenses-budget-bar" aria-hidden="true">' +
+            '<span class="expenses-budget-fill" style="width:' + width + '%"></span></span>' +
+            '<span class="expenses-budget-metafoot">' +
+            '<span class="expenses-budget-left' + (progress.isOver ? ' is-over' : '') + '">' +
+            escapeHtml(expensesBudgetFootText(progress)) + '</span>' +
+            '<span class="expenses-budget-range">' +
+            escapeHtml(expensesBudgetRangeText(progress)) + '</span></span>' +
+            '</button>';
+    }
+
+    function expensesBudgetStatusRank(progress) {
+        const status = progress.bounds.status;
+        if (status === 'active') return progress.isOver ? 0 : 1;
+        if (status === 'upcoming') return 2;
+        if (status === 'paused') return 3;
+        return 4;
+    }
+
+    function expensesBudgetEmptyMarkup() {
+        return '<div class="expenses-budget-empty">' +
+            '<span class="expenses-budget-empty-icon">' +
+            '<i class="bi bi-bullseye" aria-hidden="true"></i></span>' +
+            '<h3>' + escapeHtml(L('No budgets yet', 'अभी कोई बजट नहीं')) + '</h3>' +
+            '<p>' + escapeHtml(L(
+                'Set a monthly, weekly or custom limit and see how much is left as you spend.',
+                'मासिक, साप्ताहिक या कस्टम सीमा तय करें और खर्च के साथ बची रकम देखें।'
+            )) + '</p>' +
+            '<button type="button" class="saved-btn primary expenses-budget-empty-btn" ' +
+            'data-expenses-budget-add>' +
+            escapeHtml(L('Create a budget', 'बजट बनाएं')) + '</button>' +
+            '</div>';
+    }
+
+    function expensesBudgetErrorMarkup() {
+        return '<div class="expenses-budget-error">' +
+            '<p>' + escapeHtml(L('Budgets could not be loaded.',
+                'बजट लोड नहीं हो सके।')) + '</p>' +
+            '<button type="button" class="saved-btn soft" data-expenses-budget-retry>' +
+            escapeHtml(L('Retry', 'फिर कोशिश करें')) + '</button></div>';
+    }
+
+    function expensesBudgetLoadingMarkup() {
+        return '<div class="expenses-budget-loading" role="status">' +
+            escapeHtml(L('Loading budgets…', 'बजट लोड हो रहे हैं…')) + '</div>';
+    }
+
+    function expensesBudgetNextMonthKey(key) {
+        const parts = String(key || '').split('-');
+        let year = Number(parts[0]);
+        let month = Number(parts[1]);
+        if (!isFinite(year) || !isFinite(month)) return '';
+        month += 1;
+        if (month > 12) {
+            month = 1;
+            year += 1;
+        }
+        return year + '-' + (month < 10 ? '0' + month : String(month));
+    }
+
+    function expensesBudgetMonthKeys(budgets, now) {
+        const core = expensesCore();
+        if (!core) return [];
+        const keys = {};
+        for (let i = 0; i < budgets.length; i++) {
+            const bounds = core.budgetPeriodBounds(budgets[i], now);
+            if (!bounds) continue;
+            let key = bounds.from.slice(0, 7);
+            const end = bounds.to.slice(0, 7);
+            let guard = 0;
+            while (key && key <= end && guard < 14) {
+                keys[key] = true;
+                key = expensesBudgetNextMonthKey(key);
+                guard += 1;
+            }
+        }
+        return Object.keys(keys).sort();
+    }
+
+    function expensesBudgetRecordsFromLists(lists) {
+        let records = [];
+        (Array.isArray(lists) ? lists : []).forEach((list) => {
+            if (Array.isArray(list)) records = records.concat(list);
+        });
+        return records;
+    }
+
+    function expensesBudgetsRenderList(records, now) {
+        const core = expensesCore();
+        const list = savedEl('expenses-budget-list');
+        if (!core || !list) return;
+        const categories = (expensesCatalog && expensesCatalog.categories) || [];
+        const items = [];
+        for (let i = 0; i < expensesBudgets.length; i++) {
+            const progress = core.budgetProgress(records, expensesBudgets[i], categories, now);
+            if (progress) items.push(progress);
+        }
+        if (!items.length) {
+            list.innerHTML = expensesBudgetEmptyMarkup();
+            return;
+        }
+        items.sort((a, b) => {
+            const rank = expensesBudgetStatusRank(a) - expensesBudgetStatusRank(b);
+            if (rank !== 0) return rank;
+            if (b.percent !== a.percent) return b.percent - a.percent;
+            return String(a.budget.name || '').localeCompare(String(b.budget.name || ''),
+                'en', { sensitivity: 'base' });
+        });
+        list.innerHTML = items.map((progress) =>
+            expensesBudgetCardMarkup(progress, now)).join('');
+    }
+
+    function renderExpensesBudgetsShell() {
+        const shell = savedEl('expenses-shell');
+        if (!shell) return;
+        shell.innerHTML = '<div class="expenses-budgets">' +
+            '<div class="expenses-budget-toolbar">' +
+            '<div class="expenses-budget-intro">' +
+            '<h3>' + escapeHtml(L('Spending limits', 'खर्च की सीमाएं')) + '</h3>' +
+            '<p>' + escapeHtml(L(
+                'Budgets stay on this device. Alerts fire at 50%, 75%, 90% and 100%.',
+                'बजट इसी डिवाइस पर रहते हैं। 50%, 75%, 90% और 100% पर अलर्ट मिलते हैं।'
+            )) + '</p></div>' +
+            '<button type="button" class="saved-btn primary expenses-budget-add" ' +
+            'data-expenses-budget-add>' +
+            '<i class="bi bi-plus-lg" aria-hidden="true"></i> ' +
+            escapeHtml(L('Add budget', 'बजट जोड़ें')) + '</button></div>' +
+            '<div class="expenses-budget-list" id="expenses-budget-list">' +
+            expensesBudgetLoadingMarkup() + '</div></div>';
+        expensesBudgetsRefresh();
+    }
+
+    function expensesBudgetsRefresh() {
+        const core = expensesCore();
+        if (!core || !expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked()) {
+            return Promise.resolve();
+        }
+        const token = ++expensesBudgetRequest;
+        const catalogPromise = expensesCatalog
+            ? Promise.resolve(expensesCatalog)
+            : expenseStore.getCatalog();
+        return Promise.all([
+            expenseStore.getBudgets(),
+            catalogPromise
+        ]).then((values) => {
+            if (token !== expensesBudgetRequest) return;
+            expensesBudgets = Array.isArray(values[0]) ? values[0] : [];
+            if (values[1]) expensesCatalog = values[1];
+            const now = new Date();
+            const months = expensesBudgetMonthKeys(expensesBudgets, now);
+            return Promise.all(months.map((key) =>
+                expenseStore.loadMonth(key).catch(() => []))).then((lists) => {
+                if (token !== expensesBudgetRequest) return;
+                expensesBudgetsRenderList(
+                    expensesBudgetRecordsFromLists(lists),
+                    now
+                );
+            });
+        }).catch((error) => {
+            if (token !== expensesBudgetRequest) return;
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            const list = savedEl('expenses-budget-list');
+            if (list) list.innerHTML = expensesBudgetErrorMarkup();
+        });
+    }
+
+    function expensesBudgetNotifChannel(ln) {
+        if (!expensesBudgetChannelPromise) {
+            expensesBudgetChannelPromise = ln.createChannel({
+                id: EXPENSES_BUDGET_CHANNEL,
+                name: L('Budget alerts', 'बजट अलर्ट'),
+                description: L('Warnings when a budget crosses its limits',
+                    'बजट सीमा पार होने पर चेतावनी'),
+                importance: 4,
+                visibility: 1,
+                lights: true,
+                lightColor: '#A9703F',
+                vibration: true
+            }).catch(() => {});
+        }
+        return expensesBudgetChannelPromise;
+    }
+
+    function expensesBudgetNotificationId(key) {
+        const text = String(key || '');
+        let hash = 0;
+        for (let i = 0; i < text.length; i++) {
+            hash = ((hash * 31) + text.charCodeAt(i)) >>> 0;
+        }
+        return (hash % 2147483646) + 1;
+    }
+
+    async function expensesBudgetNotify(progress, threshold, ask) {
+        const core = expensesCore();
+        if (!core || !progress) return false;
+        const limit = core.formatAmountMinor(progress.limitMinor);
+        const spent = core.formatAmountMinor(progress.spentMinor);
+        const name = progress.budget.name || L('Budget', 'बजट');
+        const title = threshold >= 100
+            ? L(name + ' budget is fully used', name + ' बजट पूरा खर्च हो गया')
+            : L(name + ' budget at ' + threshold + '%', name + ' बजट ' + threshold + '% पर');
+        const body = L(
+            spent + ' of ' + limit + ' used this period',
+            'इस अवधि में ' + limit + ' में से ' + spent + ' खर्च'
+        );
+        const ln = savedNotifPlugin();
+        if (!ln) {
+            if (expensesView === 'budgets' || threshold >= 100) {
+                showAppToast(title);
+            }
+            return true;
+        }
+        let granted = (await savedNotifPermission()) === 'granted';
+        if (!granted && ask && !expensesBudgetPermissionAsked) {
+            expensesBudgetPermissionAsked = true;
+            granted = await ensureSavedNotifPermission();
+        }
+        if (!granted) return false;
+        try {
+            await expensesBudgetNotifChannel(ln);
+            await ln.schedule({
+                notifications: [{
+                    id: expensesBudgetNotificationId(
+                        progress.budget.id + '|' + progress.bounds.periodKey + '|' + threshold
+                    ),
+                    title: title,
+                    body: body,
+                    channelId: EXPENSES_BUDGET_CHANNEL,
+                    smallIcon: SAVED_NOTIF_ICON,
+                    iconColor: '#A9703F',
+                    schedule: { at: new Date(Date.now() + 1000), allowWhileIdle: true }
+                }]
+            });
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    async function expensesBudgetsEvaluateAlerts(options) {
+        const ask = !!(options && options.ask);
+        if (!expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked() || expensesBudgetAlertBusy) {
+            return;
+        }
+        const core = expensesCore();
+        if (!core) return;
+        expensesBudgetAlertBusy = true;
+        try {
+            const budgets = await expenseStore.getBudgets();
+            if (!budgets.length) return;
+            const catalog = expensesCatalog || await expenseStore.getCatalog();
+            if (catalog) expensesCatalog = catalog;
+            const now = new Date();
+            const months = expensesBudgetMonthKeys(budgets, now);
+            const lists = await Promise.all(months.map((key) =>
+                expenseStore.loadMonth(key).catch(() => [])));
+            const records = expensesBudgetRecordsFromLists(lists);
+            let changed = false;
+            for (let i = 0; i < budgets.length; i++) {
+                const budget = budgets[i];
+                const progress = core.budgetProgress(
+                    records, budget, (catalog && catalog.categories) || [], now
+                );
+                if (!progress || progress.bounds.status !== 'active') continue;
+                const last = budget.lastAlertedPeriod === progress.bounds.periodKey
+                    ? budget.lastAlertedThreshold : 0;
+                const next = core.budgetNextAlert(progress, last);
+                if (next == null) continue;
+                const notified = await expensesBudgetNotify(progress, next, ask);
+                if (!notified) continue;
+                budget.lastAlertedThreshold = next;
+                budget.lastAlertedPeriod = progress.bounds.periodKey;
+                try {
+                    await expenseStore.saveBudget(budget);
+                    changed = true;
+                } catch (e) {
+                    if (e && e.code === 'VAULT_LOCKED') return;
+                }
+            }
+            if (changed && expensesView === 'budgets') {
+                expensesBudgetsRefresh();
+            }
+        } catch (e) {
+            if (e && e.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+        } finally {
+            expensesBudgetAlertBusy = false;
+        }
+    }
+
+    function expensesBudgetPopulateCategoryOptions(selectedId) {
+        const select = savedEl('expenses-budget-category');
+        const core = expensesCore();
+        if (!select || !core) return;
+        const categories = (expensesCatalog && expensesCatalog.categories) || [];
+        let active = core.activeCategories(categories, 'expense');
+        const selected = core.categoryById(categories, selectedId);
+        if (selected && selected.type === 'expense' && active.indexOf(selected) === -1) {
+            active = active.concat([selected]);
+        }
+        let html = '<option value="">' +
+            escapeHtml(L('All categories', 'सभी श्रेणियां')) + '</option>';
+        active.forEach((category) => {
+            const prefix = category.parentId ? '\u2014 ' : '';
+            html += '<option value="' + escapeHtml(category.id) + '"' +
+                (category.id === selectedId ? ' selected' : '') + '>' +
+                escapeHtml(prefix + core.categoryLabel(category, uiLang)) + '</option>';
+        });
+        select.innerHTML = html;
+        select.value = selectedId || '';
+        expensesBudgetUpdateCategoryHint();
+    }
+
+    function expensesBudgetUpdateCategoryHint() {
+        const hint = savedEl('expenses-budget-category-hint');
+        const select = savedEl('expenses-budget-category');
+        if (!hint) return;
+        const categoryId = String((select && select.value) || '');
+        hint.textContent = categoryId
+            ? L('Only this category and its subcategories count.',
+                'सिर्फ यह श्रेणी और इसकी उप-श्रेणियां गिनी जाएंगी।')
+            : L('All spending includes every expense category.',
+                'सभी खर्च में हर खर्च श्रेणी शामिल है।');
+    }
+
+    function expensesBudgetSetPeriod(period) {
+        const next = ['monthly', 'weekly', 'custom'].indexOf(period) === -1
+            ? 'monthly' : period;
+        expensesBudgetEditorPeriod = next;
+        const buttons = document.querySelectorAll('[data-expenses-budget-period]');
+        Array.prototype.forEach.call(buttons, (button) => {
+            const on = button.getAttribute('data-expenses-budget-period') === next;
+            button.classList.toggle('active', on);
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const dates = savedEl('expenses-budget-dates');
+        if (dates) dates.classList.toggle('hidden', next !== 'custom');
+        if (next === 'custom') {
+            const core = expensesCore();
+            const from = savedEl('expenses-budget-from');
+            const to = savedEl('expenses-budget-to');
+            if (core && from && !from.value) from.value = core.todayIso();
+            if (core && to && from && !to.value) {
+                to.value = core.addDaysIso(from.value, 30);
+            }
+        }
+    }
+
+    function expensesBudgetSetActive(value) {
+        expensesBudgetEditorActive = value === true;
+        const toggle = savedEl('expenses-budget-active');
+        if (toggle) {
+            toggle.setAttribute('aria-checked', expensesBudgetEditorActive ? 'true' : 'false');
+        }
+    }
+
+    function expensesBudgetFieldElement(field) {
+        if (field === 'name') return savedEl('expenses-budget-name');
+        if (field === 'limitMinor') return savedEl('expenses-budget-amount');
+        if (field === 'startDate') return savedEl('expenses-budget-from');
+        if (field === 'endDate') return savedEl('expenses-budget-to');
+        return null;
+    }
+
+    function expensesBudgetErrorElement(field) {
+        if (field === 'name') return savedEl('expenses-budget-name-error');
+        if (field === 'limitMinor') return savedEl('expenses-budget-amount-error');
+        return savedEl('expenses-budget-date-error');
+    }
+
+    function expensesBudgetAlert(message) {
+        const alert = savedEl('expenses-budget-alert');
+        if (!alert) return;
+        if (message) {
+            alert.textContent = message;
+            alert.hidden = false;
+        } else {
+            alert.textContent = '';
+            alert.hidden = true;
+        }
+    }
+
+    function expensesBudgetClearErrors() {
+        ['name', 'limitMinor', 'startDate', 'endDate'].forEach((field) => {
+            const el = expensesBudgetErrorElement(field);
+            if (el) {
+                el.textContent = '';
+                el.hidden = true;
+            }
+        });
+        ['expenses-budget-name', 'expenses-budget-amount',
+            'expenses-budget-from', 'expenses-budget-to'].forEach((id) => {
+            const input = savedEl(id);
+            if (input) input.removeAttribute('aria-invalid');
+        });
+        expensesBudgetAlert('');
+    }
+
+    function expensesBudgetShowError(field, message) {
+        const error = expensesBudgetErrorElement(field);
+        if (error) {
+            error.textContent = message;
+            error.hidden = false;
+        } else {
+            expensesBudgetAlert(message);
+        }
+        const input = expensesBudgetFieldElement(field);
+        if (input) {
+            input.setAttribute('aria-invalid', 'true');
+            try { input.focus(); } catch (e) {}
+        }
+    }
+
+    function expensesBudgetReadForm() {
+        const core = expensesCore();
+        if (!core) {
+            return {
+                ok: false,
+                field: 'name',
+                message: L('Budgets are still loading. Try again in a moment.',
+                    'बजट अभी लोड हो रहे हैं। थोड़ी देर में फिर कोशिश करें।')
+            };
+        }
+        const nameInput = savedEl('expenses-budget-name');
+        const amountInput = savedEl('expenses-budget-amount');
+        const categorySelect = savedEl('expenses-budget-category');
+        const fromInput = savedEl('expenses-budget-from');
+        const toInput = savedEl('expenses-budget-to');
+        const existing = expensesBudgetFindById(expensesBudgetEditorId);
+        const name = String((nameInput && nameInput.value) || '').trim();
+        const amountText = String((amountInput && amountInput.value) || '').trim();
+        const limitMinor = amountText ? core.parseAmountToMinor(amountText) : null;
+        const payload = {
+            name: name,
+            limitMinor: limitMinor,
+            currency: 'INR',
+            categoryId: (categorySelect && categorySelect.value) || null,
+            periodType: expensesBudgetEditorPeriod,
+            startDate: null,
+            endDate: null,
+            alertThresholds: core.BUDGET_THRESHOLDS.slice(),
+            isActive: expensesBudgetEditorActive
+        };
+        if (existing) payload.id = existing.id;
+        if (expensesBudgetEditorPeriod === 'custom') {
+            payload.startDate = (fromInput && fromInput.value) || '';
+            payload.endDate = (toInput && toInput.value) || '';
+        } else if (existing && existing.periodType === expensesBudgetEditorPeriod) {
+            payload.startDate = existing.startDate;
+            payload.endDate = existing.endDate;
+        }
+
+        const check = core.validateBudget(payload);
+        if (!check.ok) {
+            const first = (check.errors && check.errors[0]) || {};
+            let message = L('Check the budget details and try again.',
+                'बजट की जानकारी जांचें और फिर कोशिश करें।');
+            if (first.code === 'NAME_REQUIRED') {
+                message = L('Enter a budget name.', 'बजट का नाम डालें।');
+            } else if (first.code === 'LIMIT_REQUIRED') {
+                message = L('Enter a budget amount.', 'बजट की रकम डालें।');
+            } else if (first.code === 'LIMIT_TOO_LARGE') {
+                message = L('The budget amount must be ₹10 crore or less.',
+                    'बजट की रकम ₹10 करोड़ या कम होनी चाहिए।');
+            } else if (first.code === 'DATE_REQUIRED') {
+                message = L('Choose both the start and end date.',
+                    'शुरुआत और अंत की दोनों तारीखें चुनें।');
+            } else if (first.code === 'DATE_ORDER') {
+                message = L('The end date must be on or after the start date.',
+                    'अंत की तारीख शुरुआत की तारीख या उसके बाद होनी चाहिए।');
+            } else if (first.code === 'DATE_RANGE') {
+                message = L('A custom budget can span up to one year.',
+                    'कस्टम बजट अधिकतम एक साल तक का हो सकता है।');
+            }
+            return {
+                ok: false,
+                field: first.field === 'limitMinor' ? 'limitMinor'
+                    : (first.field === 'endDate' || first.field === 'startDate'
+                        ? first.field : 'name'),
+                message: message
+            };
+        }
+
+        const out = check.out;
+        if (existing) {
+            out.createdAt = existing.createdAt || out.createdAt;
+            const changed = existing.limitMinor !== out.limitMinor ||
+                (existing.categoryId || null) !== (out.categoryId || null) ||
+                existing.periodType !== out.periodType ||
+                (existing.startDate || null) !== (out.startDate || null) ||
+                (existing.endDate || null) !== (out.endDate || null);
+            if (changed) {
+                out.lastAlertedThreshold = 0;
+                out.lastAlertedPeriod = null;
+            } else {
+                out.lastAlertedThreshold = existing.lastAlertedThreshold;
+                out.lastAlertedPeriod = existing.lastAlertedPeriod;
+            }
+        }
+        return { ok: true, payload: out };
+    }
+
+    function expensesBudgetSetBusy(busy) {
+        expensesBudgetEditorSaving = busy === true;
+        const save = savedEl('expenses-budget-save');
+        const del = savedEl('expenses-budget-delete');
+        const cancel = savedEl('expenses-budget-cancel');
+        if (save) save.disabled = expensesBudgetEditorSaving;
+        if (del) del.disabled = expensesBudgetEditorSaving;
+        if (cancel) cancel.disabled = expensesBudgetEditorSaving;
+        const form = savedEl('expenses-budget-form');
+        if (form) form.setAttribute('aria-busy', expensesBudgetEditorSaving ? 'true' : 'false');
+    }
+
+    function refreshExpensesBudgetCopy() {
+        const title = savedEl('expenses-budget-title');
+        if (title) {
+            title.textContent = expensesBudgetEditorId
+                ? L('Edit budget', 'बजट संपादित करें')
+                : L('Add budget', 'बजट जोड़ें');
+        }
+        const nameLabel = savedEl('expenses-budget-name-label');
+        if (nameLabel) {
+            nameLabel.innerHTML = escapeHtml(L('Name', 'नाम')) + ' <span>*</span>';
+        }
+        const amountLabel = savedEl('expenses-budget-amount-label');
+        if (amountLabel) {
+            amountLabel.innerHTML = escapeHtml(L('Budget amount', 'बजट की रकम')) +
+                ' <span>*</span>';
+        }
+        const categoryLabel = savedEl('expenses-budget-category-label');
+        if (categoryLabel) categoryLabel.textContent = L('Category', 'श्रेणी');
+        const periodLabel = savedEl('expenses-budget-period-label');
+        if (periodLabel) periodLabel.textContent = L('Period', 'अवधि');
+        const fromLabel = savedEl('expenses-budget-from-label');
+        if (fromLabel) fromLabel.textContent = L('From', 'से');
+        const toLabel = savedEl('expenses-budget-to-label');
+        if (toLabel) toLabel.textContent = L('To', 'तक');
+        const activeTitle = savedEl('expenses-budget-active-title');
+        if (activeTitle) activeTitle.textContent = L('Budget active', 'बजट चालू');
+        const activeSub = savedEl('expenses-budget-active-sub');
+        if (activeSub) {
+            activeSub.textContent = L('Pause it any time without deleting.',
+                'बिना हटाए कभी भी रोक दें।');
+        }
+        const note = savedEl('expenses-budget-note');
+        if (note) {
+            note.textContent = L(
+                'Alerts at 50%, 75%, 90% and 100% of the limit. Everything stays on this device.',
+                'सीमा के 50%, 75%, 90% और 100% पर अलर्ट। सब कुछ इसी डिवाइस पर रहता है।'
+            );
+        }
+        const save = savedEl('expenses-budget-save');
+        if (save) save.textContent = L('Save', 'सेव करें');
+        const cancel = savedEl('expenses-budget-cancel');
+        if (cancel) cancel.textContent = L('Cancel', 'रद्द करें');
+        const del = savedEl('expenses-budget-delete');
+        if (del) del.textContent = L('Delete', 'हटाएं');
+        const periods = {
+            monthly: L('Monthly', 'मासिक'),
+            weekly: L('Weekly', 'साप्ताहिक'),
+            custom: L('Custom', 'कस्टम')
+        };
+        const buttons = document.querySelectorAll('[data-expenses-budget-period]');
+        Array.prototype.forEach.call(buttons, (button) => {
+            const key = button.getAttribute('data-expenses-budget-period');
+            if (periods[key]) button.textContent = periods[key];
+        });
+        const category = savedEl('expenses-budget-category');
+        if (category && category.options.length) {
+            category.options[0].textContent = L('All categories', 'सभी श्रेणियां');
+        }
+        expensesBudgetUpdateCategoryHint();
+    }
+
+    function openExpensesBudgetEditor(id) {
+        bindExpensesBudgetEvents();
+        if (!expenseStore || !expensesReady || expensesErrorCode ||
+            expensesLocked || expenseStore.isLocked()) {
+            showAppToast(L('Expenses are still loading. Try again in a moment.',
+                'खर्च अभी लोड हो रहे हैं। थोड़ी देर में फिर कोशिश करें।'));
+            return;
+        }
+        const budget = id ? expensesBudgetFindById(id) : null;
+        if (id && !budget) {
+            showAppToast(L('This budget is no longer available.',
+                'यह बजट अब उपलब्ध नहीं है।'));
+            return;
+        }
+        const show = () => {
+            const core = expensesCore();
+            expensesBudgetEditorId = budget ? budget.id : '';
+            expensesBudgetEditorPeriod = budget ? budget.periodType : 'monthly';
+            expensesBudgetEditorActive = !budget || budget.isActive !== false;
+            expensesBudgetClearErrors();
+            refreshExpensesBudgetCopy();
+            const name = savedEl('expenses-budget-name');
+            const amount = savedEl('expenses-budget-amount');
+            if (name) name.value = budget ? budget.name : '';
+            if (amount) {
+                amount.value = budget && core
+                    ? core.minorToDecimalString(budget.limitMinor)
+                    : '';
+            }
+            expensesBudgetPopulateCategoryOptions(budget ? budget.categoryId : '');
+            const today = core ? core.todayIso() : new Date().toISOString().slice(0, 10);
+            const month = core ? core.monthBounds(today.slice(0, 7)) : null;
+            const from = savedEl('expenses-budget-from');
+            const to = savedEl('expenses-budget-to');
+            if (from) {
+                from.value = budget && budget.startDate
+                    ? budget.startDate
+                    : (month ? month.from : today);
+            }
+            if (to) {
+                to.value = budget && budget.endDate
+                    ? budget.endDate
+                    : (month ? month.to : today);
+            }
+            expensesBudgetSetPeriod(expensesBudgetEditorPeriod);
+            expensesBudgetSetActive(expensesBudgetEditorActive);
+            const del = savedEl('expenses-budget-delete');
+            if (del) del.hidden = !budget;
+            expensesBudgetSetBusy(false);
+            const overlay = savedEl('expenses-budget-overlay');
+            if (!overlay) return;
+            expensesCaptureDialogFocus('expenses-budget-overlay');
+            overlay.classList.remove('hidden');
+            expensesBudgetEditorOpen = true;
+            syncSavedBodyLock();
+            setTimeout(() => {
+                if (expensesBudgetEditorOpen) savedEl('expenses-budget-name')?.focus();
+            }, 150);
+        };
+        if (expensesCatalog) {
+            show();
+            return;
+        }
+        expenseStore.getCatalog().then((catalog) => {
+            expensesCatalog = catalog;
+            show();
+        }).catch((error) => {
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            showAppToast(L('Could not open budgets. Try again.',
+                'बजट नहीं खुल सके। फिर कोशिश करें।'));
+        });
+    }
+
+    function closeExpensesBudgetEditor(force) {
+        if (expensesBudgetEditorSaving && !force) return;
+        const overlay = savedEl('expenses-budget-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) {
+            expensesBudgetEditorOpen = false;
+            return;
+        }
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#expenses-budget-overlay')) {
+            active.blur();
+        }
+        overlay.classList.add('hidden');
+        expensesBudgetEditorOpen = false;
+        expensesBudgetEditorId = '';
+        expensesBudgetClearErrors();
+        expensesBudgetSetBusy(false);
+        syncSavedBodyLock();
+        expensesRestoreDialogFocus('expenses-budget-overlay', 'expenses-tab-budgets');
+    }
+
+    async function saveExpensesBudget() {
+        if (expensesBudgetEditorSaving || !expensesBudgetEditorOpen) return;
+        const result = expensesBudgetReadForm();
+        if (!result.ok) {
+            expensesBudgetShowError(result.field, result.message);
+            return;
+        }
+        expensesBudgetClearErrors();
+        expensesBudgetSetBusy(true);
+        const editing = !!expensesBudgetEditorId;
+        try {
+            await expenseStore.saveBudget(result.payload);
+            expensesBudgetSetBusy(false);
+            closeExpensesBudgetEditor(true);
+            showAppToast(editing
+                ? L('Budget updated', 'बजट अपडेट हो गया')
+                : L('Budget saved', 'बजट सेव हो गया'));
+            expensesBudgetsRefresh();
+            expensesBudgetsEvaluateAlerts({ ask: true });
+        } catch (error) {
+            expensesBudgetSetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            if (error && error.code === 'LIMIT_REACHED') {
+                expensesBudgetAlert(L('You can keep up to 100 budgets.',
+                    'आप अधिकतम 100 बजट रख सकते हैं।'));
+                return;
+            }
+            expensesBudgetAlert(expensesWriteErrorCopy(error));
+        }
+    }
+
+    async function deleteExpensesBudget() {
+        if (expensesBudgetEditorSaving || !expensesBudgetEditorId) return;
+        const id = expensesBudgetEditorId;
+        const confirmed = await showConfirmModal(
+            L('Delete this budget? Past transactions are not affected.',
+                'यह बजट हटाएं? पुराने लेन-देन पर कोई असर नहीं होगा।'),
+            L('Delete', 'हटाएं')
+        );
+        if (!confirmed) return;
+        expensesBudgetSetBusy(true);
+        try {
+            await expenseStore.deleteBudget(id);
+            expensesBudgetSetBusy(false);
+            closeExpensesBudgetEditor(true);
+            showAppToast(L('Budget deleted', 'बजट हटा दिया'));
+            expensesBudgetsRefresh();
+        } catch (error) {
+            expensesBudgetSetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            expensesBudgetAlert(expensesWriteErrorCopy(error));
+        }
+    }
+
+    function bindExpensesBudgetEvents() {
+        if (expensesBudgetEditorBound) return;
+        expensesBudgetEditorBound = true;
+        savedEl('expenses-budget-close')?.addEventListener('click', () => {
+            playClickSound();
+            closeExpensesBudgetEditor();
+        });
+        savedEl('expenses-budget-cancel')?.addEventListener('click', () => {
+            playClickSound();
+            closeExpensesBudgetEditor();
+        });
+        savedEl('expenses-budget-save')?.addEventListener('click', () => {
+            playClickSound();
+            saveExpensesBudget();
+        });
+        savedEl('expenses-budget-delete')?.addEventListener('click', () => {
+            playClickSound();
+            deleteExpensesBudget();
+        });
+        savedEl('expenses-budget-active')?.addEventListener('click', () => {
+            playClickSound();
+            expensesBudgetSetActive(!expensesBudgetEditorActive);
+        });
+        savedEl('expenses-budget-category')?.addEventListener('change', () => {
+            expensesBudgetUpdateCategoryHint();
+        });
+        const periodButtons = document.querySelectorAll('[data-expenses-budget-period]');
+        Array.prototype.forEach.call(periodButtons, (button) => {
+            button.addEventListener('click', () => {
+                playClickSound();
+                expensesBudgetSetPeriod(button.getAttribute('data-expenses-budget-period'));
+            });
+        });
+        ['expenses-budget-name', 'expenses-budget-amount',
+            'expenses-budget-from', 'expenses-budget-to'].forEach((id) => {
+            const input = savedEl(id);
+            if (!input) return;
+            input.addEventListener('input', () => {
+                expensesBudgetClearErrors();
+            });
+            input.addEventListener('change', () => {
+                expensesBudgetClearErrors();
+            });
+        });
+        const overlay = savedEl('expenses-budget-overlay');
+        overlay?.addEventListener('click', (event) => {
+            if (event.target === overlay) closeExpensesBudgetEditor();
+        });
+    }
+
+    // ============================================================
+    // Recurring rules (Phase 2, WP-27)
+    // ============================================================
+
+    const EXPENSES_RECURRING_CHANNEL = 'expense_recurring';
+
+    function expensesRecurringFindById(id) {
+        const key = String(id || '');
+        if (!key) return null;
+        for (let i = 0; i < expensesRecurringRules.length; i++) {
+            if (expensesRecurringRules[i] && expensesRecurringRules[i].id === key) {
+                return expensesRecurringRules[i];
+            }
+        }
+        return null;
+    }
+
+    function expensesRecurringFrequencySuffix(frequency) {
+        if (frequency === 'weekly') return L('weeks', 'हफ्ते');
+        if (frequency === 'monthly') return L('months', 'महीने');
+        if (frequency === 'yearly') return L('years', 'साल');
+        return L('days', 'दिन');
+    }
+
+    function expensesRecurringFrequencyLabel(rule) {
+        if (!rule) return '';
+        const n = rule.intervalValue || 1;
+        const freq = rule.frequency;
+        if (freq === 'daily') {
+            return n === 1 ? L('Daily', 'रोज़')
+                : L('Every ' + n + ' days', 'हर ' + n + ' दिन');
+        }
+        if (freq === 'weekly') {
+            return n === 1 ? L('Weekly', 'साप्ताहिक')
+                : L('Every ' + n + ' weeks', 'हर ' + n + ' हफ्ते');
+        }
+        if (freq === 'yearly') {
+            return n === 1 ? L('Yearly', 'सालाना')
+                : L('Every ' + n + ' years', 'हर ' + n + ' साल');
+        }
+        if (freq === 'custom') {
+            return n === 1 ? L('Every day', 'हर दिन')
+                : L('Every ' + n + ' days', 'हर ' + n + ' दिन');
+        }
+        return n === 1 ? L('Monthly', 'मासिक')
+            : L('Every ' + n + ' months', 'हर ' + n + ' महीने');
+    }
+
+    function expensesRecurringAccountName(accountId) {
+        const core = expensesCore();
+        if (!accountId) return '';
+        if (!core || !expensesCatalog) return '';
+        const account = core.accountById(expensesCatalog.accounts, accountId);
+        return account ? core.accountLabel(account, uiLang) : '';
+    }
+
+    function expensesRecurringShortDate(iso) {
+        return expensesBudgetShortDate(iso);
+    }
+
+    function expensesRecurringDueText(plan, now) {
+        if (!plan) return '';
+        if (plan.status === 'paused') return L('Paused', 'रोका गया');
+        if (plan.status === 'ended') {
+            const rule = plan.rule;
+            return L('Ended ', 'समाप्त ') +
+                expensesRecurringShortDate(rule.endDate || plan.dueDate);
+        }
+        const days = plan.daysUntilDue;
+        if (plan.status === 'due') {
+            if (days == null || days === 0) return L('Due today', 'आज देय');
+            if (days < 0) {
+                const late = Math.abs(days);
+                return L('Overdue by ' + late + (late === 1 ? ' day' : ' days'),
+                    late + ' दिन देरी');
+            }
+        }
+        if (days === 1) return L('Due tomorrow', 'कल देय');
+        if (days != null && days > 1) {
+            return L('Due in ' + days + ' days', days + ' दिन में देय');
+        }
+        return plan.dueDate ? L('Due ', 'देय ') +
+            expensesRecurringShortDate(plan.dueDate) : '';
+    }
+
+    function expensesRecurringStatusChip(plan) {
+        if (!plan) return '';
+        if (plan.status === 'paused') {
+            return '<span class="expenses-budget-chip is-muted">' +
+                escapeHtml(L('Paused', 'रोका गया')) + '</span>';
+        }
+        if (plan.status === 'ended') {
+            return '<span class="expenses-budget-chip is-muted">' +
+                escapeHtml(L('Ended', 'समाप्त')) + '</span>';
+        }
+        if (plan.status === 'due') {
+            const overdue = plan.daysUntilDue != null && plan.daysUntilDue < 0;
+            return '<span class="expenses-budget-chip ' +
+                (overdue ? 'is-alert' : '') + '">' +
+                escapeHtml(overdue ? L('Overdue', 'देरी') : L('Due', 'देय')) +
+                '</span>';
+        }
+        return '<span class="expenses-budget-chip is-muted">' +
+            escapeHtml(L('Upcoming', 'आगामी')) + '</span>';
+    }
+
+    function expensesRecurringReminderText(rule) {
+        if (!rule || !rule.reminder || !rule.reminder.enabled) return '';
+        const days = Number(rule.reminder.daysBefore) || 0;
+        const time = rule.reminder.time || '09:00';
+        if (days === 0) {
+            return L('Reminder on the due date at ' + time,
+                'देय तारीख को ' + time + ' बजे रिमाइंडर');
+        }
+        return L('Reminder ' + days + (days === 1 ? ' day' : ' days') + ' before at ' + time,
+            'देय तारीख से ' + days + ' दिन पहले ' + time + ' बजे रिमाइंडर');
+    }
+
+    function expensesRecurringCardMarkup(rule, now) {
+        const core = expensesCore();
+        if (!core || !rule) return '';
+        const plan = core.recurringPlan(rule, now);
+        if (!plan) return '';
+        const catName = expensesBudgetCategoryName(rule.categoryId);
+        const accountName = expensesRecurringAccountName(rule.accountId);
+        const meta = [expensesRecurringFrequencyLabel(rule), catName, accountName]
+            .filter(Boolean).join(' · ');
+        const dueText = expensesRecurringDueText(plan, now);
+        const dueLine = plan.status === 'due'
+            ? dueText + ' · ' + expensesRecurringShortDate(plan.dueDate)
+            : (plan.status === 'ended'
+                ? dueText
+                : dueText + ' · ' + expensesRecurringShortDate(plan.dueDate));
+        const reminderText = expensesRecurringReminderText(rule);
+        const canAct = plan.status === 'due' && rule.isActive !== false;
+        const actions = canAct
+            ? '<span class="expenses-recurring-actions">' +
+                '<button type="button" class="saved-btn soft expenses-recurring-action" ' +
+                'data-expenses-recurring-skip="' + escapeHtml(rule.id) + '">' +
+                escapeHtml(L('Skip', 'छोड़ें')) + '</button>' +
+                '<button type="button" class="saved-btn primary expenses-recurring-action" ' +
+                'data-expenses-recurring-record="' + escapeHtml(rule.id) + '">' +
+                escapeHtml(L('Record', 'दर्ज करें')) + '</button></span>'
+            : '';
+        return '<div class="expenses-recurring-card is-' + plan.status + '">' +
+            '<button type="button" class="expenses-recurring-main" ' +
+            'data-expenses-recurring-edit="' + escapeHtml(rule.id) + '">' +
+            '<span class="expenses-recurring-head">' +
+            '<span class="expenses-recurring-name">' + escapeHtml(rule.name) + '</span>' +
+            expensesRecurringStatusChip(plan) + '</span>' +
+            '<span class="expenses-recurring-sub">' + escapeHtml(meta) + '</span>' +
+            '<span class="expenses-recurring-money">' +
+            escapeHtml(core.formatAmountMinor(rule.amountMinor)) + '</span>' +
+            '<span class="expenses-recurring-due">' + escapeHtml(dueLine) + '</span>' +
+            (reminderText ? '<span class="expenses-recurring-reminder">' +
+                escapeHtml(reminderText) + '</span>' : '') +
+            '</button>' + actions + '</div>';
+    }
+
+    function expensesRecurringEmptyMarkup() {
+        return '<div class="expenses-budget-empty">' +
+            '<span class="expenses-budget-empty-icon">' +
+            '<i class="bi bi-arrow-repeat" aria-hidden="true"></i></span>' +
+            '<h3>' + escapeHtml(L('No recurring payments yet', 'अभी कोई दोहराव नहीं')) + '</h3>' +
+            '<p>' + escapeHtml(L(
+                'Add rent, EMI or subscriptions once. Each due date waits for you to record or skip it.',
+                'किराया, EMI या सब्सक्रिप्शन एक बार जोड़ें। हर देय तारीख आपके दर्ज या छोड़ने का इंतजार करती है।'
+            )) + '</p>' +
+            '<button type="button" class="saved-btn primary expenses-budget-empty-btn" ' +
+            'data-expenses-recurring-add>' +
+            escapeHtml(L('Add recurring payment', 'दोहराव जोड़ें')) + '</button>' +
+            '</div>';
+    }
+
+    function expensesRecurringErrorMarkup() {
+        return '<div class="expenses-budget-error">' +
+            '<p>' + escapeHtml(L('Recurring payments could not be loaded.',
+                'दोहराव लोड नहीं हो सके।')) + '</p>' +
+            '<button type="button" class="saved-btn soft" data-expenses-recurring-retry>' +
+            escapeHtml(L('Retry', 'फिर कोशिश करें')) + '</button></div>';
+    }
+
+    function expensesRecurringLoadingMarkup() {
+        return '<div class="expenses-budget-loading" role="status">' +
+            escapeHtml(L('Loading recurring payments…', 'दोहराव लोड हो रहे हैं…')) + '</div>';
+    }
+
+    function expensesRecurringStatusRank(plan) {
+        if (!plan) return 5;
+        if (plan.status === 'due') return plan.daysUntilDue < 0 ? 0 : 1;
+        if (plan.status === 'upcoming') return 2;
+        if (plan.status === 'paused') return 3;
+        return 4;
+    }
+
+    function expensesRecurringRenderList(now) {
+        const core = expensesCore();
+        const list = savedEl('expenses-recurring-list');
+        if (!core || !list) return;
+        const items = [];
+        for (let i = 0; i < expensesRecurringRules.length; i++) {
+            const plan = core.recurringPlan(expensesRecurringRules[i], now);
+            if (plan) items.push(plan);
+        }
+        if (!items.length) {
+            list.innerHTML = expensesRecurringEmptyMarkup();
+            return;
+        }
+        items.sort((a, b) => {
+            const rank = expensesRecurringStatusRank(a) - expensesRecurringStatusRank(b);
+            if (rank !== 0) return rank;
+            if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) {
+                return a.dueDate < b.dueDate ? -1 : 1;
+            }
+            return String(a.rule.name || '').localeCompare(String(b.rule.name || ''),
+                'en', { sensitivity: 'base' });
+        });
+        list.innerHTML = items.map((plan) =>
+            expensesRecurringCardMarkup(plan.rule, now)).join('');
+    }
+
+    function renderExpensesRecurringShell() {
+        const shell = savedEl('expenses-shell');
+        if (!shell) return;
+        shell.innerHTML = '<div class="expenses-budgets expenses-recurring">' +
+            '<div class="expenses-budget-toolbar">' +
+            '<div class="expenses-budget-intro">' +
+            '<h3>' + escapeHtml(L('Recurring payments', 'दोहराव भुगतान')) + '</h3>' +
+            '<p>' + escapeHtml(L(
+                'Planned payments only. Nothing is saved until you record it.',
+                'सिर्फ योजना। जब तक आप दर्ज न करें, कुछ सेव नहीं होता।'
+            )) + '</p></div>' +
+            '<button type="button" class="saved-btn primary expenses-budget-add" ' +
+            'data-expenses-recurring-add>' +
+            '<i class="bi bi-plus-lg" aria-hidden="true"></i> ' +
+            escapeHtml(L('Add rule', 'नियम जोड़ें')) + '</button></div>' +
+            '<div class="expenses-budget-list" id="expenses-recurring-list">' +
+            expensesRecurringLoadingMarkup() + '</div></div>';
+        expensesRecurringRefresh();
+    }
+
+    function expensesRecurringRefresh() {
+        const core = expensesCore();
+        if (!core || !expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked()) {
+            return Promise.resolve();
+        }
+        const token = ++expensesRecurringRequest;
+        return expenseStore.getRecurringRules().then((rules) => {
+            if (token !== expensesRecurringRequest) return;
+            expensesRecurringRules = Array.isArray(rules) ? rules : [];
+            expensesRecurringRenderList(new Date());
+        }).catch((error) => {
+            if (token !== expensesRecurringRequest) return;
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            const list = savedEl('expenses-recurring-list');
+            if (list) list.innerHTML = expensesRecurringErrorMarkup();
+        });
+    }
+
+    async function expensesRecurringComplete(ruleId, skip) {
+        const core = expensesCore();
+        if (!core || !expenseStore) return null;
+        let rule = expensesRecurringFindById(ruleId);
+        if (!rule) {
+            const rules = await expenseStore.getRecurringRules();
+            for (let i = 0; i < rules.length; i++) {
+                if (rules[i].id === ruleId) { rule = rules[i]; break; }
+            }
+        }
+        if (!rule) return null;
+        const next = skip
+            ? core.recurringSkipRule(rule, new Date())
+            : core.recurringAdvanceRule(rule, new Date());
+        if (!next) return null;
+        await expenseStore.saveRecurringRule(next);
+        expensesRecurringRefresh();
+        expensesRecurringResync();
+        return next;
+    }
+
+    function expensesRecurringOpenRecord(ruleId) {
+        const core = expensesCore();
+        const rule = expensesRecurringFindById(ruleId);
+        if (!core || !rule) {
+            showAppToast(L('This recurring rule is no longer available.',
+                'यह दोहराव नियम अब उपलब्ध नहीं है।'));
+            return;
+        }
+        const record = core.recurringRecordedTransaction(rule, new Date());
+        if (!record) return;
+        const prefill = Object.assign({}, record, { id: null });
+        openExpensesSheet('new', null, {
+            type: rule.type,
+            prefill: prefill,
+            recurringRuleId: rule.id
+        });
+    }
+
+    async function expensesRecurringSkip(ruleId) {
+        const rule = expensesRecurringFindById(ruleId);
+        if (!rule) return;
+        const confirmed = await showConfirmModal(
+            L('Skip "' + rule.name + '" for this due date? No transaction will be added.',
+                '"' + rule.name + '" की इस तारीख को छोड़ें? कोई लेन-देन नहीं जुड़ेगा।'),
+            L('Skip', 'छोड़ें')
+        );
+        if (!confirmed) return;
+        try {
+            await expensesRecurringComplete(ruleId, true);
+            showAppToast(L('Occurrence skipped', 'यह तारीख छोड़ दी'));
+        } catch (error) {
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            showAppToast(expensesWriteErrorCopy(error));
+        }
+    }
+
+    function expensesRecurringNotifChannel(ln) {
+        if (!expensesRecurringChannelPromise) {
+            expensesRecurringChannelPromise = ln.createChannel({
+                id: EXPENSES_RECURRING_CHANNEL,
+                name: L('Recurring reminders', 'दोहराव रिमाइंडर'),
+                description: L('Reminders for rent, EMIs and subscriptions',
+                    'किराया, EMI और सब्सक्रिप्शन के रिमाइंडर'),
+                importance: 4,
+                visibility: 1,
+                lights: true,
+                lightColor: '#2F7D5B',
+                vibration: true
+            }).catch(() => {});
+        }
+        return expensesRecurringChannelPromise;
+    }
+
+    function expensesRecurringNotificationId(rule) {
+        const text = String(rule.id || '') + '|' + String(rule.nextDueDate || '');
+        let hash = 0;
+        for (let i = 0; i < text.length; i++) {
+            hash = ((hash * 31) + text.charCodeAt(i)) >>> 0;
+        }
+        return (hash % 2147483646) + 1;
+    }
+
+    async function expensesRecurringResync() {
+        if (!expenseStore || !expensesReady || expensesLocked ||
+            expenseStore.isLocked() || expensesRecurringResyncBusy) {
+            return;
+        }
+        const core = expensesCore();
+        if (!core) return;
+        expensesRecurringResyncBusy = true;
+        try {
+            const rules = await expenseStore.getRecurringRules();
+            const ln = savedNotifPlugin();
+            if (!ln) return;
+            const granted = (await savedNotifPermission()) === 'granted';
+            if (!granted) return;
+            await expensesRecurringNotifChannel(ln);
+            const now = Date.now();
+            const today = new Date(now);
+            const wanted = {};
+            const notifications = [];
+            for (let i = 0; i < rules.length; i++) {
+                const rule = rules[i];
+                if (!rule || rule.isActive === false) continue;
+                if (!rule.reminder || rule.reminder.enabled !== true) continue;
+                const plan = core.recurringPlan(rule, today);
+                if (!plan || plan.status === 'ended') continue;
+                const at = plan.reminderAt;
+                if (!at || at.at <= now) continue;
+                const id = expensesRecurringNotificationId(plan.rule);
+                wanted[id] = true;
+                const amount = core.formatAmountMinor(plan.rule.amountMinor);
+                const due = expensesRecurringShortDate(at.dueDate);
+                notifications.push({
+                    id: id,
+                    title: L(plan.rule.name + ' is due',
+                        plan.rule.name + ' देय है'),
+                    body: L(amount + ' · Due ' + due,
+                        amount + ' · ' + due + ' को देय'),
+                    channelId: EXPENSES_RECURRING_CHANNEL,
+                    smallIcon: SAVED_NOTIF_ICON,
+                    iconColor: '#2F7D5B',
+                    schedule: { at: new Date(at.at), allowWhileIdle: true },
+                    extra: { expenseSource: 'recurring', ruleId: plan.rule.id }
+                });
+            }
+            if (notifications.length) {
+                await ln.schedule({ notifications: notifications });
+            }
+            if (typeof ln.getPending === 'function') {
+                const pending = await ln.getPending();
+                const stale = [];
+                const list = pending && Array.isArray(pending.notifications)
+                    ? pending.notifications : [];
+                for (let j = 0; j < list.length; j++) {
+                    const note = list[j];
+                    const extra = note && note.extra;
+                    if (extra && extra.expenseSource === 'recurring' && !wanted[note.id]) {
+                        stale.push({ id: note.id });
+                    }
+                }
+                if (stale.length) await ln.cancel({ notifications: stale });
+            }
+        } catch (e) {
+            // Notification sync is best-effort; the rule list still works.
+        } finally {
+            expensesRecurringResyncBusy = false;
+        }
+    }
+
+    function expensesRecurringPopulateCategories(selectedId) {
+        const select = savedEl('expenses-recurring-category');
+        const core = expensesCore();
+        if (!select || !core) return;
+        const categories = (expensesCatalog && expensesCatalog.categories) || [];
+        let active = core.activeCategories(categories, expensesRecurringType);
+        const selected = core.categoryById(categories, selectedId);
+        if (selected && selected.type === expensesRecurringType &&
+            active.indexOf(selected) === -1) {
+            active = active.concat([selected]);
+        }
+        let html = '<option value="">' +
+            escapeHtml(L('Choose a category', 'श्रेणी चुनें')) + '</option>';
+        active.forEach((category) => {
+            const prefix = category.parentId ? '\u2014 ' : '';
+            html += '<option value="' + escapeHtml(category.id) + '"' +
+                (category.id === selectedId ? ' selected' : '') + '>' +
+                escapeHtml(prefix + core.categoryLabel(category, uiLang)) + '</option>';
+        });
+        select.innerHTML = html;
+        select.value = selectedId || '';
+    }
+
+    function expensesRecurringSetType(type) {
+        const next = type === 'income' ? 'income' : 'expense';
+        expensesRecurringType = next;
+        const buttons = document.querySelectorAll('[data-expenses-recurring-type]');
+        Array.prototype.forEach.call(buttons, (button) => {
+            const on = button.getAttribute('data-expenses-recurring-type') === next;
+            button.classList.toggle('active', on);
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const select = savedEl('expenses-recurring-category');
+        const current = select ? select.value : '';
+        const core = expensesCore();
+        const category = core && expensesCatalog
+            ? core.categoryById(expensesCatalog.categories, current) : null;
+        expensesRecurringPopulateCategories(
+            category && category.type === next ? current : '');
+    }
+
+    function expensesRecurringSetFrequency(frequency) {
+        const allowed = ['daily', 'weekly', 'monthly', 'yearly', 'custom'];
+        const next = allowed.indexOf(frequency) === -1 ? 'monthly' : frequency;
+        expensesRecurringFrequency = next;
+        const buttons = document.querySelectorAll('[data-expenses-recurring-frequency]');
+        Array.prototype.forEach.call(buttons, (button) => {
+            const on = button.getAttribute('data-expenses-recurring-frequency') === next;
+            button.classList.toggle('active', on);
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const unit = savedEl('expenses-recurring-interval-unit');
+        if (unit) unit.textContent = expensesRecurringFrequencySuffix(next);
+    }
+
+    function expensesRecurringSetReminder(value) {
+        expensesRecurringReminderEnabled = value === true;
+        const toggle = savedEl('expenses-recurring-reminder');
+        if (toggle) {
+            toggle.setAttribute('aria-checked',
+                expensesRecurringReminderEnabled ? 'true' : 'false');
+        }
+        const fields = savedEl('expenses-recurring-reminder-fields');
+        if (fields) fields.classList.toggle('hidden', !expensesRecurringReminderEnabled);
+    }
+
+    function expensesRecurringSetActive(value) {
+        expensesRecurringActive = value === true;
+        const toggle = savedEl('expenses-recurring-active');
+        if (toggle) {
+            toggle.setAttribute('aria-checked', expensesRecurringActive ? 'true' : 'false');
+        }
+    }
+
+    function expensesRecurringAlert(message) {
+        const alert = savedEl('expenses-recurring-alert');
+        if (!alert) return;
+        if (message) {
+            alert.textContent = message;
+            alert.hidden = false;
+        } else {
+            alert.textContent = '';
+            alert.hidden = true;
+        }
+    }
+
+    function expensesRecurringErrorElement(field) {
+        if (field === 'name') return savedEl('expenses-recurring-name-error');
+        if (field === 'amount') return savedEl('expenses-recurring-amount-error');
+        if (field === 'date') return savedEl('expenses-recurring-date-error');
+        return null;
+    }
+
+    function expensesRecurringFieldElement(field) {
+        if (field === 'name') return savedEl('expenses-recurring-name');
+        if (field === 'amount') return savedEl('expenses-recurring-amount');
+        if (field === 'date') return savedEl('expenses-recurring-next');
+        if (field === 'interval') return savedEl('expenses-recurring-interval');
+        return null;
+    }
+
+    function expensesRecurringClearErrors() {
+        ['name', 'amount', 'date'].forEach((field) => {
+            const el = expensesRecurringErrorElement(field);
+            if (el) {
+                el.textContent = '';
+                el.hidden = true;
+            }
+        });
+        ['expenses-recurring-name', 'expenses-recurring-amount',
+            'expenses-recurring-next', 'expenses-recurring-interval'].forEach((id) => {
+            const input = savedEl(id);
+            if (input) input.removeAttribute('aria-invalid');
+        });
+        expensesRecurringAlert('');
+    }
+
+    function expensesRecurringShowError(field, message) {
+        const error = expensesRecurringErrorElement(field);
+        if (error) {
+            error.textContent = message;
+            error.hidden = false;
+        } else {
+            expensesRecurringAlert(message);
+        }
+        const input = expensesRecurringFieldElement(field);
+        if (input) {
+            input.setAttribute('aria-invalid', 'true');
+            try { input.focus(); } catch (e) {}
+        }
+    }
+
+    function expensesRecurringReadForm() {
+        const core = expensesCore();
+        if (!core) {
+            return {
+                ok: false,
+                field: '',
+                message: L('Recurring payments are still loading. Try again in a moment.',
+                    'दोहराव अभी लोड हो रहे हैं। थोड़ी देर में फिर कोशिश करें।')
+            };
+        }
+        const existing = expensesRecurringFindById(expensesRecurringEditorId);
+        const name = String(savedEl('expenses-recurring-name')?.value || '').trim();
+        const amountText = String(savedEl('expenses-recurring-amount')?.value || '').trim();
+        const amountMinor = amountText ? core.parseAmountToMinor(amountText) : null;
+        const nextDueDate = core.normalizeDate(
+            String(savedEl('expenses-recurring-next')?.value || '').trim());
+        const endRaw = String(savedEl('expenses-recurring-end')?.value || '').trim();
+        const intervalValue = Number(savedEl('expenses-recurring-interval')?.value || 1);
+        let dayOfMonth = null;
+        if (nextDueDate) {
+            if (existing && existing.nextDueDate === nextDueDate) {
+                dayOfMonth = existing.dayOfMonth;
+            } else {
+                dayOfMonth = Number(nextDueDate.slice(8, 10));
+            }
+        }
+        const payload = {
+            name: name,
+            type: expensesRecurringType,
+            amountMinor: amountMinor,
+            currency: 'INR',
+            categoryId: String(savedEl('expenses-recurring-category')?.value || ''),
+            accountId: String(savedEl('expenses-recurring-account')?.value || ''),
+            merchant: String(savedEl('expenses-recurring-merchant')?.value || '').trim(),
+            frequency: expensesRecurringFrequency,
+            intervalValue: intervalValue,
+            dayOfMonth: dayOfMonth,
+            nextDueDate: nextDueDate,
+            endDate: endRaw || null,
+            reminder: {
+                enabled: expensesRecurringReminderEnabled,
+                daysBefore: Number(savedEl('expenses-recurring-days')?.value || 0),
+                time: String(savedEl('expenses-recurring-time')?.value || '09:00')
+            },
+            isActive: expensesRecurringActive
+        };
+        if (existing) payload.id = existing.id;
+
+        const check = core.validateRecurringRule(payload);
+        if (!check.ok) {
+            const first = (check.errors && check.errors[0]) || {};
+            let field = '';
+            let message = L('Check the recurring details and try again.',
+                'दोहराव की जानकारी जांचें और फिर कोशिश करें।');
+            if (first.field === 'name') {
+                field = 'name';
+                message = L('Enter a name.', 'नाम डालें।');
+            } else if (first.field === 'amountMinor') {
+                field = 'amount';
+                message = first.code === 'AMOUNT_TOO_LARGE'
+                    ? L('The amount must be ₹10 crore or less.',
+                        'रकम ₹10 करोड़ या कम होनी चाहिए।')
+                    : L('Enter a valid amount.', 'सही रकम डालें।');
+            } else if (first.field === 'nextDueDate') {
+                field = 'date';
+                message = L('Choose a valid next due date.', 'सही अगली देय तारीख चुनें।');
+            } else if (first.field === 'endDate') {
+                field = 'date';
+                message = first.code === 'DATE_ORDER'
+                    ? L('End date must be on or after the next due date.',
+                        'अंत की तारीख अगली देय तारीख या उसके बाद होनी चाहिए।')
+                    : L('Enter a valid end date.', 'सही अंत तारीख डालें।');
+            } else if (first.field === 'intervalValue') {
+                field = 'interval';
+                message = L('Repeat interval must be between 1 and 365.',
+                    'दोहराव 1 से 365 के बीच होना चाहिए।');
+            } else if (first.field === 'reminderDays') {
+                message = L('Reminder days must be between 0 and 30.',
+                    'रिमाइंडर 0 से 30 दिन पहले तक हो सकता है।');
+            } else if (first.field === 'reminderTime') {
+                message = L('Choose a valid reminder time.', 'सही रिमाइंडर समय चुनें।');
+            }
+            return { ok: false, field: field, message: message };
+        }
+
+        const out = check.out;
+        if (existing) {
+            out.createdAt = existing.createdAt || out.createdAt;
+        }
+        return { ok: true, payload: out };
+    }
+
+    function expensesRecurringSetBusy(busy) {
+        expensesRecurringSaving = busy === true;
+        const save = savedEl('expenses-recurring-save');
+        const del = savedEl('expenses-recurring-delete');
+        const cancel = savedEl('expenses-recurring-cancel');
+        if (save) save.disabled = expensesRecurringSaving;
+        if (del) del.disabled = expensesRecurringSaving;
+        if (cancel) cancel.disabled = expensesRecurringSaving;
+        const form = savedEl('expenses-recurring-form');
+        if (form) form.setAttribute('aria-busy', expensesRecurringSaving ? 'true' : 'false');
+    }
+
+    function refreshExpensesRecurringCopy() {
+        const title = savedEl('expenses-recurring-title');
+        if (title) {
+            title.textContent = expensesRecurringEditorId
+                ? L('Edit recurring payment', 'दोहराव संपादित करें')
+                : L('Add recurring payment', 'दोहराव जोड़ें');
+        }
+        const nameLabel = savedEl('expenses-recurring-name-label');
+        if (nameLabel) {
+            nameLabel.innerHTML = escapeHtml(L('Name', 'नाम')) + ' <span>*</span>';
+        }
+        const amountLabel = savedEl('expenses-recurring-amount-label');
+        if (amountLabel) {
+            amountLabel.innerHTML = escapeHtml(L('Amount', 'रकम')) + ' <span>*</span>';
+        }
+        const typeLabel = savedEl('expenses-recurring-type-label');
+        if (typeLabel) typeLabel.textContent = L('Type', 'प्रकार');
+        const categoryLabel = savedEl('expenses-recurring-category-label');
+        if (categoryLabel) categoryLabel.textContent = L('Category', 'श्रेणी');
+        const accountLabel = savedEl('expenses-recurring-account-label');
+        if (accountLabel) accountLabel.textContent = L('Account', 'खाता');
+        const merchantLabel = savedEl('expenses-recurring-merchant-label');
+        if (merchantLabel) {
+            merchantLabel.textContent = L('Paid to (optional)', 'किसे दिया (वैकल्पिक)');
+        }
+        const frequencyLabel = savedEl('expenses-recurring-frequency-label');
+        if (frequencyLabel) frequencyLabel.textContent = L('Repeats', 'दोहराव');
+        const intervalLabel = savedEl('expenses-recurring-interval-label');
+        if (intervalLabel) intervalLabel.textContent = L('Repeat every', 'हर बार');
+        const nextLabel = savedEl('expenses-recurring-next-label');
+        if (nextLabel) nextLabel.textContent = L('Next due', 'अगली तारीख');
+        const endLabel = savedEl('expenses-recurring-end-label');
+        if (endLabel) endLabel.textContent = L('Ends (optional)', 'अंत (वैकल्पिक)');
+        const reminderTitle = savedEl('expenses-recurring-reminder-title');
+        if (reminderTitle) reminderTitle.textContent = L('Remind me', 'मुझे याद दिलाएं');
+        const reminderSub = savedEl('expenses-recurring-reminder-sub');
+        if (reminderSub) {
+            reminderSub.textContent = L('One local notification before each due date.',
+                'हर देय तारीख से पहले एक स्थानीय सूचना।');
+        }
+        const daysLabel = savedEl('expenses-recurring-days-label');
+        if (daysLabel) daysLabel.textContent = L('Days before', 'कितने दिन पहले');
+        const timeLabel = savedEl('expenses-recurring-time-label');
+        if (timeLabel) timeLabel.textContent = L('Reminder time', 'रिमाइंडर समय');
+        const activeTitle = savedEl('expenses-recurring-active-title');
+        if (activeTitle) activeTitle.textContent = L('Rule active', 'नियम चालू');
+        const activeSub = savedEl('expenses-recurring-active-sub');
+        if (activeSub) {
+            activeSub.textContent = L('Pause it any time without deleting.',
+                'बिना हटाए कभी भी रोक दें।');
+        }
+        const note = savedEl('expenses-recurring-note');
+        if (note) {
+            note.textContent = L(
+                'Recurring payments never save themselves. Record or skip each due date yourself.',
+                'दोहराव भुगतान खुद से सेव नहीं होते। हर देय तारीख खुद दर्ज करें या छोड़ें।'
+            );
+        }
+        const save = savedEl('expenses-recurring-save');
+        if (save) save.textContent = L('Save', 'सेव करें');
+        const cancel = savedEl('expenses-recurring-cancel');
+        if (cancel) cancel.textContent = L('Cancel', 'रद्द करें');
+        const del = savedEl('expenses-recurring-delete');
+        if (del) del.textContent = L('Delete', 'हटाएं');
+        const typeButtons = {
+            expense: L('Expense', 'खर्च'),
+            income: L('Income', 'आय')
+        };
+        Array.prototype.forEach.call(
+            document.querySelectorAll('[data-expenses-recurring-type]'), (button) => {
+                const key = button.getAttribute('data-expenses-recurring-type');
+                if (typeButtons[key]) button.textContent = typeButtons[key];
+            });
+        const freqButtons = {
+            daily: L('Daily', 'रोज़'),
+            weekly: L('Weekly', 'साप्ताहिक'),
+            monthly: L('Monthly', 'मासिक'),
+            yearly: L('Yearly', 'सालाना'),
+            custom: L('Custom', 'कस्टम')
+        };
+        Array.prototype.forEach.call(
+            document.querySelectorAll('[data-expenses-recurring-frequency]'), (button) => {
+                const key = button.getAttribute('data-expenses-recurring-frequency');
+                if (freqButtons[key]) button.textContent = freqButtons[key];
+            });
+        const unit = savedEl('expenses-recurring-interval-unit');
+        if (unit) unit.textContent = expensesRecurringFrequencySuffix(expensesRecurringFrequency);
+        const categorySelect = savedEl('expenses-recurring-category');
+        if (categorySelect) expensesRecurringPopulateCategories(categorySelect.value);
+        const accountSelect = savedEl('expenses-recurring-account');
+        if (accountSelect) {
+            renderExpensesAccountOptions('expenses-recurring-account',
+                accountSelect.value || expensesDefaultAccountId);
+        }
+    }
+
+    function openExpensesRecurringEditor(id) {
+        bindExpensesRecurringEvents();
+        if (!expenseStore || !expensesReady || expensesErrorCode ||
+            expensesLocked || expenseStore.isLocked()) {
+            showAppToast(L('Expenses are still loading. Try again in a moment.',
+                'खर्च अभी लोड हो रहे हैं। थोड़ी देर में फिर कोशिश करें।'));
+            return;
+        }
+        const rule = id ? expensesRecurringFindById(id) : null;
+        if (id && !rule) {
+            showAppToast(L('This recurring rule is no longer available.',
+                'यह दोहराव नियम अब उपलब्ध नहीं है।'));
+            return;
+        }
+        const show = () => {
+            const core = expensesCore();
+            expensesRecurringEditorId = rule ? rule.id : '';
+            expensesRecurringType = rule ? rule.type : 'expense';
+            expensesRecurringFrequency = rule ? rule.frequency : 'monthly';
+            expensesRecurringReminderEnabled = !!(rule && rule.reminder &&
+                rule.reminder.enabled);
+            expensesRecurringActive = !rule || rule.isActive !== false;
+            expensesRecurringClearErrors();
+            refreshExpensesRecurringCopy();
+            const name = savedEl('expenses-recurring-name');
+            const amount = savedEl('expenses-recurring-amount');
+            const merchant = savedEl('expenses-recurring-merchant');
+            const interval = savedEl('expenses-recurring-interval');
+            const next = savedEl('expenses-recurring-next');
+            const end = savedEl('expenses-recurring-end');
+            const days = savedEl('expenses-recurring-days');
+            const time = savedEl('expenses-recurring-time');
+            if (name) name.value = rule ? rule.name : '';
+            if (amount) {
+                amount.value = rule && core
+                    ? core.minorToDecimalString(rule.amountMinor) : '';
+            }
+            if (merchant) merchant.value = rule ? rule.merchant || '' : '';
+            if (interval) interval.value = rule ? String(rule.intervalValue || 1) : '1';
+            if (next) {
+                next.value = rule && rule.nextDueDate
+                    ? rule.nextDueDate : (core ? core.todayIso() : '');
+            }
+            if (end) end.value = rule && rule.endDate ? rule.endDate : '';
+            if (days) {
+                days.value = rule && rule.reminder
+                    ? String(rule.reminder.daysBefore || 0) : '1';
+            }
+            if (time) {
+                time.value = rule && rule.reminder && rule.reminder.time
+                    ? rule.reminder.time : '09:00';
+            }
+            expensesRecurringSetType(expensesRecurringType);
+            expensesRecurringPopulateCategories(rule ? rule.categoryId : '');
+            renderExpensesAccountOptions('expenses-recurring-account',
+                rule && rule.accountId ? rule.accountId : expensesDefaultAccountId);
+            expensesRecurringSetFrequency(expensesRecurringFrequency);
+            expensesRecurringSetReminder(expensesRecurringReminderEnabled);
+            expensesRecurringSetActive(expensesRecurringActive);
+            const del = savedEl('expenses-recurring-delete');
+            if (del) del.hidden = !rule;
+            expensesRecurringSetBusy(false);
+            const overlay = savedEl('expenses-recurring-overlay');
+            if (!overlay) return;
+            expensesCaptureDialogFocus('expenses-recurring-overlay');
+            overlay.classList.remove('hidden');
+            expensesRecurringEditorOpen = true;
+            syncSavedBodyLock();
+            setTimeout(() => {
+                if (expensesRecurringEditorOpen) savedEl('expenses-recurring-name')?.focus();
+            }, 150);
+        };
+        if (expensesCatalog) {
+            show();
+            return;
+        }
+        expenseStore.getCatalog().then((catalog) => {
+            expensesCatalog = catalog;
+            show();
+        }).catch((error) => {
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            showAppToast(L('Could not open recurring payments. Try again.',
+                'दोहराव नहीं खुल सके। फिर कोशिश करें।'));
+        });
+    }
+
+    function closeExpensesRecurringEditor(force) {
+        if (expensesRecurringSaving && !force) return;
+        const overlay = savedEl('expenses-recurring-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) {
+            expensesRecurringEditorOpen = false;
+            return;
+        }
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#expenses-recurring-overlay')) {
+            active.blur();
+        }
+        overlay.classList.add('hidden');
+        expensesRecurringEditorOpen = false;
+        expensesRecurringEditorId = '';
+        expensesRecurringClearErrors();
+        expensesRecurringSetBusy(false);
+        syncSavedBodyLock();
+        expensesRestoreDialogFocus('expenses-recurring-overlay', 'expenses-tab-recurring');
+    }
+
+    async function saveExpensesRecurring() {
+        if (expensesRecurringSaving || !expensesRecurringEditorOpen) return;
+        const result = expensesRecurringReadForm();
+        if (!result.ok) {
+            expensesRecurringShowError(result.field, result.message);
+            return;
+        }
+        expensesRecurringClearErrors();
+        expensesRecurringSetBusy(true);
+        const editing = !!expensesRecurringEditorId;
+        try {
+            await expenseStore.saveRecurringRule(result.payload);
+            expensesRecurringSetBusy(false);
+            closeExpensesRecurringEditor(true);
+            showAppToast(editing
+                ? L('Recurring payment updated', 'दोहराव अपडेट हो गया')
+                : L('Recurring payment saved', 'दोहराव सेव हो गया'));
+            expensesRecurringRefresh();
+            if (result.payload.reminder && result.payload.reminder.enabled &&
+                !expensesRecurringPermissionAsked) {
+                expensesRecurringPermissionAsked = true;
+                ensureSavedNotifPermission().then(() => expensesRecurringResync(),
+                    () => {});
+            } else {
+                expensesRecurringResync();
+            }
+        } catch (error) {
+            expensesRecurringSetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            if (error && error.code === 'LIMIT_REACHED') {
+                expensesRecurringAlert(L('You can keep up to 100 recurring payments.',
+                    'आप अधिकतम 100 दोहराव रख सकते हैं।'));
+                return;
+            }
+            expensesRecurringAlert(expensesWriteErrorCopy(error));
+        }
+    }
+
+    async function deleteExpensesRecurring() {
+        if (expensesRecurringSaving || !expensesRecurringEditorId) return;
+        const id = expensesRecurringEditorId;
+        const confirmed = await showConfirmModal(
+            L('Delete this recurring payment? Past transactions are not affected.',
+                'यह दोहराव हटाएं? पुराने लेन-देन पर कोई असर नहीं होगा।'),
+            L('Delete', 'हटाएं')
+        );
+        if (!confirmed) return;
+        expensesRecurringSetBusy(true);
+        try {
+            await expenseStore.deleteRecurringRule(id);
+            expensesRecurringSetBusy(false);
+            closeExpensesRecurringEditor(true);
+            showAppToast(L('Recurring payment deleted', 'दोहराव हटा दिया'));
+            expensesRecurringRefresh();
+            expensesRecurringResync();
+        } catch (error) {
+            expensesRecurringSetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            expensesRecurringAlert(expensesWriteErrorCopy(error));
+        }
+    }
+
+    function bindExpensesRecurringEvents() {
+        if (expensesRecurringEditorBound) return;
+        expensesRecurringEditorBound = true;
+        savedEl('expenses-recurring-close')?.addEventListener('click', () => {
+            playClickSound();
+            closeExpensesRecurringEditor();
+        });
+        savedEl('expenses-recurring-cancel')?.addEventListener('click', () => {
+            playClickSound();
+            closeExpensesRecurringEditor();
+        });
+        savedEl('expenses-recurring-save')?.addEventListener('click', () => {
+            playClickSound();
+            saveExpensesRecurring();
+        });
+        savedEl('expenses-recurring-delete')?.addEventListener('click', () => {
+            playClickSound();
+            deleteExpensesRecurring();
+        });
+        savedEl('expenses-recurring-reminder')?.addEventListener('click', () => {
+            playClickSound();
+            expensesRecurringSetReminder(!expensesRecurringReminderEnabled);
+        });
+        savedEl('expenses-recurring-active')?.addEventListener('click', () => {
+            playClickSound();
+            expensesRecurringSetActive(!expensesRecurringActive);
+        });
+        Array.prototype.forEach.call(
+            document.querySelectorAll('[data-expenses-recurring-type]'), (button) => {
+                button.addEventListener('click', () => {
+                    playClickSound();
+                    expensesRecurringSetType(
+                        button.getAttribute('data-expenses-recurring-type'));
+                });
+            });
+        Array.prototype.forEach.call(
+            document.querySelectorAll('[data-expenses-recurring-frequency]'), (button) => {
+                button.addEventListener('click', () => {
+                    playClickSound();
+                    expensesRecurringSetFrequency(
+                        button.getAttribute('data-expenses-recurring-frequency'));
+                });
+            });
+        ['expenses-recurring-name', 'expenses-recurring-amount',
+            'expenses-recurring-interval', 'expenses-recurring-next',
+            'expenses-recurring-end', 'expenses-recurring-days',
+            'expenses-recurring-time'].forEach((id) => {
+            const input = savedEl(id);
+            if (!input) return;
+            input.addEventListener('input', () => {
+                expensesRecurringClearErrors();
+            });
+            input.addEventListener('change', () => {
+                expensesRecurringClearErrors();
+            });
+        });
+        const overlay = savedEl('expenses-recurring-overlay');
+        overlay?.addEventListener('click', (event) => {
+            if (event.target === overlay) closeExpensesRecurringEditor();
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Person editor (WP-28)
+    // ------------------------------------------------------------------
+
+    function expensesPersonAlert(message) {
+        const alert = savedEl('expenses-person-alert');
+        if (!alert) return;
+        if (message) {
+            alert.textContent = message;
+            alert.hidden = false;
+        } else {
+            alert.textContent = '';
+            alert.hidden = true;
+        }
+    }
+
+    function expensesPersonClearErrors() {
+        const nameError = savedEl('expenses-person-name-error');
+        if (nameError) {
+            nameError.textContent = '';
+            nameError.hidden = true;
+        }
+        const name = savedEl('expenses-person-name');
+        if (name) name.removeAttribute('aria-invalid');
+        expensesPersonAlert('');
+    }
+
+    function expensesPersonShowNameError(message) {
+        const nameError = savedEl('expenses-person-name-error');
+        if (nameError) {
+            nameError.textContent = message;
+            nameError.hidden = false;
+        }
+        const name = savedEl('expenses-person-name');
+        if (name) {
+            name.setAttribute('aria-invalid', 'true');
+            name.focus();
+        }
+    }
+
+    function expensesPersonErrorCopy(code) {
+        if (code === 'NAME_REQUIRED') {
+            return L('Name is required.', 'नाम जरूरी है।');
+        }
+        if (code === 'NAME_TOO_LONG') {
+            return L('Name is too long.', 'नाम बहुत लंबा है।');
+        }
+        if (code === 'PHONE_TOO_LONG') {
+            return L('Phone is too long.', 'फोन नंबर बहुत लंबा है।');
+        }
+        if (code === 'NOTES_TOO_LONG') {
+            return L('Notes are too long.', 'नोट बहुत लंबे हैं।');
+        }
+        if (code === 'LEDGER_ALREADY_LINKED') {
+            return L('This Khata party is already linked to another person.',
+                'यह खाता पार्टी पहले से किसी और व्यक्ति से लिंक है।');
+        }
+        if (code === 'LEDGER_LINK_INVALID') {
+            return L('Choose a valid Khata party.', 'सही खाता पार्टी चुनें।');
+        }
+        return L('Check the details and try again.', 'जानकारी जांचें और फिर कोशिश करें।');
+    }
+
+    function expensesPersonSetArchived(value) {
+        expensesPersonArchived = value === true;
+        const button = savedEl('expenses-person-archived');
+        if (button) {
+            button.setAttribute('aria-checked', expensesPersonArchived ? 'true' : 'false');
+        }
+    }
+
+    function expensesPersonSetBusy(busy) {
+        expensesPersonSaving = busy === true;
+        const save = savedEl('expenses-person-save');
+        const del = savedEl('expenses-person-delete');
+        const cancel = savedEl('expenses-person-cancel');
+        if (save) save.disabled = expensesPersonSaving;
+        if (del) del.disabled = expensesPersonSaving;
+        if (cancel) cancel.disabled = expensesPersonSaving;
+        const form = savedEl('expenses-person-form');
+        if (form) form.setAttribute('aria-busy', expensesPersonSaving ? 'true' : 'false');
+    }
+
+    function expensesPersonLinkParties() {
+        const core = expensesCore();
+        if (!core) return [];
+        const linkedElsewhere = {};
+        for (let i = 0; i < expensesPeople.length; i++) {
+            const item = expensesPeople[i];
+            if (item.id !== expensesPersonEditorId && item.ledgerPartyKey) {
+                linkedElsewhere[item.ledgerPartyKey] = true;
+            }
+        }
+        return core.khataPartySummaries(ledgerBills, expensesPeople, new Date())
+            .filter((party) => !linkedElsewhere[party.key]);
+    }
+
+    function expensesPersonPopulateLinkOptions() {
+        const select = savedEl('expenses-person-link');
+        const core = expensesCore();
+        if (!select || !core) return;
+        const selectedKey = expensesPersonEditorPartyKey ||
+            (expensesPersonFindById(expensesPersonEditorId) || {}).ledgerPartyKey || '';
+        let html = '<option value="">' +
+            escapeHtml(L('No Khata link', 'कोई खाता लिंक नहीं')) + '</option>';
+        let found = false;
+        expensesPersonLinkParties().forEach((party) => {
+            if (party.key === selectedKey) found = true;
+            const pending = party.pendingMinor > 0
+                ? ' · ' + core.formatAmountMinor(party.pendingMinor) + ' ' + L('due', 'बाकी')
+                : '';
+            html += '<option value="' + escapeHtml(party.key) + '"' +
+                (party.key === selectedKey ? ' selected' : '') + '>' +
+                escapeHtml(party.name + (party.phone ? ' · ' + party.phone : '') + pending) +
+                '</option>';
+        });
+        if (selectedKey && !found) {
+            const person = expensesPersonFindById(expensesPersonEditorId);
+            html += '<option value="' + escapeHtml(selectedKey) + '" selected>' +
+                escapeHtml((person && person.displayName) || L('Linked Khata party',
+                    'लिंक की गई खाता पार्टी')) + ' · ' +
+                escapeHtml(L('linked', 'लिंक')) + '</option>';
+        }
+        select.innerHTML = html;
+        select.value = selectedKey;
+    }
+
+    function refreshExpensesPersonCopy() {
+        const title = savedEl('expenses-person-title');
+        if (title) {
+            title.textContent = expensesPersonEditorId
+                ? L('Edit person', 'व्यक्ति बदलें')
+                : L('Add person', 'व्यक्ति जोड़ें');
+        }
+        const nameLabel = savedEl('expenses-person-name-label');
+        if (nameLabel) {
+            nameLabel.innerHTML = escapeHtml(L('Name', 'नाम')) + ' <span>*</span>';
+        }
+        const phoneLabel = savedEl('expenses-person-phone-label');
+        if (phoneLabel) phoneLabel.textContent = L('Phone (optional)', 'फोन (वैकल्पिक)');
+        const linkLabel = savedEl('expenses-person-link-label');
+        if (linkLabel) linkLabel.textContent = L('Khata party', 'खाता पार्टी');
+        const linkHint = savedEl('expenses-person-link-hint');
+        if (linkHint) {
+            linkHint.textContent = L(
+                'Link one Khata party to see its udhaar balance here.',
+                'उधार बाकी यहां देखने के लिए एक खाता पार्टी लिंक करें।'
+            );
+        }
+        const notesLabel = savedEl('expenses-person-notes-label');
+        if (notesLabel) notesLabel.textContent = L('Notes (optional)', 'नोट (वैकल्पिक)');
+        const archivedTitle = savedEl('expenses-person-archived-title');
+        if (archivedTitle) archivedTitle.textContent = L('Archived', 'संग्रहीत');
+        const archivedSub = savedEl('expenses-person-archived-sub');
+        if (archivedSub) {
+            archivedSub.textContent = L(
+                'Hide from the active list. Khata bills stay untouched.',
+                'सक्रिय सूची से छिपाएं। खाता बिल पर कोई असर नहीं।'
+            );
+        }
+        const note = savedEl('expenses-person-note');
+        if (note) {
+            note.textContent = L(
+                'Udhaar balances come from Khata bills. Tagged expenses never change that balance.',
+                'उधार बाकी खाता बिलों से आती है। टैग किए खर्च इस बाकी को कभी नहीं बदलते।'
+            );
+        }
+        const save = savedEl('expenses-person-save');
+        if (save) save.textContent = L('Save', 'सेव करें');
+        const cancel = savedEl('expenses-person-cancel');
+        if (cancel) cancel.textContent = L('Cancel', 'रद्द करें');
+        const del = savedEl('expenses-person-delete');
+        if (del) del.textContent = L('Delete', 'हटाएं');
+        expensesPersonPopulateLinkOptions();
+    }
+
+    function openExpensesPersonEditor(id, partyKey) {
+        bindExpensesPersonEvents();
+        if (!expenseStore || !expensesReady || expensesErrorCode ||
+            expensesLocked || expenseStore.isLocked()) {
+            showAppToast(L('Expenses are still loading. Try again in a moment.',
+                'खर्च अभी लोड हो रहे हैं। थोड़ी देर में फिर कोशिश करें।'));
+            return;
+        }
+        const person = id ? expensesPersonFindById(id) : null;
+        if (id && !person) {
+            showAppToast(L('This person is no longer available.',
+                'यह व्यक्ति अब उपलब्ध नहीं है।'));
+            return;
+        }
+        const core = expensesCore();
+        let party = null;
+        const wantedKey = partyKey || (person && person.ledgerPartyKey) || '';
+        if (!person && wantedKey && core) {
+            const parties = core.khataPartySummaries(ledgerBills, expensesPeople, new Date());
+            for (let i = 0; i < parties.length; i++) {
+                if (parties[i].key === wantedKey) {
+                    party = parties[i];
+                    break;
+                }
+            }
+        }
+        expensesPersonEditorId = person ? person.id : '';
+        expensesPersonEditorPartyKey = wantedKey;
+        expensesPersonArchived = !!(person && person.isArchived);
+        expensesPersonClearErrors();
+        refreshExpensesPersonCopy();
+        const name = savedEl('expenses-person-name');
+        const phone = savedEl('expenses-person-phone');
+        const notes = savedEl('expenses-person-notes');
+        if (name) name.value = person ? person.displayName : (party ? party.name : '');
+        if (phone) phone.value = person ? person.phoneLabel || '' : (party ? party.phone || '' : '');
+        if (notes) notes.value = person ? person.notes || '' : '';
+        expensesPersonSetArchived(expensesPersonArchived);
+        const del = savedEl('expenses-person-delete');
+        if (del) del.hidden = !person;
+        expensesPersonSetBusy(false);
+        const overlay = savedEl('expenses-person-overlay');
+        if (!overlay) return;
+        expensesCaptureDialogFocus('expenses-person-overlay');
+        overlay.classList.remove('hidden');
+        expensesPersonEditorOpen = true;
+        syncSavedBodyLock();
+        setTimeout(() => {
+            if (expensesPersonEditorOpen) savedEl('expenses-person-name')?.focus();
+        }, 150);
+    }
+
+    function closeExpensesPersonEditor(force) {
+        if (expensesPersonSaving && !force) return;
+        const overlay = savedEl('expenses-person-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) {
+            expensesPersonEditorOpen = false;
+            return;
+        }
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#expenses-person-overlay')) {
+            active.blur();
+        }
+        overlay.classList.add('hidden');
+        expensesPersonEditorOpen = false;
+        expensesPersonEditorId = '';
+        expensesPersonEditorPartyKey = '';
+        expensesPersonClearErrors();
+        expensesPersonSetBusy(false);
+        syncSavedBodyLock();
+        expensesRestoreDialogFocus('expenses-person-overlay', 'expenses-tab-people');
+    }
+
+    async function saveExpensesPerson() {
+        if (expensesPersonSaving || !expensesPersonEditorOpen) return;
+        const core = expensesCore();
+        if (!core) return;
+        const name = savedEl('expenses-person-name');
+        const phone = savedEl('expenses-person-phone');
+        const notes = savedEl('expenses-person-notes');
+        const payload = {
+            id: expensesPersonEditorId || undefined,
+            displayName: name ? name.value : '',
+            phoneLabel: phone ? phone.value : '',
+            notes: notes ? notes.value : '',
+            ledgerPartyKey: expensesPersonEditorPartyKey || null,
+            isArchived: expensesPersonArchived
+        };
+        const validation = core.validatePerson(payload, new Date(), {
+            people: expensesPeople
+        });
+        if (!validation.ok) {
+            const first = validation.errors[0];
+            const message = expensesPersonErrorCopy(first.code);
+            if (first.field === 'displayName') {
+                expensesPersonShowNameError(message);
+            } else {
+                expensesPersonAlert(message);
+            }
+            return;
+        }
+        expensesPersonClearErrors();
+        expensesPersonSetBusy(true);
+        const editing = !!expensesPersonEditorId;
+        try {
+            await expenseStore.savePerson(validation.out);
+            expensesPersonSetBusy(false);
+            closeExpensesPersonEditor(true);
+            showAppToast(editing
+                ? L('Person updated', 'व्यक्ति अपडेट हो गया')
+                : L('Person saved', 'व्यक्ति सेव हो गया'));
+            expensesPeopleRefresh();
+        } catch (error) {
+            expensesPersonSetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            if (error && error.code === 'LIMIT_REACHED') {
+                expensesPersonAlert(L('You can keep up to 100 people.',
+                    'आप अधिकतम 100 लोग रख सकते हैं।'));
+                return;
+            }
+            const details = error && error.details && error.details.errors;
+            if (details && details.length) {
+                expensesPersonAlert(expensesPersonErrorCopy(details[0].code));
+                return;
+            }
+            expensesPersonAlert(expensesWriteErrorCopy(error));
+        }
+    }
+
+    async function deleteExpensesPerson() {
+        if (expensesPersonSaving || !expensesPersonEditorId) return;
+        const id = expensesPersonEditorId;
+        const confirmed = await showConfirmModal(
+            L('Delete this person? Khata bills and udhaar balances stay unchanged.',
+                'यह व्यक्ति हटाएं? खाता बिल और उधार बाकी पर कोई असर नहीं होगा।'),
+            L('Delete', 'हटाएं')
+        );
+        if (!confirmed) return;
+        expensesPersonSetBusy(true);
+        try {
+            await expenseStore.deletePerson(id);
+            expensesPersonSetBusy(false);
+            closeExpensesPersonEditor(true);
+            showAppToast(L('Person deleted. Khata is unchanged.',
+                'व्यक्ति हटा दिया। खाता वैसा ही है।'));
+            expensesPeopleRefresh();
+        } catch (error) {
+            expensesPersonSetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            expensesPersonAlert(expensesWriteErrorCopy(error));
+        }
+    }
+
+    function bindExpensesPersonEvents() {
+        if (expensesPersonEditorBound) return;
+        expensesPersonEditorBound = true;
+        savedEl('expenses-person-close')?.addEventListener('click', () => {
+            playClickSound();
+            closeExpensesPersonEditor();
+        });
+        savedEl('expenses-person-cancel')?.addEventListener('click', () => {
+            playClickSound();
+            closeExpensesPersonEditor();
+        });
+        savedEl('expenses-person-save')?.addEventListener('click', () => {
+            playClickSound();
+            saveExpensesPerson();
+        });
+        savedEl('expenses-person-delete')?.addEventListener('click', () => {
+            playClickSound();
+            deleteExpensesPerson();
+        });
+        savedEl('expenses-person-archived')?.addEventListener('click', () => {
+            playClickSound();
+            expensesPersonSetArchived(!expensesPersonArchived);
+        });
+        savedEl('expenses-person-link')?.addEventListener('change', (event) => {
+            expensesPersonEditorPartyKey = event.target.value || '';
+            expensesPersonClearErrors();
+            if (!expensesPersonEditorId && expensesPersonEditorPartyKey) {
+                const core = expensesCore();
+                const name = savedEl('expenses-person-name');
+                const phone = savedEl('expenses-person-phone');
+                if (!core) return;
+                const parties = core.khataPartySummaries(ledgerBills, expensesPeople,
+                    new Date());
+                for (let i = 0; i < parties.length; i++) {
+                    if (parties[i].key !== expensesPersonEditorPartyKey) continue;
+                    if (name && !name.value.trim()) name.value = parties[i].name;
+                    if (phone && !phone.value.trim()) phone.value = parties[i].phone || '';
+                    break;
+                }
+            }
+        });
+        ['expenses-person-name', 'expenses-person-phone', 'expenses-person-notes']
+            .forEach((id) => {
+                const input = savedEl(id);
+                if (!input) return;
+                input.addEventListener('input', () => {
+                    expensesPersonClearErrors();
+                });
+            });
+        const overlay = savedEl('expenses-person-overlay');
+        overlay?.addEventListener('click', (event) => {
+            if (event.target === overlay) closeExpensesPersonEditor();
+        });
+    }
+
+    function renderExpensesSettingsLists() {
+        const catWrap = savedEl('expenses-categories-list');
+        const accWrap = savedEl('expenses-accounts-list');
+        if (!expensesCatalog) {
+            if (catWrap) {
+                catWrap.innerHTML = '<p class="expenses-catalog-empty">' +
+                    escapeHtml(L('No categories', 'कोई श्रेणी नहीं')) + '</p>';
+            }
+            if (accWrap) {
+                accWrap.innerHTML = '<p class="expenses-catalog-empty">' +
+                    escapeHtml(L('No accounts', 'कोई खाता नहीं')) + '</p>';
+            }
+            return;
+        }
+
+        if (catWrap) {
+            const categories = (expensesCatalog.categories || []).filter((category) =>
+                category && category.type === expensesSettingsCategoryType);
+            const active = categories.filter((category) => !category.isArchived);
+            const archived = categories.filter((category) => category.isArchived);
+            let html = expensesSettingsCategoryTreeMarkup(active);
+            if (!html) {
+                html = '<p class="expenses-catalog-empty">' +
+                    escapeHtml(L('No categories', 'कोई श्रेणी नहीं')) + '</p>';
+            }
+            if (archived.length) {
+                html += '<div class="expenses-catalog-divider">' +
+                    escapeHtml(L('Archived', 'संग्रहीत')) + '</div>';
+                html += expensesSettingsCategoryTreeMarkup(archived);
+            }
+            catWrap.innerHTML = html;
+        }
+
+        if (accWrap) {
+            const accounts = (expensesCatalog.accounts || []).filter(Boolean);
+            const active = accounts.filter((account) => !account.isArchived);
+            const archived = accounts.filter((account) => account.isArchived);
+            let html = active.map(expensesSettingsAccountRowMarkup).join('');
+            if (!html) {
+                html = '<p class="expenses-catalog-empty">' +
+                    escapeHtml(L('No accounts', 'कोई खाता नहीं')) + '</p>';
+            }
+            if (archived.length) {
+                html += '<div class="expenses-catalog-divider">' +
+                    escapeHtml(L('Archived', 'संग्रहीत')) + '</div>';
+                html += archived.map(expensesSettingsAccountRowMarkup).join('');
+            }
+            accWrap.innerHTML = html;
+        }
+    }
+
+    function expensesSettingsPopulate() {
+        const core = expensesCore();
+        if (!core) return;
+        const accounts = expensesCatalog
+            ? (expensesCatalog.accounts || []).filter((account) =>
+                account && !account.isArchived)
+            : [];
+        let chosen = expensesDefaultAccountId;
+        let chosenAccount = accounts.filter((account) => account.id === chosen)[0];
+        if (!chosenAccount && accounts.length) {
+            const cash = accounts.filter((account) => account.id === 'acc_cash' ||
+                account.accountType === 'cash')[0];
+            chosenAccount = cash || accounts[0];
+            const fallback = chosenAccount.id;
+            if (fallback !== expensesDefaultAccountId) {
+                expensesDefaultAccountId = fallback;
+                if (expenseStore && expensesReady && !expensesLocked &&
+                    !expenseStore.isLocked()) {
+                    expenseStore.saveSettings({ defaultAccountId: fallback }).catch(() => {});
+                }
+            }
+        }
+        const select = savedEl('expenses-default-account');
+        if (select) {
+            if (!accounts.length) {
+                select.innerHTML = '<option value="">' +
+                    escapeHtml(L('No accounts', 'कोई खाता नहीं')) + '</option>';
+                select.disabled = true;
+            } else {
+                select.disabled = false;
+                select.innerHTML = accounts.map((account) =>
+                    '<option value="' + escapeHtml(account.id) + '">' +
+                    escapeHtml(core.accountLabel(account, uiLang)) + '</option>'
+                ).join('');
+                select.value = chosenAccount ? chosenAccount.id : '';
+            }
+        }
+        const keepSwitch = savedEl('expenses-settings-keep-receipts');
+        if (keepSwitch) {
+            keepSwitch.setAttribute('aria-checked', expensesKeepReceipts ? 'true' : 'false');
+        }
+        applyExpensesPrivacy();
+        renderExpensesSettingsLists();
+        expensesRefreshSettingsStorage();
+    }
+
+    function expensesFormatBytes(bytes) {
+        const value = Number(bytes);
+        if (!isFinite(value) || value <= 0) return '0 KB';
+        if (value < 1024 * 1024) return Math.max(1, Math.round(value / 1024)) + ' KB';
+        return (Math.round(value / (1024 * 1024) * 10) / 10) + ' MB';
+    }
+
+    function expensesRefreshSettingsStorage() {
+        const section = savedEl('expenses-settings-storage');
+        const usage = savedEl('expenses-settings-storage-usage');
+        const plugin = expensesOcrPlugin();
+        if (!section || !usage) return;
+        if (!plugin || !plugin.getStorageUsage) {
+            section.classList.add('hidden');
+            return;
+        }
+        section.classList.remove('hidden');
+        usage.textContent = L('Calculating…', 'गणना हो रही है…');
+        plugin.getStorageUsage().then((result) => {
+            if (!section || section.classList.contains('hidden')) return;
+            const attachments = Number(result && result.attachmentsBytes) || 0;
+            const temp = Number(result && result.tempBytes) || 0;
+            const parts = [
+                L('Receipts: ', 'रसीदें: ') + expensesFormatBytes(attachments)
+            ];
+            if (temp > 0) {
+                parts.push(L('Waiting scans: ', 'इंतज़ार कर रहे स्कैन: ') +
+                    expensesFormatBytes(temp));
+            }
+            const estimate = navigator.storage && navigator.storage.estimate
+                ? navigator.storage.estimate() : null;
+            const done = (info) => {
+                if (info && info.usage) {
+                    parts.push(L('App data: ', 'ऐप डेटा: ') +
+                        expensesFormatBytes(info.usage));
+                }
+                usage.textContent = parts.join(' · ');
+            };
+            if (estimate && estimate.then) estimate.then(done, () => done(null));
+            else done(null);
+        }, () => {
+            usage.textContent = L('Receipt storage is not available right now.',
+                'रसीद स्टोरेज अभी उपलब्ध नहीं है।');
+        });
+    }
+
+    function refreshExpensesSettingsCopy() {
+        const title = savedEl('expenses-settings-title');
+        if (title) title.textContent = L('Expense settings', 'खर्च सेटिंग्स');
+        savedEl('expenses-settings-close')?.setAttribute('aria-label', L('Close', 'बंद करें'));
+
+        const prefs = savedEl('expenses-settings-prefs-title');
+        if (prefs) prefs.textContent = L('Preferences', 'सेटिंग्स');
+        const accountLabel = savedEl('expenses-default-account-label');
+        if (accountLabel) accountLabel.textContent = L('Default account', 'डिफ़ॉल्ट खाता');
+        const hint = savedEl('expenses-default-account-hint');
+        if (hint) {
+            hint.textContent = L('Used when you add a new transaction.',
+                'नया लेन-देन जोड़ते समय इस्तेमाल होगा।');
+        }
+        const hideTitle = savedEl('expenses-settings-hide-title');
+        if (hideTitle) hideTitle.textContent = L('Hide amounts', 'रकम छिपाएं');
+        const hideSub = savedEl('expenses-settings-hide-sub');
+        if (hideSub) {
+            hideSub.textContent = L('Mask amounts across the tracker.',
+                'ट्रैकर में सभी रकम छिपाएं।');
+        }
+        const keepTitle = savedEl('expenses-settings-keep-title');
+        if (keepTitle) keepTitle.textContent = L('Keep receipt images', 'रसीद की तस्वीरें रखें');
+        const keepSub = savedEl('expenses-settings-keep-sub');
+        if (keepSub) {
+            keepSub.textContent = L('Store scanned receipts with the transaction on this device.',
+                'स्कैन की रसीदें इस डिवाइस पर लेन-देन के साथ रखें।');
+        }
+        const storageTitle = savedEl('expenses-settings-storage-title');
+        if (storageTitle) storageTitle.textContent = L('Receipt storage', 'रसीद स्टोरेज');
+        const catTitle = savedEl('expenses-settings-cat-title');
+        if (catTitle) catTitle.textContent = L('Categories', 'श्रेणियाँ');
+        const accTitle = savedEl('expenses-settings-acc-title');
+        if (accTitle) accTitle.textContent = L('Accounts', 'खाते');
+        const addCat = savedEl('expenses-add-category');
+        if (addCat) addCat.textContent = L('Add', 'जोड़ें');
+        const addAcc = savedEl('expenses-add-account');
+        if (addAcc) addAcc.textContent = L('Add', 'जोड़ें');
+        const done = savedEl('expenses-settings-done');
+        if (done) done.textContent = L('Done', 'हो गया');
+        const catList = savedEl('expenses-categories-list');
+        if (catList) catList.setAttribute('aria-label', L('Categories', 'श्रेणियाँ'));
+        const accList = savedEl('expenses-accounts-list');
+        if (accList) accList.setAttribute('aria-label', L('Accounts', 'खाते'));
+        expensesSettingsSegmentsSync();
+        if (expensesSettingsOpen) expensesSettingsPopulate();
+    }
+
+    function openExpensesSettingsSheet() {
+        bindExpensesSettingsEvents();
+        if (!expenseStore || !expensesReady || expensesErrorCode ||
+            expensesLocked || expenseStore.isLocked()) {
+            showAppToast(L('Expenses are still loading. Try again in a moment.',
+                'खर्च अभी लोड हो रहा है। थोड़ी देर में फिर कोशिश करें।'));
+            return;
+        }
+        const show = () => {
+            refreshExpensesSettingsCopy();
+            expensesSettingsAlert('');
+            expensesSettingsPopulate();
+            const overlay = savedEl('expenses-settings-overlay');
+            if (!overlay) return;
+            expensesCaptureDialogFocus('expenses-settings-overlay');
+            overlay.classList.remove('hidden');
+            expensesSettingsOpen = true;
+            syncSavedBodyLock();
+            setTimeout(() => {
+                if (expensesSettingsOpen) savedEl('expenses-default-account')?.focus();
+            }, 150);
+        };
+        if (expensesCatalog) {
+            show();
+            return;
+        }
+        expenseStore.getCatalog().then((catalog) => {
+            expensesCatalog = catalog;
+            show();
+        }).catch((error) => {
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            expensesHandleError(error);
+            showAppToast(L('Could not open settings. Try again.',
+                'सेटिंग्स नहीं खुल सकीं। फिर कोशिश करें।'));
+        });
+    }
+
+    function closeExpensesSettingsSheet(force) {
+        if (expensesCatalogSaving && !force) return;
+        if (expensesCatalogEditorOpen) closeExpensesCatalogEditor(true);
+        const overlay = savedEl('expenses-settings-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) {
+            expensesSettingsOpen = false;
+            return;
+        }
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#expenses-settings-overlay')) {
+            active.blur();
+        }
+        overlay.classList.add('hidden');
+        expensesSettingsOpen = false;
+        expensesSettingsAlert('');
+        const dirty = expensesCatalogDirty;
+        expensesCatalogDirty = false;
+        syncSavedBodyLock();
+        expensesRestoreDialogFocus('expenses-settings-overlay', 'expenses-settings-toggle');
+        if (dirty) expensesRerender();
+    }
+
+    function expensesSettingsDefaultAccountChanged() {
+        const select = savedEl('expenses-default-account');
+        const value = String((select && select.value) || '');
+        if (!value || value === expensesDefaultAccountId) return;
+        const previous = expensesDefaultAccountId;
+        expensesDefaultAccountId = value;
+        expensesSettingsAlert('');
+        if (!expenseStore || !expensesReady || expensesLocked || expenseStore.isLocked()) {
+            return;
+        }
+        expenseStore.saveSettings({ defaultAccountId: value }).then(() => {
+            renderExpensesSettingsLists();
+            showAppToast(L('Default account updated', 'डिफ़ॉल्ट खाता बदल गया'));
+        }, (error) => {
+            expensesDefaultAccountId = previous;
+            if (select) select.value = previous;
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            expensesSettingsAlert(L('Could not save changes. Try again.',
+                'बदलाव सेव नहीं हो सके। फिर कोशिश करें।'));
+        });
+    }
+
+    function expensesSettingsTogglePrivacy() {
+        toggleExpensesPrivacy();
+    }
+
+    function expensesSettingsToggleKeepReceipts() {
+        expensesKeepReceipts = !expensesKeepReceipts;
+        const keepSwitch = savedEl('expenses-settings-keep-receipts');
+        if (keepSwitch) {
+            keepSwitch.setAttribute('aria-checked', expensesKeepReceipts ? 'true' : 'false');
+        }
+        if (!expenseStore || !expensesReady || expensesLocked || expenseStore.isLocked()) return;
+        expenseStore.saveSettings({ keepReceiptsAfterSave: expensesKeepReceipts }).catch((e) => {
+            if (e && e.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+        });
+    }
+
+    function expensesCatalogPersist(nextCatalog, messageEn, messageHi) {
+        if (expensesCatalogSaving || !expenseStore) return Promise.resolve(false);
+        const previous = expensesCatalog;
+        expensesCatalogSaving = true;
+        expensesSettingsAlert('');
+        return expenseStore.saveCatalog(nextCatalog).then((saved) => {
+            expensesCatalogSaving = false;
+            expensesCatalog = saved;
+            expensesCatalogDirty = true;
+            expensesSettingsPopulate();
+            if (messageEn) showAppToast(L(messageEn, messageHi));
+            return true;
+        }, (error) => {
+            expensesCatalogSaving = false;
+            expensesCatalog = previous;
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                expensesSettingsAlert(L(
+                    'Saved data is locked — start fresh first',
+                    'सेव डेटा लॉक है — पहले नई शुरुआत करें'
+                ));
+                return false;
+            }
+            expensesSettingsAlert(L('Could not save changes. Try again.',
+                'बदलाव सेव नहीं हो सके। फिर कोशिश करें।'));
+            return false;
+        });
+    }
+
+    function expensesCatalogToggleArchive(kind, id) {
+        const core = expensesCore();
+        if (!core || !expensesCatalog || expensesCatalogSaving || !id) return;
+        const now = new Date().toISOString();
+        const next = {
+            version: expensesCatalog.version || 1,
+            categories: (expensesCatalog.categories || []).map((category) =>
+                Object.assign({}, category)),
+            accounts: (expensesCatalog.accounts || []).map((account) =>
+                Object.assign({}, account))
+        };
+
+        if (kind === 'category') {
+            const target = core.categoryById(next.categories, id);
+            if (!target) return;
+            const archive = !target.isArchived;
+            const ids = {};
+            ids[target.id] = true;
+            next.categories.forEach((category) => {
+                if (category.parentId === target.id) ids[category.id] = true;
+            });
+            if (!archive && target.parentId) ids[target.parentId] = true;
+            next.categories.forEach((category) => {
+                if (ids[category.id]) {
+                    category.isArchived = archive;
+                    category.updatedAt = now;
+                }
+            });
+            if (archive) {
+                const remaining = next.categories.filter((category) =>
+                    category.type === target.type && !category.isArchived);
+                if (!remaining.length) {
+                    showAppToast(target.type === 'income'
+                        ? L('Keep at least one income category.',
+                            'कम से कम एक आय श्रेणी रखें।')
+                        : L('Keep at least one expense category.',
+                            'कम से कम एक खर्च श्रेणी रखें।'));
+                    return;
+                }
+            }
+            expensesCatalogPersist(
+                next,
+                archive ? 'Category archived' : 'Category restored',
+                archive ? 'श्रेणी संग्रहीत हुई' : 'श्रेणी बहाल हुई'
+            );
+            return;
+        }
+
+        const target = core.accountById(next.accounts, id);
+        if (!target) return;
+        const archive = !target.isArchived;
+        let fallback = null;
+        if (archive) {
+            const remaining = next.accounts.filter((account) =>
+                !account.isArchived && account.id !== target.id);
+            if (!remaining.length) {
+                showAppToast(L('Keep at least one account.',
+                    'कम से कम एक खाता रखें।'));
+                return;
+            }
+            if (target.id === expensesDefaultAccountId) {
+                fallback = remaining.filter((account) => account.id === 'acc_cash' ||
+                    account.accountType === 'cash')[0] || remaining[0];
+            }
+        }
+        target.isArchived = archive;
+        target.updatedAt = now;
+
+        const suffixEn = fallback
+            ? ' · Default: ' + core.accountLabel(fallback, 'en')
+            : '';
+        const suffixHi = fallback
+            ? ' · डिफ़ॉल्ट: ' + core.accountLabel(fallback, 'hi')
+            : '';
+        expensesCatalogPersist(
+            next,
+            (archive ? 'Account archived' : 'Account restored') + suffixEn,
+            (archive ? 'खाता संग्रहीत हुआ' : 'खाता बहाल हुआ') + suffixHi
+        ).then((ok) => {
+            if (!ok || !fallback) return;
+            expensesDefaultAccountId = fallback.id;
+            if (expenseStore && expensesReady && !expensesLocked &&
+                !expenseStore.isLocked()) {
+                expenseStore.saveSettings({ defaultAccountId: fallback.id }).catch(() => {});
+            }
+            expensesSettingsPopulate();
+        });
+    }
+
+    function expensesCatalogEditorNameError(message) {
+        const error = savedEl('expenses-catalog-name-error');
+        const input = savedEl('expenses-catalog-name');
+        if (error) {
+            error.textContent = message || '';
+            error.hidden = !message;
+        }
+        if (input) {
+            if (message) input.setAttribute('aria-invalid', 'true');
+            else input.removeAttribute('aria-invalid');
+        }
+    }
+
+    function expensesCatalogEditorSetBusy(busy) {
+        expensesCatalogEditorSaving = busy;
+        ['expenses-catalog-save', 'expenses-catalog-cancel', 'expenses-catalog-close']
+            .forEach((id) => {
+                const el = savedEl(id);
+                if (el) el.disabled = busy;
+            });
+    }
+
+    function refreshExpensesCatalogEditorCopy() {
+        const isAccount = expensesCatalogEditorKind === 'account';
+        const isEdit = expensesCatalogEditorMode === 'edit';
+        const title = savedEl('expenses-catalog-title');
+        if (title) {
+            title.textContent = isAccount
+                ? (isEdit ? L('Edit account', 'खाता संपादित करें')
+                    : L('Add account', 'खाता जोड़ें'))
+                : (isEdit ? L('Edit category', 'श्रेणी संपादित करें')
+                    : L('Add category', 'श्रेणी जोड़ें'));
+        }
+        savedEl('expenses-catalog-close')?.setAttribute('aria-label', L('Close', 'बंद करें'));
+
+        const nameLabel = savedEl('expenses-catalog-name-label');
+        if (nameLabel) {
+            nameLabel.innerHTML = escapeHtml(L('Name', 'नाम')) + ' <span>*</span>';
+        }
+        const nameHiLabel = savedEl('expenses-catalog-name-hi-label');
+        if (nameHiLabel) {
+            nameHiLabel.textContent = L('Hindi name (optional)', 'हिंदी नाम (वैकल्पिक)');
+        }
+        const typeLabel = savedEl('expenses-catalog-type-label');
+        if (typeLabel) typeLabel.textContent = L('Type', 'प्रकार');
+        const accountTypeLabel = savedEl('expenses-catalog-account-type-label');
+        if (accountTypeLabel) {
+            accountTypeLabel.textContent = L('Account type', 'खाते का प्रकार');
+        }
+
+        const typeSelect = savedEl('expenses-catalog-type');
+        if (typeSelect) {
+            const current = typeSelect.value;
+            typeSelect.innerHTML =
+                '<option value="expense">' + escapeHtml(L('Expense', 'खर्च')) +
+                '</option><option value="income">' +
+                escapeHtml(L('Income', 'आय')) + '</option>';
+            typeSelect.value = current === 'income' ? 'income' : 'expense';
+        }
+        const accountType = savedEl('expenses-catalog-account-type');
+        if (accountType) {
+            const current = accountType.value || 'bank';
+            accountType.innerHTML = ['cash', 'bank', 'upi', 'wallet', 'credit_card',
+                'savings', 'other'].map((value) =>
+                '<option value="' + value + '">' +
+                escapeHtml(expensesCatalogAccountTypeLabel(value)) + '</option>'
+            ).join('');
+            accountType.value = current;
+        }
+
+        const note = savedEl('expenses-catalog-note');
+        if (note) {
+            note.textContent = L(
+                'Archived items stay on old transactions but cannot be picked for new ones.',
+                'संग्रहीत आइटम पुराने लेन-देन में रहते हैं, नए में नहीं चुने जा सकते।'
+            );
+        }
+        const cancel = savedEl('expenses-catalog-cancel');
+        if (cancel) cancel.textContent = L('Cancel', 'रद्द करें');
+        const save = savedEl('expenses-catalog-save');
+        if (save) save.textContent = L('Save', 'सेव करें');
+
+        savedEl('expenses-catalog-type-field')?.classList.toggle('hidden', isAccount);
+        savedEl('expenses-catalog-account-type-field')?.classList.toggle('hidden', !isAccount);
+    }
+
+    function expensesCatalogEditorPopulate() {
+        const item = expensesCatalogEditorTarget;
+        const isAccount = expensesCatalogEditorKind === 'account';
+        const name = savedEl('expenses-catalog-name');
+        if (name) name.value = item ? item.name || '' : '';
+        const nameHi = savedEl('expenses-catalog-name-hi');
+        if (nameHi) nameHi.value = item ? item.nameHi || '' : '';
+
+        const typeSelect = savedEl('expenses-catalog-type');
+        if (typeSelect) {
+            typeSelect.value = item
+                ? (item.type === 'income' ? 'income' : 'expense')
+                : expensesSettingsCategoryType;
+            typeSelect.disabled = !!item;
+        }
+        const accountType = savedEl('expenses-catalog-account-type');
+        if (accountType) {
+            accountType.value = isAccount && item ? item.accountType || 'other' : 'bank';
+            accountType.disabled = false;
+        }
+        expensesCatalogEditorNameError('');
+        expensesCatalogEditorAlert('');
+        expensesCatalogEditorSetBusy(false);
+    }
+
+    function openExpensesCatalogEditor(kind, item) {
+        bindExpensesSettingsEvents();
+        if (!expensesSettingsOpen || !expensesCatalog || expensesCatalogSaving) return;
+        if (!expenseStore || expensesLocked || expenseStore.isLocked()) return;
+        expensesCatalogEditorKind = kind === 'account' ? 'account' : 'category';
+        expensesCatalogEditorMode = item ? 'edit' : 'new';
+        expensesCatalogEditorTarget = item ? Object.assign({}, item) : null;
+        expensesCatalogEditorType = item && item.type
+            ? item.type
+            : expensesSettingsCategoryType;
+        expensesCatalogEditorSaving = false;
+        refreshExpensesCatalogEditorCopy();
+        expensesCatalogEditorPopulate();
+        const overlay = savedEl('expenses-catalog-overlay');
+        if (!overlay) return;
+        expensesCaptureDialogFocus('expenses-catalog-overlay');
+        overlay.classList.remove('hidden');
+        expensesCatalogEditorOpen = true;
+        syncSavedBodyLock();
+        setTimeout(() => {
+            if (expensesCatalogEditorOpen) savedEl('expenses-catalog-name')?.focus();
+        }, 150);
+    }
+
+    function closeExpensesCatalogEditor(force) {
+        if (expensesCatalogEditorSaving && !force) return;
+        const overlay = savedEl('expenses-catalog-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) {
+            expensesCatalogEditorOpen = false;
+            return;
+        }
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#expenses-catalog-overlay')) {
+            active.blur();
+        }
+        overlay.classList.add('hidden');
+        expensesCatalogEditorOpen = false;
+        expensesCatalogEditorSaving = false;
+        expensesCatalogEditorTarget = null;
+        expensesCatalogEditorAlert('');
+        expensesCatalogEditorNameError('');
+        expensesCatalogEditorSetBusy(false);
+        syncSavedBodyLock();
+        const focusId = expensesCatalogEditorKind === 'account'
+            ? 'expenses-add-account' : 'expenses-add-category';
+        expensesRestoreDialogFocus('expenses-catalog-overlay', focusId);
+    }
+
+    function saveExpensesCatalogEditor() {
+        if (expensesCatalogEditorSaving || !expensesCatalog || !expenseStore) return;
+        const core = expensesCore();
+        if (!core) return;
+        const isAccount = expensesCatalogEditorKind === 'account';
+        const nameInput = savedEl('expenses-catalog-name');
+        const nameHiInput = savedEl('expenses-catalog-name-hi');
+        const name = String((nameInput && nameInput.value) || '').trim();
+        const nameHi = String((nameHiInput && nameHiInput.value) || '').trim();
+        expensesCatalogEditorNameError('');
+        expensesCatalogEditorAlert('');
+        if (!name) {
+            expensesCatalogEditorNameError(L('Enter a name.', 'नाम लिखें।'));
+            if (nameInput) nameInput.focus();
+            return;
+        }
+
+        const now = new Date().toISOString();
+        const targetId = expensesCatalogEditorTarget
+            ? expensesCatalogEditorTarget.id : '';
+        const next = {
+            version: expensesCatalog.version || 1,
+            categories: (expensesCatalog.categories || []).map((category) =>
+                Object.assign({}, category)),
+            accounts: (expensesCatalog.accounts || []).map((account) =>
+                Object.assign({}, account))
+        };
+
+        if (!isAccount) {
+            const typeSelect = savedEl('expenses-catalog-type');
+            const type = expensesCatalogEditorMode === 'edit'
+                ? (expensesCatalogEditorTarget && expensesCatalogEditorTarget.type) || 'expense'
+                : (typeSelect && typeSelect.value === 'income' ? 'income' : 'expense');
+            const duplicate = next.categories.some((category) =>
+                category && category.id !== targetId && category.type === type &&
+                String(category.name || '').trim().toLowerCase() === name.toLowerCase());
+            if (duplicate) {
+                expensesCatalogEditorNameError(L(
+                    'A category with this name already exists.',
+                    'इस नाम की श्रेणी पहले से है।'
+                ));
+                if (nameInput) nameInput.focus();
+                return;
+            }
+            if (expensesCatalogEditorMode === 'edit') {
+                const index = next.categories.findIndex((category) =>
+                    category && category.id === targetId);
+                if (index === -1) {
+                    expensesCatalogEditorAlert(L('This category no longer exists.',
+                        'यह श्रेणी अब मौजूद नहीं है।'));
+                    return;
+                }
+                next.categories[index] = Object.assign({}, next.categories[index], {
+                    name: name,
+                    nameHi: nameHi,
+                    updatedAt: now
+                });
+            } else {
+                let sortOrder = 0;
+                next.categories.forEach((category) => {
+                    if (category && category.type === type &&
+                        typeof category.sortOrder === 'number' &&
+                        category.sortOrder > sortOrder) {
+                        sortOrder = category.sortOrder;
+                    }
+                });
+                next.categories.push({
+                    id: '',
+                    name: name,
+                    nameHi: nameHi,
+                    type: type,
+                    parentId: null,
+                    iconKey: type === 'income' ? 'bi-cash-stack' : 'bi-tag',
+                    colorKey: 'copper',
+                    isDefault: false,
+                    isArchived: false,
+                    sortOrder: sortOrder + 10,
+                    createdAt: now,
+                    updatedAt: now
+                });
+                expensesSettingsCategoryType = type;
+            }
+        } else {
+            const accountTypeSelect = savedEl('expenses-catalog-account-type');
+            const accountType = (accountTypeSelect && accountTypeSelect.value) || 'other';
+            const duplicate = next.accounts.some((account) =>
+                account && account.id !== targetId &&
+                String(account.name || '').trim().toLowerCase() === name.toLowerCase());
+            if (duplicate) {
+                expensesCatalogEditorNameError(L(
+                    'An account with this name already exists.',
+                    'इस नाम का खाता पहले से है।'
+                ));
+                if (nameInput) nameInput.focus();
+                return;
+            }
+            if (expensesCatalogEditorMode === 'edit') {
+                const index = next.accounts.findIndex((account) =>
+                    account && account.id === targetId);
+                if (index === -1) {
+                    expensesCatalogEditorAlert(L('This account no longer exists.',
+                        'यह खाता अब मौजूद नहीं है।'));
+                    return;
+                }
+                next.accounts[index] = Object.assign({}, next.accounts[index], {
+                    name: name,
+                    nameHi: nameHi,
+                    accountType: accountType,
+                    updatedAt: now
+                });
+            } else {
+                next.accounts.push({
+                    id: '',
+                    name: name,
+                    nameHi: nameHi,
+                    accountType: accountType,
+                    institutionLabel: null,
+                    lastFour: null,
+                    currency: 'INR',
+                    openingBalanceMinor: null,
+                    isArchived: false,
+                    isDefault: false,
+                    createdAt: now,
+                    updatedAt: now
+                });
+            }
+        }
+
+        expensesCatalogEditorSetBusy(true);
+        expenseStore.saveCatalog(next).then((saved) => {
+            expensesCatalog = saved;
+            expensesCatalogDirty = true;
+            expensesCatalogEditorSaving = false;
+            closeExpensesCatalogEditor(true);
+            refreshExpensesSettingsCopy();
+            expensesSettingsPopulate();
+            showAppToast(isAccount
+                ? (expensesCatalogEditorMode === 'edit'
+                    ? L('Account updated', 'खाता अपडेट हुआ')
+                    : L('Account added', 'खाता जोड़ा गया'))
+                : (expensesCatalogEditorMode === 'edit'
+                    ? L('Category updated', 'श्रेणी अपडेट हुई')
+                    : L('Category added', 'श्रेणी जोड़ी गई')));
+        }, (error) => {
+            expensesCatalogEditorSaving = false;
+            expensesCatalogEditorSetBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            expensesCatalogEditorAlert(L('Could not save changes. Try again.',
+                'बदलाव सेव नहीं हो सके। फिर कोशिश करें।'));
+        });
+    }
+
+    function expensesSettingsListClick(event) {
+        const edit = event.target.closest('[data-expenses-catalog-edit]');
+        if (edit) {
+            const kind = edit.getAttribute('data-expenses-catalog-kind');
+            const id = edit.getAttribute('data-expenses-catalog-edit');
+            const item = expensesCatalogFind(kind, id);
+            if (item) {
+                playClickSound();
+                openExpensesCatalogEditor(kind, item);
+            }
+            return;
+        }
+        const archive = event.target.closest('[data-expenses-catalog-archive]');
+        if (archive) {
+            playClickSound();
+            expensesCatalogToggleArchive(
+                archive.getAttribute('data-expenses-catalog-kind'),
+                archive.getAttribute('data-expenses-catalog-archive')
+            );
+        }
+    }
+
+    function bindExpensesSettingsEvents() {
+        if (expensesSettingsBound) return;
+        expensesSettingsBound = true;
+
+        const overlay = savedEl('expenses-settings-overlay');
+        overlay?.addEventListener('click', (event) => {
+            if (event.target === overlay) closeExpensesSettingsSheet();
+        });
+        savedEl('expenses-settings-close')?.addEventListener('click', () =>
+            closeExpensesSettingsSheet());
+        savedEl('expenses-settings-done')?.addEventListener('click', () =>
+            closeExpensesSettingsSheet());
+        savedEl('expenses-settings-hide')?.addEventListener('click', () =>
+            expensesSettingsTogglePrivacy());
+        savedEl('expenses-settings-keep-receipts')?.addEventListener('click', () =>
+            expensesSettingsToggleKeepReceipts());
+        savedEl('expenses-default-account')?.addEventListener('change', () =>
+            expensesSettingsDefaultAccountChanged());
+
+        const typeButtons = Array.prototype.slice.call(
+            document.querySelectorAll('[data-expenses-settings-cat-type]')
+        );
+        typeButtons.forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const type = btn.getAttribute('data-expenses-settings-cat-type') === 'income'
+                    ? 'income' : 'expense';
+                if (type === expensesSettingsCategoryType) return;
+                expensesSettingsCategoryType = type;
+                expensesSettingsSegmentsSync();
+                renderExpensesSettingsLists();
+            });
+        });
+
+        savedEl('expenses-add-category')?.addEventListener('click', () => {
+            playClickSound();
+            openExpensesCatalogEditor('category', null);
+        });
+        savedEl('expenses-add-account')?.addEventListener('click', () => {
+            playClickSound();
+            openExpensesCatalogEditor('account', null);
+        });
+        savedEl('expenses-categories-list')?.addEventListener('click',
+            expensesSettingsListClick);
+        savedEl('expenses-accounts-list')?.addEventListener('click',
+            expensesSettingsListClick);
+
+        const editor = savedEl('expenses-catalog-overlay');
+        editor?.addEventListener('click', (event) => {
+            if (event.target === editor) closeExpensesCatalogEditor();
+        });
+        savedEl('expenses-catalog-close')?.addEventListener('click', () =>
+            closeExpensesCatalogEditor());
+        savedEl('expenses-catalog-cancel')?.addEventListener('click', () =>
+            closeExpensesCatalogEditor());
+        savedEl('expenses-catalog-save')?.addEventListener('click', () =>
+            saveExpensesCatalogEditor());
+        savedEl('expenses-catalog-form')?.addEventListener('submit', (event) => {
+            event.preventDefault();
+            saveExpensesCatalogEditor();
+        });
+        savedEl('expenses-catalog-name')?.addEventListener('input', () =>
+            expensesCatalogEditorNameError(''));
+    }
+
+    // ============================================================
+    // OCR scan pipeline and review sheet (WP-21 / WP-22)
+    // Images, OCR text and parser output stay on this device. Drafts are
+    // encrypted by the repository; the native bridge only exposes opaque
+    // file tokens that are validated again before any file access.
+    // ============================================================
+
+    function expensesOcrPlugin() {
+        const cap = window.Capacitor;
+        return cap && cap.Plugins ? (cap.Plugins.ExpenseOcr || null) : null;
+    }
+
+    function expensesOcrErrorCopy(code) {
+        const value = String(code || '');
+        if (value === 'OCR_NO_TEXT') {
+            return L('No readable text was found. Enter the details manually.',
+                'कोई पढ़ने लायक टेक्स्ट नहीं मिला। जानकारी खुद भरें।');
+        }
+        if (value === 'OCR_TIMEOUT') {
+            return L('Reading the screenshot took too long. Try again.',
+                'स्क्रीनशॉट पढ़ने में बहुत समय लगा। फिर कोशिश करें।');
+        }
+        if (value === 'OCR_UNSUPPORTED_IMAGE') {
+            return L('That image could not be read. Choose a PNG or JPEG screenshot.',
+                'वह तस्वीर पढ़ी नहीं जा सकी। PNG या JPEG स्क्रीनशॉट चुनें।');
+        }
+        if (value === 'OCR_UNAVAILABLE') {
+            return L('Receipt scanning is not available on this device.',
+                'इस डिवाइस पर रसीद स्कैनिंग उपलब्ध नहीं है।');
+        }
+        if (value === 'SHARE_EXPIRED') {
+            return L('That share has expired. Share the screenshot again.',
+                'वह शेयर समाप्त हो गया। स्क्रीनशॉट फिर शेयर करें।');
+        }
+        if (value === 'OUT_OF_MEMORY') {
+            return L('The image is too large for this device.', 'तस्वीर इस डिवाइस के लिए बहुत बड़ी है।');
+        }
+        if (value === 'TEMP_STORAGE_FULL') {
+            return L('Not enough storage to keep the receipt. Free some space and try again.',
+                'रसीद रखने के लिए जगह नहीं है। जगह खाली करके फिर कोशिश करें।');
+        }
+        if (value === 'ATTACHMENT_QUOTA') {
+            return L('Receipt storage is full. Remove receipt images from old transactions, then try again.',
+                'रसीद स्टोरेज भर गई है। पुराने लेन-देन से रसीद तस्वीरें हटाएं, फिर कोशिश करें।');
+        }
+        return L('The receipt could not be scanned. Try again.',
+            'रसीद स्कैन नहीं हो सकी। फिर कोशिश करें।');
+    }
+
+    function expensesReviewConfidenceLabel(level) {
+        if (level === 'high') return L('High', 'उच्च');
+        if (level === 'medium' || level === 'low') return L('Check', 'जांचें');
+        return L('Missing', 'नहीं मिला');
+    }
+
+    function expensesReviewConfidenceClass(level) {
+        if (level === 'high') return 'high';
+        if (level === 'medium' || level === 'low') return 'check';
+        return 'missing';
+    }
+
+    function expensesReviewFieldIds() {
+        return {
+            amount: 'expenses-review-amount',
+            date: 'expenses-review-date',
+            status: 'expenses-review-status',
+            category: 'expenses-review-category',
+            account: 'expenses-review-account'
+        };
+    }
+
+    function expensesReviewAlert(message) {
+        const banner = savedEl('expenses-review-error');
+        if (!banner) return;
+        banner.textContent = message || '';
+        banner.hidden = !message;
+    }
+
+    function expensesReviewClearErrors() {
+        document.querySelectorAll('#expenses-review-overlay [data-expenses-review-error]')
+            .forEach((el) => {
+                el.textContent = '';
+                el.hidden = true;
+            });
+        const ids = expensesReviewFieldIds();
+        Object.keys(ids).forEach((field) => {
+            const input = savedEl(ids[field]);
+            if (input) input.removeAttribute('aria-invalid');
+        });
+    }
+
+    function expensesReviewSetFieldError(field, message) {
+        const el = document.querySelector(
+            '#expenses-review-overlay [data-expenses-review-error="' + field + '"]'
+        );
+        if (el) {
+            el.textContent = message;
+            el.hidden = false;
+        }
+        const input = savedEl(expensesReviewFieldIds()[field] || '');
+        if (input) input.setAttribute('aria-invalid', 'true');
+    }
+
+    function expensesReviewFocusField(field) {
+        const input = savedEl(expensesReviewFieldIds()[field] || '');
+        if (input && input.focus) input.focus();
+    }
+
+    function expensesReviewDefaultAccount() {
+        const accounts = (expensesCatalog && Array.isArray(expensesCatalog.accounts))
+            ? expensesCatalog.accounts.filter((account) => account && !account.isArchived)
+            : [];
+        if (!accounts.length) return '';
+        let found = accounts.filter((account) => account.id === expensesDefaultAccountId)[0];
+        if (!found) {
+            found = accounts.filter((account) => account.id === 'acc_cash' ||
+                account.accountType === 'cash')[0];
+        }
+        return (found || accounts[0]).id;
+    }
+
+    function expensesReviewCategoryOptionsHtml(type, selectedId) {
+        const core = expensesCore();
+        if (!core || !expensesCatalog) return '';
+        let active = core.activeCategories(expensesCatalog.categories, type);
+        const selected = core.categoryById(expensesCatalog.categories, selectedId);
+        if (selected && selected.type === type && active.indexOf(selected) === -1) {
+            active = active.concat([selected]);
+        }
+        if (!active.length) {
+            return '<option value="">' + escapeHtml(L('No categories', 'कोई श्रेणी नहीं')) +
+                '</option>';
+        }
+
+        const labelFor = (cat) => core.categoryLabel(cat, uiLang) +
+            (cat.isArchived ? ' ' + L('(archived)', '(संग्रहीत)') : '');
+        const optionFor = (cat, suffix) =>
+            '<option value="' + escapeHtml(cat.id) + '"' +
+            (cat.id === selectedId ? ' selected' : '') + '>' +
+            escapeHtml(labelFor(cat) + (suffix || '')) + '</option>';
+
+        const known = {};
+        active.forEach((cat) => { known[cat.id] = true; });
+        const tops = active.filter((cat) => !cat.parentId || !known[cat.parentId]);
+        const used = {};
+        let html = '<option value="">' + escapeHtml(L('Choose category', 'श्रेणी चुनें')) +
+            '</option>';
+
+        tops.forEach((parent) => {
+            const children = active.filter((cat) => cat.parentId === parent.id);
+            if (children.length) {
+                html += '<optgroup label="' + escapeHtml(core.categoryLabel(parent, uiLang)) + '">';
+                html += optionFor(parent, L(' — General', ' — सामान्य'));
+                children.forEach((child) => {
+                    html += optionFor(child);
+                    used[child.id] = true;
+                });
+                html += '</optgroup>';
+            } else {
+                html += optionFor(parent);
+            }
+            used[parent.id] = true;
+        });
+        active.forEach((cat) => {
+            if (!used[cat.id]) html += optionFor(cat);
+        });
+        return html;
+    }
+
+    function expensesReviewAccountOptionsHtml(selectedId) {
+        const core = expensesCore();
+        if (!core || !expensesCatalog) return '';
+        const all = Array.isArray(expensesCatalog.accounts) ? expensesCatalog.accounts : [];
+        let list = all.filter((account) => account && !account.isArchived);
+        const selected = core.accountById(all, selectedId);
+        if (selected && list.indexOf(selected) === -1) list = list.concat([selected]);
+        if (!list.length) return '';
+        const chosen = (selected && list.indexOf(selected) !== -1)
+            ? selected.id
+            : (expensesReviewDefaultAccount() || list[0].id);
+        return list.map((account) => {
+            const label = core.accountLabel(account, uiLang) +
+                (account.isArchived ? ' ' + L('(archived)', '(संग्रहीत)') : '');
+            return '<option value="' + escapeHtml(account.id) + '"' +
+                (account.id === chosen ? ' selected' : '') + '>' +
+                escapeHtml(label) + '</option>';
+        }).join('');
+    }
+
+    function expensesReviewPopulateSelects(fields) {
+        const core = expensesCore();
+        if (!core) return;
+        const appSelect = savedEl('expenses-review-app');
+        const methodSelect = savedEl('expenses-review-method');
+        const statusSelect = savedEl('expenses-review-status');
+        const categorySelect = savedEl('expenses-review-category');
+        const accountSelect = savedEl('expenses-review-account');
+
+        if (appSelect) {
+            const current = fields.paymentApp && fields.paymentApp !== 'unknown'
+                ? fields.paymentApp : '';
+            const apps = core.PAYMENT_APPS.slice();
+            if (current && apps.indexOf(current) === -1) apps.push(current);
+            appSelect.innerHTML = '<option value="">' + escapeHtml(L('None', 'कोई नहीं')) +
+                '</option>' + apps.map((app) => '<option value="' + escapeHtml(app) + '">' +
+                    escapeHtml(expensesPaymentAppLabel(app)) + '</option>').join('');
+            appSelect.value = current;
+        }
+
+        if (methodSelect) {
+            const current = fields.paymentMethod && fields.paymentMethod !== 'unknown'
+                ? fields.paymentMethod : '';
+            const methods = core.PAYMENT_METHODS.slice();
+            if (current && methods.indexOf(current) === -1) methods.push(current);
+            methodSelect.innerHTML = '<option value="">' +
+                escapeHtml(L('None', 'कोई नहीं')) + '</option>' +
+                methods.map((method) => '<option value="' + escapeHtml(method) + '">' +
+                    escapeHtml(expensesPaymentMethodLabel(method)) + '</option>').join('');
+            methodSelect.value = current;
+        }
+
+        if (statusSelect) {
+            const current = fields.status || 'needs_review';
+            const statuses = core.STATUSES.slice();
+            if (statuses.indexOf(current) === -1) statuses.push(current);
+            statusSelect.innerHTML = statuses.map((status) =>
+                '<option value="' + escapeHtml(status) + '">' +
+                escapeHtml(expensesStatusLabel(status)) + '</option>'
+            ).join('');
+            statusSelect.value = current;
+        }
+
+        if (categorySelect) {
+            categorySelect.innerHTML = expensesReviewCategoryOptionsHtml(
+                expensesReviewType, fields.categoryId || '');
+            categorySelect.value = fields.categoryId || '';
+        }
+
+        if (accountSelect) {
+            accountSelect.innerHTML = expensesReviewAccountOptionsHtml(
+                fields.accountId || expensesReviewDefaultAccount());
+        }
+    }
+
+    function expensesReviewSyncType() {
+        const buttons = Array.prototype.slice.call(
+            document.querySelectorAll('[data-expenses-review-type]')
+        );
+        buttons.forEach((btn) => {
+            const type = btn.getAttribute('data-expenses-review-type') === 'income'
+                ? 'income' : 'expense';
+            const on = type === expensesReviewType;
+            btn.textContent = type === 'income' ? L('Income', 'आय') : L('Expense', 'खर्च');
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        const select = savedEl('expenses-review-category');
+        if (select && expensesCatalog) {
+            const current = select.value || '';
+            select.innerHTML = expensesReviewCategoryOptionsHtml(expensesReviewType, current);
+            select.value = current;
+        }
+        expensesReviewUpdateSuggestion();
+    }
+
+    function expensesReviewUpdateSuggestion() {
+        const core = expensesCore();
+        const row = savedEl('expenses-review-category-suggestion');
+        const copy = savedEl('expenses-review-category-suggestion-copy');
+        const select = savedEl('expenses-review-category');
+        if (!row || !copy || !select) return;
+        const merchant = String(savedEl('expenses-review-merchant')?.value || '').trim();
+        const suggestion = (core && expensesCatalog && merchant)
+            ? core.suggestCategory(merchant, expensesCatalog.categories, expensesReviewType)
+            : null;
+        expensesReviewSuggestion = suggestion;
+        if (!suggestion || suggestion.categoryId === select.value) {
+            row.hidden = true;
+            return;
+        }
+        const category = core.categoryById(expensesCatalog.categories, suggestion.categoryId);
+        if (!category) {
+            row.hidden = true;
+            return;
+        }
+        copy.textContent = L('Suggested: ', 'सुझाव: ') +
+            core.categoryLabel(category, uiLang);
+        row.hidden = false;
+    }
+
+    function expensesReviewSetPreview(draft) {
+        const image = savedEl('expenses-review-preview');
+        const missing = savedEl('expenses-review-preview-missing');
+        const hint = savedEl('expenses-review-zoom-hint');
+        const button = savedEl('expenses-review-preview-btn');
+        const meta = savedEl('expenses-review-preview-meta');
+        const preview = draft && draft.previewDataUrl ? draft.previewDataUrl : '';
+
+        if (image) {
+            if (preview) {
+                image.src = preview;
+                image.classList.remove('hidden');
+            } else {
+                image.removeAttribute('src');
+                image.classList.add('hidden');
+            }
+        }
+        if (missing) missing.classList.toggle('hidden', !!preview);
+        if (hint) hint.classList.toggle('hidden', !preview);
+        if (button) {
+            button.disabled = !preview;
+            button.setAttribute('aria-label', preview
+                ? L('Expand receipt preview', 'रसीद पूरी देखें')
+                : L('Preview not available', 'पूर्वावलोकन उपलब्ध नहीं'));
+        }
+        if (meta) {
+            const bits = [];
+            if (draft && draft.width && draft.height) {
+                bits.push(String(draft.width) + ' × ' + String(draft.height));
+            }
+            if (draft && draft.sizeBytes > 0) {
+                bits.push(Math.max(1, Math.round(draft.sizeBytes / 1024)) + ' KB');
+            }
+            meta.textContent = bits.join(' · ');
+        }
+    }
+
+    function expensesReviewSetBadge(field, level) {
+        const badge = savedEl('expenses-review-' + field + '-confidence');
+        if (!badge) return;
+        badge.textContent = level ? expensesReviewConfidenceLabel(level) : '';
+        badge.className = 'expenses-confidence' +
+            (level ? ' ' + expensesReviewConfidenceClass(level) : '');
+    }
+
+    function expensesReviewSetEvidence(field, evidence) {
+        const el = savedEl('expenses-review-' + field + '-evidence');
+        if (!el) return;
+        const text = evidence && evidence.text ? String(evidence.text) : '';
+        if (text) {
+            el.textContent = L('Found near: ', 'पास मिला: ') + '"' + text + '"';
+            el.hidden = false;
+        } else {
+            el.textContent = '';
+            el.hidden = true;
+        }
+    }
+
+    function expensesReviewWarningCopies(draft) {
+        const core = expensesCore();
+        const out = [];
+        const seen = {};
+        const add = (message) => {
+            if (!message || seen[message]) return;
+            seen[message] = true;
+            out.push(message);
+        };
+        const warnings = draft && Array.isArray(draft.warnings) ? draft.warnings : [];
+        warnings.forEach((code) => {
+            if (code === 'amount_not_found') {
+                add(L('Amount was not found. Enter it below.', 'रकम नहीं मिली। नीचे भरें।'));
+            } else if (code === 'amount_ambiguous') {
+                add(L('More than one amount was found. Check it.',
+                    'एक से ज़्यादा रकम मिलीं। जांचें।'));
+            } else if (code === 'amount_large') {
+                add(L('This is a large amount. Check it before saving.',
+                    'यह बड़ी रकम है। सेव करने से पहले जांचें।'));
+            } else if (code === 'date_missing') {
+                add(L('Date was not found. Choose it below.', 'तारीख नहीं मिली। नीचे चुनें।'));
+            } else if (code === 'date_invalid') {
+                add(L('The printed date looks invalid. Check it.',
+                    'छपी तारीख सही नहीं लगती। जांचें।'));
+            } else if (code === 'date_ambiguous') {
+                add(L('The date could be read two ways. Check it.',
+                    'तारीख दो तरह से पढ़ी जा सकती है। जांचें।'));
+            } else if (code === 'status_missing') {
+                add(L('Payment status was not found. Check it.',
+                    'भुगतान की स्थिति नहीं मिली। जांचें।'));
+            } else if (code === 'merchant_ambiguous') {
+                add(L('More than one merchant name was found. Check it.',
+                    'एक से ज़्यादा व्यापारी नाम मिले। जांचें।'));
+            } else if (code === 'multiple_images') {
+                add(L('Only the first image was processed.', 'सिर्फ पहली तस्वीर प्रोसेस हुई।'));
+            }
+        });
+        if (draft && draft.errorCode) add(expensesOcrErrorCopy(draft.errorCode));
+        if (core && draft && draft.confidence) {
+            const fields = ['amount', 'date', 'merchant', 'reference', 'status'];
+            const low = fields.some((field) => draft.confidence[field] === 'low');
+            if (low) {
+                add(L('Some fields need a quick check.', 'कुछ जानकारी जांचनी है।'));
+            }
+        }
+        if (!out.length && draft && draft.amountAmbiguous) {
+            add(L('More than one amount was found. Check it.',
+                'एक से ज़्यादा रकम मिलीं। जांचें।'));
+        }
+        return out;
+    }
+
+    function expensesReviewSetWarnings(draft) {
+        const banner = savedEl('expenses-review-warnings');
+        if (!banner) return;
+        const items = expensesReviewWarningCopies(draft);
+        if (!items.length) {
+            banner.innerHTML = '';
+            banner.hidden = true;
+            return;
+        }
+        banner.innerHTML = '<b>' + escapeHtml(L('Check before saving', 'सेव से पहले जांचें')) +
+            '</b><br>' + items.map((item) =>
+                '<span>• ' + escapeHtml(item) + '</span>').join('<br>');
+        banner.hidden = false;
+    }
+
+    function expensesReviewPopulate(draft) {
+        const core = expensesCore();
+        if (!core || !draft) return;
+        const fields = draft.fields || {};
+        expensesReviewType = fields.type === 'income' ? 'income' : 'expense';
+
+        const amount = savedEl('expenses-review-amount');
+        if (amount) {
+            amount.value = fields.amountMinor > 0
+                ? core.minorToDecimalString(fields.amountMinor) : '';
+        }
+        const date = savedEl('expenses-review-date');
+        if (date) date.value = fields.date || '';
+        const time = savedEl('expenses-review-time');
+        if (time) time.value = fields.time || '';
+        const merchant = savedEl('expenses-review-merchant');
+        if (merchant) merchant.value = fields.merchant || '';
+        const reference = savedEl('expenses-review-reference');
+        if (reference) reference.value = fields.reference || '';
+        const notes = savedEl('expenses-review-notes');
+        if (notes) notes.value = fields.notes || '';
+
+        expensesReviewPopulateSelects(fields);
+        const confidence = draft.confidence || {};
+        ['amount', 'date', 'time', 'merchant', 'reference', 'status'].forEach((field) => {
+            expensesReviewSetBadge(field, confidence[field] || 'missing');
+            expensesReviewSetEvidence(field, draft.evidence && draft.evidence[field]);
+        });
+        expensesReviewSetPreview(draft);
+        expensesReviewSetWarnings(draft);
+        expensesReviewAlert('');
+        expensesReviewClearErrors();
+
+        const title = savedEl('expenses-review-title');
+        if (title) title.textContent = L('Review scan', 'स्कैन की समीक्षा');
+        const close = savedEl('expenses-review-close');
+        if (close) close.setAttribute('aria-label', L('Close', 'बंद करें'));
+        const discard = savedEl('expenses-review-discard');
+        if (discard) discard.textContent = L('Discard', 'हटाएं');
+        const save = savedEl('expenses-review-save');
+        if (save) save.textContent = L('Save transaction', 'लेन-देन सेव करें');
+        const hint = savedEl('expenses-review-hint');
+        if (hint) {
+            hint.textContent = L(
+                'Everything stays on this device. Drafts are deleted after 7 days.',
+                'सब कुछ इसी डिवाइस पर रहता है। ड्राफ्ट 7 दिन बाद हट जाते हैं।'
+            );
+        }
+        expensesReviewSyncType();
+    }
+
+    function expensesReviewFormValues() {
+        const core = expensesCore();
+        if (!core) return null;
+        const amountRaw = String(savedEl('expenses-review-amount')?.value || '').trim();
+        const dateRaw = String(savedEl('expenses-review-date')?.value || '').trim();
+        const timeRaw = String(savedEl('expenses-review-time')?.value || '').trim();
+        return {
+            amountRaw,
+            amountMinor: core.parseAmountToMinor(amountRaw),
+            dateRaw,
+            date: core.normalizeDate(dateRaw),
+            time: timeRaw ? core.normalizeTime(timeRaw) : null,
+            merchant: String(savedEl('expenses-review-merchant')?.value || '').trim()
+                .slice(0, core.LIMITS.merchant),
+            reference: String(savedEl('expenses-review-reference')?.value || '').trim()
+                .slice(0, core.LIMITS.reference),
+            notes: String(savedEl('expenses-review-notes')?.value || '').trim()
+                .slice(0, core.LIMITS.notes),
+            status: String(savedEl('expenses-review-status')?.value || 'needs_review'),
+            paymentApp: String(savedEl('expenses-review-app')?.value || ''),
+            paymentMethod: String(savedEl('expenses-review-method')?.value || ''),
+            categoryId: String(savedEl('expenses-review-category')?.value || ''),
+            accountId: String(savedEl('expenses-review-account')?.value || '')
+        };
+    }
+
+    function expensesReviewReadForm(validate) {
+        const core = expensesCore();
+        if (!core) return { ok: false, firstField: 'amount', payload: null, values: null };
+        const values = expensesReviewFormValues();
+        let ok = true;
+        let firstField = '';
+        const fail = (field, message) => {
+            ok = false;
+            if (!firstField) firstField = field;
+            if (validate) expensesReviewSetFieldError(field, message);
+        };
+        if (validate) expensesReviewClearErrors();
+
+        if (!values.amountRaw) {
+            fail('amount', L('Enter the amount.', 'रकम डालें।'));
+        } else if (values.amountMinor == null || values.amountMinor <= 0) {
+            fail('amount', L('Enter a valid amount up to ₹10 crore.',
+                '₹10 करोड़ तक की सही रकम डालें।'));
+        }
+        if (!values.dateRaw) {
+            fail('date', L('Choose the date shown on the receipt.',
+                'रसीद पर लिखी तारीख चुनें।'));
+        } else if (!values.date) {
+            fail('date', L('Enter a valid date.', 'सही तारीख डालें।'));
+        }
+        if (core.STATUSES.indexOf(values.status) === -1) {
+            fail('status', L('Choose a status.', 'स्थिति चुनें।'));
+        }
+        if (!values.categoryId) {
+            fail('category', L('Choose a category.', 'श्रेणी चुनें।'));
+        }
+        if (!values.accountId) {
+            fail('account', L('Choose an account.', 'खाता चुनें।'));
+        }
+
+        const payload = {
+            type: expensesReviewType,
+            status: values.status,
+            amountMinor: values.amountMinor,
+            date: values.date,
+            time: values.time,
+            merchant: values.merchant,
+            reference: values.reference,
+            notes: values.notes,
+            paymentApp: values.paymentApp || null,
+            paymentMethod: values.paymentMethod || null,
+            categoryId: values.categoryId || null,
+            accountId: values.accountId || null,
+            source: 'ocr',
+            isVerified: true,
+            tags: []
+        };
+        return { ok, firstField, payload, values };
+    }
+
+    function expensesReviewPersistDraft() {
+        if (!expenseStore || !expensesReviewDraft) return Promise.resolve(false);
+        const core = expensesCore();
+        if (!core) return Promise.resolve(false);
+        const result = expensesReviewReadForm(false);
+        if (!result.values) return Promise.resolve(false);
+        const fields = core.normalizeReviewFields(
+            Object.assign({}, expensesReviewDraft.fields, result.payload),
+            Date.now()
+        );
+        const updated = Object.assign({}, expensesReviewDraft, {
+            fields: fields,
+            updatedAt: new Date().toISOString()
+        });
+        return expenseStore.putDraft(updated).then((saved) => {
+            expensesReviewDraft = Object.assign({}, updated, saved || {});
+            expensesReviewEdited = false;
+            return true;
+        }, (error) => {
+            if (error && error.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+            return false;
+        });
+    }
+
+    function expensesReviewDuplicateSummary(record) {
+        const core = expensesCore();
+        if (!core || !record) return '';
+        const bits = [core.formatAmountMinor(record.amountMinor)];
+        if (record.date) bits.push(record.date);
+        if (record.merchant) bits.push(record.merchant);
+        return bits.join(' · ');
+    }
+
+    function expensesReviewSetDuplicates(matches, exact) {
+        const banner = savedEl('expenses-review-duplicates');
+        const copy = savedEl('expenses-review-duplicates-copy');
+        const details = savedEl('expenses-review-duplicates-details');
+        if (!banner || !copy) return;
+        expensesReviewDuplicates = Array.isArray(matches) ? matches : [];
+        expensesReviewExactId = exact && exact.id ? String(exact.id) : '';
+        if (!expensesReviewExactId && !expensesReviewDuplicates.length) {
+            banner.hidden = true;
+            if (details) {
+                details.hidden = true;
+                details.innerHTML = '';
+            }
+            return;
+        }
+        if (expensesReviewExactId) {
+            copy.textContent = L('This screenshot is already saved.',
+                'यह स्क्रीनशॉट पहले ही सेव है।');
+        } else {
+            copy.textContent = L('Possible duplicate found.', 'संभावित डुप्लिकेट मिला।');
+        }
+        banner.hidden = false;
+        if (details) {
+            const record = exact || (expensesReviewDuplicates[0] &&
+                expensesReviewDuplicates[0].record);
+            const lines = [];
+            if (expensesReviewDuplicates.length > 0 && !exact) {
+                expensesReviewDuplicates.forEach((match) => {
+                    lines.push(expensesReviewDuplicateSummary(match.record));
+                });
+            } else if (record) {
+                lines.push(expensesReviewDuplicateSummary(record));
+            }
+            details.innerHTML = lines.map((line) =>
+                '<div>' + escapeHtml(line) + '</div>').join('');
+            details.hidden = lines.length === 0;
+        }
+    }
+
+    async function expensesReviewRefreshDuplicates() {
+        if (!expenseStore || !expensesReviewDraft || !expensesCatalog) return;
+        const core = expensesCore();
+        if (!core) return;
+        const values = expensesReviewFormValues();
+        if (!values || !values.amountMinor || !values.date) {
+            expensesReviewSetDuplicates([], null);
+            return;
+        }
+        let records = [];
+        try {
+            records = await expenseStore.allTransactions();
+        } catch (error) {
+            if (error && error.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+            return;
+        }
+        if (!expenseStore || !expensesReviewDraft) return;
+        const candidate = {
+            id: '',
+            type: expensesReviewType,
+            amountMinor: values.amountMinor,
+            date: values.date,
+            merchant: values.merchant,
+            reference: values.reference,
+            status: values.status
+        };
+        const matches = core.findDuplicates(candidate, records, { limit: 3 });
+        let exact = null;
+        const sha = expensesReviewDraft.imageSha256 || '';
+        if (sha) {
+            const prefix = 'att_' + sha.slice(0, 16) + '_';
+            exact = records.filter((record) => record && !record.deletedAt &&
+                record.attachmentId &&
+                String(record.attachmentId).indexOf(prefix) === 0)[0] || null;
+        }
+        expensesReviewSetDuplicates(matches, exact);
+    }
+
+    async function expensesReviewOpenZoom() {
+        const draft = expensesReviewDraft;
+        const zoom = savedEl('expenses-review-zoom');
+        const img = savedEl('expenses-review-zoom-img');
+        if (!draft || !draft.previewDataUrl || !zoom || !img) return;
+        let source = draft.previewDataUrl;
+        const plugin = expensesOcrPlugin();
+        if (plugin && plugin.getTempPreview && draft.imageToken) {
+            try {
+                const larger = await plugin.getTempPreview({
+                    token: draft.imageToken,
+                    maxEdge: 1600
+                });
+                if (larger && larger.previewDataUrl) source = larger.previewDataUrl;
+            } catch (e) {
+                // Keep the bundled 720 px preview; the receipt is still readable.
+            }
+        }
+        if (!expensesReviewOpen || expensesReviewDraft !== draft) return;
+        img.src = source;
+        zoom.classList.remove('hidden');
+        syncSavedBodyLock();
+        setTimeout(() => {
+            if (!zoom.classList.contains('hidden')) {
+                savedEl('expenses-review-zoom-close')?.focus();
+            }
+        }, 0);
+    }
+
+    function closeExpensesReviewZoom() {
+        const zoom = savedEl('expenses-review-zoom');
+        if (!zoom || zoom.classList.contains('hidden')) return;
+        zoom.classList.add('hidden');
+        savedEl('expenses-review-zoom-img')?.removeAttribute('src');
+        syncSavedBodyLock();
+        if (expensesReviewOpen) savedEl('expenses-review-preview-btn')?.focus();
+    }
+
+    function setExpensesReviewBusy(busy) {
+        expensesReviewSaving = busy;
+        ['expenses-review-close', 'expenses-review-discard', 'expenses-review-save']
+            .forEach((id) => {
+                const el = savedEl(id);
+                if (el) el.disabled = busy;
+            });
+        const save = savedEl('expenses-review-save');
+        if (save) {
+            save.textContent = busy
+                ? L('Saving…', 'सेव हो रहा है…')
+                : L('Save transaction', 'लेन-देन सेव करें');
+        }
+    }
+
+    async function saveExpensesReview() {
+        if (expensesReviewSaving || !expensesReviewDraft) return;
+        const core = expensesCore();
+        const store = expenseStore;
+        if (!core || !store) return;
+        const result = expensesReviewReadForm(true);
+        if (!result.ok) {
+            expensesReviewFocusField(result.firstField);
+            return;
+        }
+        const draft = expensesReviewDraft;
+        const plugin = expensesOcrPlugin();
+        setExpensesReviewBusy(true);
+        expensesReviewAlert('');
+        let record = null;
+        try {
+            record = core.createTransaction(Object.assign({}, result.payload, {
+                evidence: draft.evidence || null,
+                confidence: draft.confidence || null
+            }));
+            const check = core.validateTransaction(record);
+            if (!check.ok) {
+                const first = check.errors && check.errors[0];
+                throw Object.assign(new Error('Transaction is invalid'), {
+                    code: 'INVALID_INPUT',
+                    details: first ? [first] : []
+                });
+            }
+            await store.putTransaction(record);
+        } catch (error) {
+            setExpensesReviewBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+            } else if (isExpenseStoreError(error && error.code)) {
+                expensesHandleError(error);
+            }
+            expensesReviewAlert(expensesWriteErrorCopy(error));
+            return;
+        }
+
+        let attachmentFailed = false;
+        let quotaWarning = '';
+        if (expensesKeepReceipts && draft.imageToken && plugin) {
+            let attachment = null;
+            try {
+                attachment = await plugin.saveAttachment({ token: draft.imageToken });
+            } catch (error) {
+                attachmentFailed = true;
+            }
+            if (attachment && attachment.attachmentId) {
+                try {
+                    const linked = core.updateTransaction(record, {
+                        attachmentId: attachment.attachmentId
+                    });
+                    await store.putTransaction(linked, {
+                        previousMonth: core.monthKey(record.date)
+                    });
+                    record = linked;
+                    quotaWarning = expensesReceiptQuotaWarning(attachment);
+                } catch (linkError) {
+                    // The transaction is already saved; keep it and drop the
+                    // image so the user can retry without a duplicate record.
+                    attachmentFailed = true;
+                    if (attachment.reused !== true) {
+                        try {
+                            await plugin.deleteAttachment({
+                                attachmentId: attachment.attachmentId
+                            });
+                        } catch (e) {}
+                    }
+                    if (linkError && linkError.code === 'VAULT_LOCKED') {
+                        markVaultLockedFromExpenses();
+                    }
+                }
+            } else if (plugin.deleteTemp) {
+                try { await plugin.deleteTemp({ token: draft.imageToken }); } catch (e) {}
+            }
+        } else if (draft.imageToken && plugin && plugin.deleteTemp) {
+            try { await plugin.deleteTemp({ token: draft.imageToken }); } catch (e) {}
+        }
+
+        try {
+            await store.deleteDraft(draft.id);
+        } catch (error) {
+            if (error && error.code === 'VAULT_LOCKED') markVaultLockedFromExpenses();
+        }
+        if (draft.shareId && plugin && plugin.ackPendingShare) {
+            try { await plugin.ackPendingShare({ shareId: draft.shareId }); } catch (e) {}
+        }
+        setExpensesReviewBusy(false);
+        closeExpensesReview(true);
+        showAppToast(quotaWarning || (attachmentFailed
+            ? L('Transaction saved without the receipt image',
+                'लेन-देन रसीद तस्वीर के बिना सेव हो गया')
+            : L('Transaction saved', 'लेन-देन सेव हो गया')));
+        await refreshExpensesAfterWrite();
+    }
+
+    async function discardExpensesReview() {
+        if (expensesReviewSaving) return;
+        const draft = expensesReviewDraft;
+        if (!draft) {
+            closeExpensesReview(true);
+            return;
+        }
+        const confirmed = await showConfirmModal(
+            L('Discard this scanned receipt? The image will be deleted.',
+                'यह स्कैन की रसीद हटाएं? तस्वीर हट जाएगी।'),
+            L('Discard', 'हटाएं')
+        );
+        if (!confirmed) return;
+        const plugin = expensesOcrPlugin();
+        setExpensesReviewBusy(true);
+        try {
+            await expenseStore.deleteDraft(draft.id);
+        } catch (error) {
+            setExpensesReviewBusy(false);
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+                return;
+            }
+            expensesReviewAlert(expensesWriteErrorCopy(error));
+            return;
+        }
+        if (plugin && draft.imageToken && plugin.deleteTemp) {
+            try { await plugin.deleteTemp({ token: draft.imageToken }); } catch (e) {}
+        }
+        if (plugin && draft.shareId && plugin.ackPendingShare) {
+            try { await plugin.ackPendingShare({ shareId: draft.shareId }); } catch (e) {}
+        }
+        setExpensesReviewBusy(false);
+        closeExpensesReview(true);
+        showAppToast(L('Scan discarded', 'स्कैन हटा दिया'));
+        await refreshExpenseCounts();
+        if (expensesView === 'home') renderExpensesDashboardShell();
+    }
+
+    async function closeExpensesReview(force) {
+        if (expensesReviewSaving && !force) return;
+        const overlay = savedEl('expenses-review-overlay');
+        if (!overlay || overlay.classList.contains('hidden')) {
+            expensesReviewOpen = false;
+            return;
+        }
+        closeExpensesReviewZoom();
+        if (!force && expensesReviewDraft) {
+            setExpensesReviewBusy(true);
+            await expensesReviewPersistDraft();
+            setExpensesReviewBusy(false);
+            await refreshExpenseCounts();
+        }
+        const active = document.activeElement;
+        if (active && active.closest && active.closest('#expenses-review-overlay')) active.blur();
+        overlay.classList.add('hidden');
+        expensesReviewOpen = false;
+        expensesReviewDraft = null;
+        expensesReviewEdited = false;
+        expensesReviewDuplicates = [];
+        expensesReviewExactId = '';
+        expensesReviewSuggestion = null;
+        expensesReviewAlert('');
+        expensesReviewClearErrors();
+        const preview = savedEl('expenses-review-preview');
+        if (preview) preview.removeAttribute('src');
+        syncSavedBodyLock();
+        expensesRestoreDialogFocus('expenses-review-overlay', 'expenses-scan');
+        setTimeout(() => { expensesCheckPendingShare(); }, 350);
+    }
+
+    async function expensesReviewViewDuplicate() {
+        const target = expensesReviewExactId
+            ? (expensesReviewDuplicates.filter((match) =>
+                match.record && String(match.record.id) === expensesReviewExactId)[0] || {}).record
+            : (expensesReviewDuplicates[0] && expensesReviewDuplicates[0].record);
+        let record = target || null;
+        if (!record && expensesReviewExactId && expenseStore) {
+            try {
+                const records = await expenseStore.allTransactions();
+                record = records.filter((item) =>
+                    item && String(item.id) === expensesReviewExactId)[0] || null;
+            } catch (e) {
+                record = null;
+            }
+        }
+        if (!record) {
+            showAppToast(L('Could not find that transaction.', 'वह लेन-देन नहीं मिला।'));
+            return;
+        }
+        const copy = Object.assign({}, record);
+        await closeExpensesReview(false);
+        openExpensesSheet('edit', copy);
+    }
+
+    function bindExpensesReviewEvents() {
+        if (expensesReviewBound) return;
+        expensesReviewBound = true;
+
+        const overlay = savedEl('expenses-review-overlay');
+        overlay?.addEventListener('click', (event) => {
+            if (event.target === overlay) closeExpensesReview();
+        });
+        savedEl('expenses-review-close')?.addEventListener('click', () =>
+            closeExpensesReview());
+        savedEl('expenses-review-form')?.addEventListener('submit', (event) => {
+            event.preventDefault();
+            saveExpensesReview();
+        });
+        savedEl('expenses-review-save')?.addEventListener('click', () =>
+            saveExpensesReview());
+        savedEl('expenses-review-discard')?.addEventListener('click', () =>
+            discardExpensesReview());
+        savedEl('expenses-review-preview-btn')?.addEventListener('click', () =>
+            expensesReviewOpenZoom());
+        savedEl('expenses-review-zoom-close')?.addEventListener('click', () =>
+            closeExpensesReviewZoom());
+        savedEl('expenses-review-zoom')?.addEventListener('click', (event) => {
+            if (event.target === savedEl('expenses-review-zoom')) closeExpensesReviewZoom();
+        });
+        savedEl('expenses-review-duplicates-save')?.addEventListener('click', () => {
+            playClickSound();
+            const banner = savedEl('expenses-review-duplicates');
+            if (banner) banner.hidden = true;
+        });
+        savedEl('expenses-review-duplicates-view')?.addEventListener('click', () => {
+            playClickSound();
+            expensesReviewViewDuplicate();
+        });
+        savedEl('expenses-review-category-accept')?.addEventListener('click', () => {
+            if (!expensesReviewSuggestion) return;
+            playClickSound();
+            const select = savedEl('expenses-review-category');
+            if (select) select.value = expensesReviewSuggestion.categoryId;
+            const row = savedEl('expenses-review-category-suggestion');
+            if (row) row.hidden = true;
+            expensesReviewEdited = true;
+        });
+
+        document.querySelectorAll('[data-expenses-review-type]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (expensesReviewSaving) return;
+                const type = btn.getAttribute('data-expenses-review-type') === 'income'
+                    ? 'income' : 'expense';
+                if (type === expensesReviewType) return;
+                playClickSound();
+                expensesReviewType = type;
+                expensesReviewEdited = true;
+                expensesReviewSyncType();
+                expensesReviewRefreshDuplicates();
+            });
+        });
+
+        overlay?.addEventListener('input', (event) => {
+            const target = event.target;
+            if (!target || !target.id) return;
+            if (target.id === 'expenses-review-date' || target.id === 'expenses-review-time') return;
+            expensesReviewEdited = true;
+            if (target.id === 'expenses-review-merchant') expensesReviewUpdateSuggestion();
+            if (target.id === 'expenses-review-amount' ||
+                target.id === 'expenses-review-merchant' ||
+                target.id === 'expenses-review-reference') {
+                clearTimeout(expensesReviewDupTimer);
+                expensesReviewDupTimer = setTimeout(expensesReviewRefreshDuplicates, 450);
+            }
+        });
+        overlay?.addEventListener('change', (event) => {
+            if (!event.target || !event.target.id) return;
+            expensesReviewEdited = true;
+            if (event.target.id === 'expenses-review-category') {
+                expensesReviewUpdateSuggestion();
+            }
+            if (event.target.id === 'expenses-review-date' ||
+                event.target.id === 'expenses-review-status' ||
+                event.target.id === 'expenses-review-account' ||
+                event.target.id === 'expenses-review-category') {
+                clearTimeout(expensesReviewDupTimer);
+                expensesReviewDupTimer = setTimeout(expensesReviewRefreshDuplicates, 200);
+            }
+        });
+    }
+
+    let expensesReviewDupTimer = 0;
+
+    async function openExpenseReview(draft) {
+        const core = expensesCore();
+        if (!core || !draft) return;
+        if (!expenseStore || !expensesReady || expensesErrorCode) {
+            showAppToast(L('Expenses are still loading. Try again in a moment.',
+                'खर्च अभी लोड हो रहा है। थोड़ी देर में फिर कोशिश करें।'));
+            return;
+        }
+        if (expensesLocked || expenseStore.isLocked()) {
+            showAppToast(L('Saved data is locked - start fresh first',
+                'सेव डेटा लॉक है - पहले नई शुरुआत करें'));
+            return;
+        }
+        bindExpensesReviewEvents();
+        if (!expensesCatalog) {
+            try {
+                expensesCatalog = await expenseStore.getCatalog();
+            } catch (error) {
+                expensesHandleError(error);
+                return;
+            }
+        }
+        const normalized = core.normalizeScanDraft(draft);
+        if (!normalized) return;
+        expensesReviewDraft = normalized;
+        expensesReviewEdited = false;
+        expensesReviewSaving = false;
+        expensesReviewPopulate(normalized);
+        const overlay = savedEl('expenses-review-overlay');
+        if (!overlay) return;
+        if (!expensesReviewOpen) expensesCaptureDialogFocus('expenses-review-overlay');
+        overlay.classList.remove('hidden');
+        expensesReviewOpen = true;
+        syncSavedBodyLock();
+        // Do not auto-focus the amount input: on Android WebView the soft
+        // keyboard would cover the Discard/Save footer as soon as the scan
+        // review opens. Focus stays where the user taps.
+        expensesReviewRefreshDuplicates();
+    }
+
+    function expensesDraftFromImage(image, parsed, errorCode) {
+        const core = expensesCore();
+        if (!core || !image) return null;
+        const accountId = expensesReviewDefaultAccount();
+        const fields = core.fieldsFromParser(parsed || {}, { accountId: accountId });
+        const warnings = [];
+        if (parsed && Array.isArray(parsed.warnings)) {
+            parsed.warnings.forEach((code) => {
+                if (code && warnings.indexOf(code) === -1) warnings.push(code);
+            });
+        }
+        if (Number(image.extraCount) > 1) warnings.push('multiple_images');
+        return core.normalizeScanDraft({
+            id: core.newId('draft', Date.now()),
+            status: 'review',
+            imageToken: image.token,
+            imageSha256: image.sha256,
+            previewDataUrl: image.previewDataUrl,
+            mime: image.mime,
+            sizeBytes: image.sizeBytes,
+            width: image.width,
+            height: image.height,
+            shareId: image.shareId || null,
+            parserVersion: parsed ? parsed.parserVersion : null,
+            ocrEngine: parsed ? parsed.ocrEngine : 'mlkit-latin',
+            app: parsed ? parsed.app : '',
+            incomeHint: parsed ? parsed.incomeHint === true : false,
+            amountAmbiguous: parsed ? parsed.amountAmbiguous === true : false,
+            dateAmbiguous: parsed ? parsed.dateAmbiguous === true : false,
+            merchantAmbiguous: parsed ? parsed.merchantAmbiguous === true : false,
+            ocrText: parsed ? parsed.ocrText : '',
+            rawText: parsed ? parsed.rawText : '',
+            fields: fields,
+            confidence: parsed ? {
+                amount: parsed.amountConfidence,
+                date: parsed.dateConfidence,
+                time: parsed.timeConfidence,
+                merchant: parsed.merchantConfidence,
+                reference: parsed.referenceConfidence,
+                status: parsed.statusConfidence
+            } : {},
+            evidence: parsed && parsed.evidence ? parsed.evidence : {},
+            warnings: warnings,
+            errorCode: errorCode || null
+        });
+    }
+
+    async function expensesScanFromImage(image) {
+        const plugin = expensesOcrPlugin();
+        const core = expensesCore();
+        if (!plugin || !core || !image || !image.token) {
+            showAppToast(expensesOcrErrorCopy('OCR_UNSUPPORTED_IMAGE'));
+            return false;
+        }
+        if (expensesReviewOpen) {
+            // Keep the native share queued until the current review closes.
+            return false;
+        }
+
+        let drafts = [];
+        try { drafts = await expenseStore.listDrafts(); } catch (e) { drafts = []; }
+        if (image.sha256) {
+            const existing = drafts.filter((draft) => draft && draft.status === 'review' &&
+                draft.imageSha256 === image.sha256 &&
+                draft.imageToken !== image.token)[0];
+            if (existing) {
+                if (image.shareId && plugin.ackPendingShare) {
+                    try { await plugin.ackPendingShare({ shareId: image.shareId }); } catch (e) {}
+                }
+                if (plugin.deleteTemp) {
+                    try { await plugin.deleteTemp({ token: image.token }); } catch (e) {}
+                }
+                showAppToast(L('This screenshot is already waiting for review.',
+                    'यह स्क्रीनशॉट पहले से समीक्षा में है।'));
+                await refreshExpenseCounts();
+                await openExpenseReview(existing);
+                return true;
+            }
+        }
+
+        let parsed = null;
+        let errorCode = '';
+        try {
+            parsed = await plugin.recognize({ token: image.token });
+        } catch (error) {
+            errorCode = error && error.code ? String(error.code) : 'OCR_UNAVAILABLE';
+        }
+
+        const draft = expensesDraftFromImage(image, parsed, errorCode);
+        if (!draft) {
+            if (!image.shareId && plugin.deleteTemp) {
+                try { await plugin.deleteTemp({ token: image.token }); } catch (e) {}
+            }
+            return false;
+        }
+        let saved;
+        try {
+            saved = await expenseStore.putDraft(draft);
+        } catch (error) {
+            if (error && error.code === 'VAULT_LOCKED') {
+                markVaultLockedFromExpenses();
+            } else if (error && error.code === 'DRAFT_LIMIT') {
+                showAppToast(L('Too many scan drafts. Review or discard one first.',
+                    'बहुत सारे स्कैन ड्राफ्ट हैं। पहले एक की समीक्षा करें या हटाएं।'));
+            } else {
+                expensesHandleError(error);
+                showAppToast(L('Could not keep the scan. Try again.',
+                    'स्कैन नहीं रखा जा सका। फिर कोशिश करें।'));
+            }
+            if (!image.shareId && plugin.deleteTemp) {
+                try { await plugin.deleteTemp({ token: image.token }); } catch (e) {}
+            }
+            return false;
+        }
+
+        if (image.shareId && plugin.ackPendingShare) {
+            try { await plugin.ackPendingShare({ shareId: image.shareId }); } catch (e) {}
+        }
+        await refreshExpenseCounts();
+        if (errorCode) showAppToast(expensesOcrErrorCopy(errorCode));
+        await openExpenseReview(saved);
+        return true;
+    }
+
+    async function openExpenseScan() {
+        const plugin = expensesOcrPlugin();
+        if (!plugin || !plugin.pickImage) {
+            showAppToast(L('Receipt scanning is not available on this device.',
+                'इस डिवाइस पर रसीद स्कैनिंग उपलब्ध नहीं है।'));
+            return;
+        }
+        if (appLocked) {
+            showAppToast(L('Unlock the app before scanning.', 'स्कैन से पहले ऐप अनलॉक करें।'));
+            return;
+        }
+        if (!expenseStore || !expensesReady || expensesErrorCode) {
+            showAppToast(L('Expenses are still loading. Try again in a moment.',
+                'खर्च अभी लोड हो रहा है। थोड़ी देर में फिर कोशिश करें।'));
+            return;
+        }
+        if (expensesLocked || expenseStore.isLocked()) {
+            showAppToast(L('Saved data is locked - start fresh first',
+                'सेव डेटा लॉक है - पहले नई शुरुआत करें'));
+            return;
+        }
+        if (expensesScanBusy || expensesReviewOpen) return;
+        expensesScanBusy = true;
+        try {
+            const image = await plugin.pickImage();
+            if (!image || image.cancelled) return;
+            await expensesScanFromImage(image);
+        } catch (error) {
+            showAppToast(expensesOcrErrorCopy(error && error.code));
+        } finally {
+            expensesScanBusy = false;
+        }
+    }
+
+    async function expensesCheckPendingShare() {
+        const plugin = expensesOcrPlugin();
+        if (!plugin || !plugin.getPendingShare || !plugin.consumePendingShare) return false;
+        if (!expenseStore || !expensesReady || expensesErrorCode || expensesLocked ||
+            expenseStore.isLocked() || appLocked) return false;
+        if (expensesPendingShareBusy || expensesScanBusy || expensesReviewOpen) return false;
+        expensesPendingShareBusy = true;
+        try {
+            const pending = await plugin.getPendingShare();
+            if (!pending || !pending.hasShare) return false;
+            const image = await plugin.consumePendingShare();
+            if (!image || image.cancelled) return false;
+            return await expensesScanFromImage(image);
+        } catch (error) {
+            const code = error && error.code ? String(error.code) : '';
+            if (code && code !== 'SHARE_EXPIRED') showAppToast(expensesOcrErrorCopy(code));
+            return false;
+        } finally {
+            expensesPendingShareBusy = false;
+        }
+    }
+
+    async function clearPendingShare() {
+        const plugin = expensesOcrPlugin();
+        if (!plugin || !plugin.getPendingShare) return;
+        try {
+            const pending = await plugin.getPendingShare();
+            if (pending && pending.hasShare && pending.shareId && plugin.ackPendingShare) {
+                await plugin.ackPendingShare({ shareId: pending.shareId });
+            }
+        } catch (e) {}
+    }
+
+    function initExpensesScanBridge() {
+        window.openExpenseReview = openExpenseReview;
+        window.openExpenseScan = openExpenseScan;
+        const plugin = expensesOcrPlugin();
+        if (plugin && typeof plugin.addListener === 'function' && !plugin.__icShareBound) {
+            try {
+                plugin.__icShareBound = true;
+                plugin.addListener('shareReceived', () => {
+                    expensesCheckPendingShare();
+                });
+            } catch (e) {}
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) expensesCheckPendingShare();
+        });
+    }
+
+    // ============================================================
     // Encrypted backup / restore (.icbackup)
     // The portable format lives in backup-crypto.js; this section only
     // builds the payload, validates it and swaps it into the vault.
@@ -10574,12 +21783,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const BACKUP_LAST_KEY = 'ic_last_backup_at';
     const BACKUP_SNOOZE_KEY = 'ic_backup_snooze_until';
+    const BACKUP_CLOUD_KEY = 'ic_backup_data_key_v2';
     const BACKUP_REMINDER_MS = 7 * 24 * 60 * 60 * 1000;
     const BACKUP_MAX_FILE_BYTES = 25 * 1024 * 1024;
     const BACKUP_MAX_SAVED = 20000;
     const BACKUP_MAX_LEDGER = 20000;
     const BACKUP_MAX_HISTORY = 500;
     const BACKUP_MAX_HISTORY_KEPT = 50;
+    const BACKUP_MAX_EXPENSES = 20000;
     const BACKUP_RESULT_KEYS = [
         'currentResult',
         'currentEmiResult',
@@ -10593,9 +21804,326 @@ document.addEventListener('DOMContentLoaded', () => {
     let backupRestoreName = '';
     let backupBusy = false;
     let backupReminderShown = false;
+    let driveBackupStatus = null;
+    let driveBackupStatusRefreshRunning = false;
+    let driveBackupStatusPollTimer = null;
+    let driveBackupPreparing = false;
+    let driveManualBackupPending = false;
+    let driveManualBackupBaseline = 0;
+    let driveManualBackupLocalError = '';
+    let cloudBackupMutationSuppressed = false;
+    let cloudBackupMutationRevision = 0;
+    let cloudBackupStageTimer = null;
+    let cloudBackupStageRunning = false;
+    let cloudBackupSnapshotChain = Promise.resolve();
 
     function backupCrypto() {
         return window.ICBackupCrypto || null;
+    }
+
+    function backupSnapshotUtil() {
+        return window.ICBackupSnapshot || null;
+    }
+
+    function backupDrivePlugin() {
+        const cap = window.Capacitor;
+        if (!cap || !cap.Plugins) return null;
+        const native = typeof cap.isNativePlatform === 'function'
+            ? cap.isNativePlatform()
+            : (cap.platform && cap.platform !== 'web');
+        return native ? (cap.Plugins.DriveBackup || null) : null;
+    }
+
+    function backupReceiptPlugin() {
+        const cap = window.Capacitor;
+        return cap && cap.Plugins ? (cap.Plugins.ExpenseOcr || null) : null;
+    }
+
+    function noteCloudBackupContentChanged() {
+        if (cloudBackupMutationSuppressed) return;
+        const plugin = backupDrivePlugin();
+        if (!plugin || !plugin.markContentDirty) return;
+        cloudBackupMutationRevision += 1;
+        Promise.resolve(plugin.markContentDirty()).then((result) => {
+            if (result && result.marked) scheduleCloudBackupSnapshot();
+        }).catch(() => {});
+    }
+
+    function scheduleCloudBackupSnapshot() {
+        if (cloudBackupMutationSuppressed) return;
+        if (cloudBackupStageTimer) clearTimeout(cloudBackupStageTimer);
+        cloudBackupStageTimer = setTimeout(async () => {
+            cloudBackupStageTimer = null;
+            if (cloudBackupStageRunning) return;
+            if (backupBusy) return;
+            const plugin = backupDrivePlugin();
+            if (!plugin || appLocked || vaultReadOnly || expensesLocked) return;
+            cloudBackupStageRunning = true;
+            try {
+                const status = await plugin.getStatus();
+                if (status && status.connected && status.frequency !== 'never') {
+                    await stageCloudBackupSnapshot();
+                    await refreshDriveBackupUi();
+                }
+            } catch (error) {
+                // Keep the previous complete staged snapshot; retry on the next change/resume.
+            } finally {
+                cloudBackupStageRunning = false;
+            }
+        }, 1200);
+    }
+
+    async function readCloudBackupKey() {
+        const plugin = vaultNativePlugin();
+        if (!plugin || !plugin.internalGetItem) return null;
+        try {
+            const result = await plugin.internalGetItem({
+                prefixedKey: VAULT_SECURE_PREFIX + BACKUP_CLOUD_KEY,
+                sync: false
+            });
+            if (!result || typeof result.data !== 'string' || !result.data) return null;
+            const bytes = b64ToBytes(result.data);
+            return JSON.parse(new TextDecoder().decode(bytes));
+        } catch (error) {
+            return null;
+        }
+    }
+
+    async function writeCloudBackupKey(material) {
+        const plugin = vaultNativePlugin();
+        if (!plugin || !plugin.internalSetItem) {
+            throw Object.assign(new Error('Secure storage is unavailable'), {
+                code: 'SECURE_STORAGE_UNAVAILABLE'
+            });
+        }
+        const encoded = bufToB64(new TextEncoder().encode(JSON.stringify(material)).buffer);
+        await plugin.internalSetItem({
+            prefixedKey: VAULT_SECURE_PREFIX + BACKUP_CLOUD_KEY,
+            data: encoded,
+            sync: false
+        });
+    }
+
+    async function backupTextSha256(text) {
+        const bytes = new TextEncoder().encode(text);
+        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+        return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+
+    function formatDriveBackupBytes(value) {
+        let bytes = Math.max(0, Number(value) || 0);
+        if (bytes < 1024) return `${Math.round(bytes)} B`;
+        const units = ['KB', 'MB', 'GB'];
+        let unit = -1;
+        do {
+            bytes /= 1024;
+            unit += 1;
+        } while (bytes >= 1024 && unit < units.length - 1);
+        return `${bytes.toFixed(bytes >= 10 ? 1 : 2)} ${units[unit]}`;
+    }
+
+    function renderDriveBackupProgress(status) {
+        const progress = savedEl('drive-backup-progress');
+        const label = savedEl('drive-backup-progress-label');
+        const percentText = savedEl('drive-backup-progress-percent');
+        const bar = savedEl('drive-backup-progress-bar');
+        const fill = savedEl('drive-backup-progress-fill');
+        const detail = savedEl('drive-backup-progress-detail');
+        const result = savedEl('drive-backup-result');
+        if (!progress || !bar || !fill) return;
+
+        if (driveManualBackupLocalError && !driveBackupPreparing) {
+            progress.classList.add('hidden');
+            if (result) {
+                result.classList.remove('hidden');
+                result.classList.add('error');
+                result.textContent = driveManualBackupLocalError;
+            }
+            return;
+        }
+
+        const state = driveBackupPreparing ? 'PREPARING' : String(status && status.state || '');
+        const total = Math.max(0, Number(status && (status.totalBytes || status.sizeBytes)) || 0);
+        const uploaded = Math.max(0, Number(status && status.uploadedBytes) || 0);
+        const isUploading = state === 'UPLOADING';
+        const isWaiting = state === 'QUEUED' || state === 'RETRYING';
+        const isComplete = state === 'SUCCESS' && Number(status && status.lastSuccessAt) > 0;
+        const isPreparing = state === 'PREPARING';
+        const isFailed = ['FAILED', 'AUTH_REQUIRED', 'NO_SNAPSHOT'].includes(state);
+        const isVisible = isPreparing || isWaiting || isUploading || isComplete;
+
+        progress.classList.toggle('hidden', !isVisible);
+        progress.classList.toggle('is-indeterminate', isPreparing || isWaiting);
+        if (result) {
+            result.classList.toggle('hidden', !isComplete && !isFailed);
+            result.classList.toggle('error', isFailed);
+        }
+
+        if (isPreparing) {
+            if (label) label.textContent = L('Preparing encrypted backup…', 'एन्क्रिप्टेड बैकअप तैयार हो रहा है…');
+            if (percentText) percentText.textContent = '';
+            if (detail) detail.textContent = L(
+                'Encrypting saved data and receipts on this device.',
+                'सेव डेटा और रसीदें इसी डिवाइस पर एन्क्रिप्ट हो रही हैं।'
+            );
+            bar.removeAttribute('aria-valuenow');
+            bar.setAttribute('aria-valuetext', L('Preparing backup', 'बैकअप तैयार हो रहा है'));
+            fill.style.width = '0%';
+        } else if (isWaiting) {
+            if (label) label.textContent = state === 'RETRYING'
+                ? L('Connection interrupted — retrying…', 'कनेक्शन रुका — फिर कोशिश हो रही है…')
+                : L('Backup queued — waiting to upload…', 'बैकअप कतार में है — अपलोड का इंतज़ार…');
+            if (percentText) percentText.textContent = '';
+            if (detail) detail.textContent = L(
+                'Android will continue when the required network is available.',
+                'ज़रूरी नेटवर्क उपलब्ध होने पर Android अपलोड जारी रखेगा।'
+            );
+            bar.removeAttribute('aria-valuenow');
+            bar.setAttribute('aria-valuetext', L('Waiting for upload', 'अपलोड का इंतज़ार'));
+            fill.style.width = '0%';
+        } else if (isUploading || isComplete) {
+            const safeTotal = total || Math.max(uploaded, 1);
+            const remaining = Math.max(0, safeTotal - uploaded);
+            let percent = isComplete ? 100 : Math.floor((uploaded / safeTotal) * 100);
+            if (!isComplete) percent = Math.min(99, Math.max(0, percent));
+            const shownUploaded = isComplete ? safeTotal : Math.min(uploaded, safeTotal);
+            if (label) label.textContent = isComplete
+                ? L('Backup complete', 'बैकअप पूरा हुआ')
+                : L('Uploading encrypted backup…', 'एन्क्रिप्टेड बैकअप अपलोड हो रहा है…');
+            if (percentText) percentText.textContent = `${percent}%`;
+            if (detail) {
+                detail.textContent = isComplete
+                    ? `${formatDriveBackupBytes(safeTotal)} ${L('uploaded to Google Drive', 'Google Drive पर अपलोड हुआ')}`
+                    : `${formatDriveBackupBytes(shownUploaded)} ${L('sent', 'भेजे गए')} · ` +
+                        `${formatDriveBackupBytes(remaining)} ${L('remaining', 'बाकी')} · ` +
+                        `${formatDriveBackupBytes(safeTotal)} ${L('total', 'कुल')}`;
+            }
+            bar.setAttribute('aria-valuenow', String(percent));
+            bar.setAttribute('aria-valuetext', `${percent}%`);
+            fill.style.width = `${percent}%`;
+        }
+
+        if (result && isComplete) {
+            result.textContent = L(
+                'Backup successfully completed.',
+                'बैकअप सफलतापूर्वक पूरा हुआ।'
+            );
+        } else if (result && isFailed) {
+            const message = state === 'AUTH_REQUIRED'
+                ? L('Reconnect Google Drive to finish this backup.', 'बैकअप पूरा करने के लिए Google Drive फिर से कनेक्ट करें।')
+                : state === 'NO_SNAPSHOT'
+                    ? L('No encrypted snapshot is ready. Try Back up now again.', 'एन्क्रिप्टेड स्नैपशॉट तैयार नहीं है। फिर से बैकअप करें।')
+                    : L('Backup could not be completed. Check your connection and try again.', 'बैकअप पूरा नहीं हुआ। कनेक्शन जांचकर फिर कोशिश करें।');
+            result.textContent = message;
+        }
+    }
+
+    function scheduleDriveBackupStatusPoll(status) {
+        if (driveBackupStatusPollTimer) {
+            clearTimeout(driveBackupStatusPollTimer);
+            driveBackupStatusPollTimer = null;
+        }
+        const state = String(status && status.state || '');
+        const active = ['QUEUED', 'UPLOADING', 'RETRYING'].includes(state);
+        const page = savedEl('backup-page');
+        if (!active || !page || page.classList.contains('hidden') || document.hidden) return;
+        driveBackupStatusPollTimer = setTimeout(() => {
+            driveBackupStatusPollTimer = null;
+            refreshDriveBackupUi();
+        }, 500);
+    }
+
+    async function refreshDriveBackupUi() {
+        const card = savedEl('drive-backup-card');
+        const statusEl = savedEl('drive-backup-status');
+        const keyState = savedEl('drive-backup-key-state');
+        const plugin = backupDrivePlugin();
+        if (!card) return;
+        card.classList.toggle('hidden', !plugin);
+        if (!plugin) {
+            renderDriveBackupProgress(null);
+            scheduleDriveBackupStatusPoll(null);
+            return;
+        }
+        if (driveBackupStatusRefreshRunning) return;
+        driveBackupStatusRefreshRunning = true;
+        try {
+            driveBackupStatus = await plugin.getStatus();
+            const connected = !!(driveBackupStatus && driveBackupStatus.connected);
+            const accountEmail = String(driveBackupStatus && driveBackupStatus.accountEmail || '').trim();
+            const state = driveBackupStatus && driveBackupStatus.state;
+            const lastSuccess = Number(driveBackupStatus && driveBackupStatus.lastSuccessAt);
+            let summary = connected
+                ? accountEmail
+                    ? `${L('Connected Google account', 'कनेक्ट किया गया Google अकाउंट')}: ${accountEmail}`
+                    : L('Google Drive connected · account email unavailable', 'Google Drive कनेक्ट है · अकाउंट ईमेल उपलब्ध नहीं')
+                : L('Google Drive not connected', 'Google Drive कनेक्ट नहीं है');
+            if (driveBackupStatus && driveBackupStatus.frequency &&
+                driveBackupStatus.frequency !== 'never') {
+                summary += ` · ${driveBackupStatus.frequency} ${L('backups', 'बैकअप')}`;
+            } else {
+                summary += ` · ${L('manual backups', 'मैन्युअल बैकअप')}`;
+            }
+            if (lastSuccess > 0) {
+                summary += ` · ${L('last success', 'आखिरी सफलता')} ${savedFormatDateTime(lastSuccess)}`;
+            }
+            if (state && !['SUCCESS', 'STAGED', 'NOT_CONFIGURED', 'DISCONNECTED'].includes(state)) {
+                summary += ` · ${String(state).toLowerCase().replace(/_/g, ' ')}`;
+            }
+            if (driveBackupStatus && driveBackupStatus.lastErrorCode === 'AUTH_REQUIRED') {
+                summary += ` · ${L('reconnect required', 'फिर से कनेक्ट करें')}`;
+            }
+            if (statusEl) statusEl.textContent = summary;
+            renderDriveBackupProgress(driveBackupStatus);
+            if (driveManualBackupPending && state === 'SUCCESS' && lastSuccess > driveManualBackupBaseline) {
+                driveManualBackupPending = false;
+                showAppToast(L('Backup successfully completed', 'बैकअप सफलतापूर्वक पूरा हुआ'));
+            } else if (driveManualBackupPending && ['FAILED', 'AUTH_REQUIRED', 'NO_SNAPSHOT'].includes(state)) {
+                driveManualBackupPending = false;
+                showAppToast(state === 'AUTH_REQUIRED'
+                    ? L('Reconnect Google Drive to finish this backup', 'बैकअप पूरा करने के लिए Google Drive फिर से कनेक्ट करें')
+                    : L('Backup could not be completed', 'बैकअप पूरा नहीं हो सका'));
+            }
+            const frequency = savedEl('drive-backup-frequency');
+            if (frequency && driveBackupStatus.frequency) {
+                frequency.value = driveBackupStatus.frequency;
+            }
+            const wifi = savedEl('drive-backup-wifi-only');
+            if (wifi) wifi.checked = driveBackupStatus.networkPolicy === 'unmetered';
+            const key = await readCloudBackupKey();
+            if (keyState) {
+                keyState.textContent = key
+                    ? 'Recovery key is protected in this device’s secure storage.'
+                    : 'Set a recovery password before scheduling or uploading backups.';
+            }
+            const connectedButton = savedEl('drive-backup-connect-btn');
+            const disconnectButton = savedEl('drive-backup-disconnect-btn');
+            const keyButton = savedEl('drive-backup-key-btn');
+            const nowButton = savedEl('drive-backup-now-btn');
+            const restoreButton = savedEl('drive-backup-restore-btn');
+            const settingsButton = savedEl('drive-backup-save-settings-btn');
+            const needsReconnect = driveBackupStatus &&
+                driveBackupStatus.lastErrorCode === 'AUTH_REQUIRED';
+            const needsAccountEmail = connected && !accountEmail;
+            if (connectedButton) {
+                connectedButton.disabled = backupBusy || (connected && !needsReconnect && !needsAccountEmail);
+                connectedButton.innerHTML = needsReconnect || needsAccountEmail
+                    ? `<i class="bi bi-arrow-repeat"></i> ${L('Confirm Google account', 'Google अकाउंट की पुष्टि करें')}`
+                    : '<i class="bi bi-google"></i> Connect Google Drive';
+            }
+            if (disconnectButton) disconnectButton.disabled = backupBusy || !connected;
+            if (keyButton) keyButton.disabled = backupBusy || !!key;
+            if (nowButton) nowButton.disabled = backupBusy || !connected || needsReconnect || !key;
+            if (restoreButton) restoreButton.disabled = backupBusy || !connected || needsReconnect;
+            if (settingsButton) settingsButton.disabled = backupBusy || !connected || needsReconnect;
+            if (driveBackupStatus.contentDirty) scheduleCloudBackupSnapshot();
+        } catch (error) {
+            if (statusEl) statusEl.textContent = 'Google Drive backup is unavailable on this device.';
+            renderDriveBackupProgress(null);
+        } finally {
+            driveBackupStatusRefreshRunning = false;
+            scheduleDriveBackupStatusPoll(driveBackupStatus);
+        }
     }
 
     function backupLastAt() {
@@ -10610,11 +22138,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function backupHasData() {
         return savedItems.length > 0 || ledgerBills.length > 0 ||
-            (appState.history && appState.history.length > 0);
+            (appState.history && appState.history.length > 0) ||
+            expenseMonthCount > 0;
     }
 
     function backupDue() {
-        if (!backupHasData() || vaultReadOnly) return false;
+        if (!backupHasData() || vaultReadOnly || expensesLocked) return false;
         if (backupSnoozed()) return false;
         const last = backupLastAt();
         return !last || (Date.now() - last) >= BACKUP_REMINDER_MS;
@@ -10638,7 +22167,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const status = savedEl('backup-status');
         if (status) {
-            if (vaultReadOnly) {
+            if (vaultReadOnly || expensesLocked) {
                 status.classList.add('warn');
                 status.innerHTML = `<i class="bi bi-shield-exclamation"></i>` +
                     `<div><b>${L('Saved data is locked', 'सेव डेटा लॉक है')}</b>` +
@@ -10646,7 +22175,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `<button type="button" class="backup-status-reset" data-vault-reset>${L('Start fresh', 'नई शुरुआत')}</button>`;
             } else {
                 const last = backupLastAt();
-                const total = savedItems.length + ledgerBills.length;
+                const total = savedItems.length + ledgerBills.length + expenseTransactionCount;
                 status.classList.toggle('warn', !last);
                 status.innerHTML = `<i class="bi ${last ? 'bi-shield-check' : 'bi-shield-exclamation'}"></i>` +
                     `<div><b>${last ? escapeHtml(backupStatusLabel()) : L('No backup yet', 'अभी बैकअप नहीं')}</b>` +
@@ -10676,6 +22205,44 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? L('Backup file ready', 'बैकअप फाइल तैयार')
                     : L('From Files or Google Drive', 'Files या Google Drive से'));
         }
+        refreshExpenseBackupNote();
+    }
+
+    function updateLogsPage() {
+        const list = savedEl('logs-list');
+        const info = savedEl('logs-count-info');
+        const badge = savedEl('logs-count-badge');
+        const logger = window.AppLogger;
+        if (!logger) {
+            if (list) list.innerHTML = '<div style="color:var(--muted);text-align:center;padding:20px;">Logger not available</div>';
+            return;
+        }
+        const entries = logger.getAll();
+        if (info) info.textContent = entries.length + ' entries (max 500)';
+        if (badge) badge.textContent = entries.length;
+        if (!list) return;
+        if (entries.length === 0) {
+            list.innerHTML = '<div style="color:var(--muted);text-align:center;padding:20px;">No logs yet</div>';
+            return;
+        }
+        var html = '';
+        for (var i = entries.length - 1; i >= 0; i--) {
+            var e = entries[i];
+            var color = e.level === 'error' ? '#B4503B' : e.level === 'warn' ? '#C79A45' : e.level === 'success' ? '#2F7D5B' : 'var(--ink)';
+            html += '<div style="margin-bottom:6px;padding:4px 6px;border-left:3px solid ' + color + ';background:rgba(0,0,0,0.02);border-radius:4px;">';
+            html += '<span style="color:var(--muted);font-size:10px;">[' + e.time + ']</span> ';
+            html += '<span style="color:' + color + ';font-weight:700;font-size:10px;">[' + e.level.toUpperCase() + ']</span> ';
+            html += '<span style="color:var(--ink);">' + escapeHtmlLogs(e.message) + '</span>';
+            if (e.detail) {
+                html += '<div style="color:var(--muted);font-size:10px;margin-top:2px;white-space:pre-wrap;word-break:break-word;">' + escapeHtmlLogs(e.detail) + '</div>';
+            }
+            html += '</div>';
+        }
+        list.innerHTML = html;
+    }
+
+    function escapeHtmlLogs(str) {
+        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
     function setBackupBusy(busy, action) {
@@ -10692,13 +22259,34 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `<i class="bi bi-hourglass-split"></i> ${L('Decrypting…', 'डिक्रिप्ट हो रहा है…')}`
                 : `<i class="bi bi-arrow-counterclockwise"></i> ${L('Restore backup', 'बैकअप रिस्टोर करें')}`;
         }
+        [
+            'drive-backup-connect-btn',
+            'drive-backup-disconnect-btn',
+            'drive-backup-key-btn',
+            'drive-backup-save-settings-btn',
+            'drive-backup-now-btn',
+            'drive-backup-restore-btn'
+        ].forEach((id) => {
+            const button = savedEl(id);
+            if (button) button.disabled = busy;
+        });
         updateBackupPage();
+        if (!busy) refreshDriveBackupUi();
     }
 
-    function buildBackupPayload() {
-        return {
+    async function buildBackupPayload(options) {
+        options = options || {};
+        const includeReceipts = options.includeReceipts === true;
+        let expenses = null;
+        if (expenseStore) {
+            await expenseStore.ensureReady();
+            expenses = await expenseStore.exportBackup({
+                includeAttachments: includeReceipts
+            });
+        }
+        const payload = {
             app: 'interest-calculator',
-            formatVersion: 1,
+            formatVersion: includeReceipts ? 3 : 2,
             exportedAt: new Date().toISOString(),
             data: {
                 saved: savedItems.map(item => ({ ...item })),
@@ -10713,6 +22301,320 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
         };
+        if (expenses) payload.data.expenses = expenses;
+        if (includeReceipts) {
+            if (!expenses) {
+                payload.data.expenses = { schemaVersion: 1, months: {} };
+            }
+            const snapshot = backupSnapshotUtil();
+            const attachments = backupReceiptPlugin();
+            if (!snapshot || !attachments || !attachments.getAttachmentForBackup) {
+                throw Object.assign(new Error('Receipt backup is unavailable'), {
+                    code: 'RECEIPTS_UNAVAILABLE'
+                });
+            }
+            await snapshot.addReceipts(payload, (attachmentId) =>
+                attachments.getAttachmentForBackup({ attachmentId }));
+        }
+        return payload;
+    }
+
+    async function setupCloudBackupKey() {
+        if (backupBusy) return;
+        const crypto = backupCrypto();
+        if (!crypto || !crypto.createBackupKey) {
+            showAppToast(L('Encryption is not available on this device', 'इस डिवाइस पर एन्क्रिप्शन उपलब्ध नहीं है'));
+            return;
+        }
+        if (await readCloudBackupKey()) {
+            showAppToast(L('A cloud recovery password is already set', 'क्लाउड रिकवरी पासवर्ड पहले से सेट है'));
+            await refreshDriveBackupUi();
+            return;
+        }
+        const passwordEl = savedEl('drive-backup-password');
+        const confirmEl = savedEl('drive-backup-password-confirm');
+        const password = passwordEl ? passwordEl.value : '';
+        const confirm = confirmEl ? confirmEl.value : '';
+        if (password.length < crypto.MIN_PASSWORD_LENGTH) {
+            showAppToast(L(`Use at least ${crypto.MIN_PASSWORD_LENGTH} characters`,
+                `कम से कम ${crypto.MIN_PASSWORD_LENGTH} अक्षर इस्तेमाल करें`));
+            passwordEl?.focus();
+            return;
+        }
+        if (password !== confirm) {
+            showAppToast(L('Passwords do not match', 'पासवर्ड मेल नहीं खाते'));
+            confirmEl?.focus();
+            return;
+        }
+        setBackupBusy(true, 'cloud');
+        try {
+            const material = await crypto.createBackupKey(password);
+            await writeCloudBackupKey(material);
+            if (passwordEl) passwordEl.value = '';
+            if (confirmEl) confirmEl.value = '';
+            showAppToast(L('Cloud recovery password saved securely', 'क्लाउड रिकवरी पासवर्ड सुरक्षित रूप से सेव हुआ'));
+        } catch (error) {
+            showAppToast(error && error.code === 'SECURE_STORAGE_UNAVAILABLE'
+                ? L('Secure storage is unavailable on this device', 'इस डिवाइस पर सुरक्षित स्टोरेज उपलब्ध नहीं है')
+                : L('Could not set the cloud recovery password', 'क्लाउड रिकवरी पासवर्ड सेट नहीं हो सका'));
+        } finally {
+            setBackupBusy(false);
+            await refreshDriveBackupUi();
+        }
+    }
+
+    async function connectCloudBackup() {
+        const plugin = backupDrivePlugin();
+        if (!plugin || !plugin.connect) {
+            showAppToast(L('Google Drive backup is available only in the Android app',
+                'Google Drive बैकअप सिर्फ Android ऐप में उपलब्ध है'));
+            return;
+        }
+        setBackupBusy(true, 'cloud');
+        try {
+            const result = await plugin.connect();
+            if (!result || !result.connected) {
+                throw Object.assign(new Error('Authorization was not completed'), {
+                    code: 'AUTH_REQUIRED'
+                });
+            }
+            await refreshDriveBackupUi();
+            showAppToast(L('Google Drive connected', 'Google Drive कनेक्ट हो गया'));
+        } catch (error) {
+            showAppToast(error && error.code === 'USER_CANCELLED'
+                ? L('Google Drive connection cancelled', 'Google Drive कनेक्शन रद्द हुआ')
+                : L('Could not connect Google Drive. Check Google Play Services and OAuth setup.',
+                    'Google Drive कनेक्ट नहीं हुआ। Google Play Services और OAuth सेटअप जांचें।'));
+        } finally {
+            setBackupBusy(false);
+            await refreshDriveBackupUi();
+        }
+    }
+
+    async function disconnectCloudBackup() {
+        const plugin = backupDrivePlugin();
+        if (!plugin || !plugin.disconnect) return;
+        try {
+            await plugin.disconnect();
+            driveBackupStatus = null;
+            await refreshDriveBackupUi();
+            showAppToast(L('Google Drive disconnected. The cloud copy was kept.',
+                'Google Drive डिस्कनेक्ट हुआ। क्लाउड कॉपी सुरक्षित रखी गई।'));
+        } catch (error) {
+            showAppToast(L('Could not disconnect Google Drive', 'Google Drive डिस्कनेक्ट नहीं हो सका'));
+        }
+    }
+
+    async function buildAndStageCloudBackupSnapshot() {
+        if (vaultReadOnly || expensesLocked || appLocked) {
+            throw Object.assign(new Error('Saved data is locked'), { code: 'VAULT_LOCKED' });
+        }
+        await vaultLoad();
+        if (vaultReadOnly || expensesLocked || appLocked) {
+            throw Object.assign(new Error('Saved data is locked'), { code: 'VAULT_LOCKED' });
+        }
+        const crypto = backupCrypto();
+        const plugin = backupDrivePlugin();
+        const keyMaterial = await readCloudBackupKey();
+        if (!crypto || !plugin || !plugin.stageEncryptedSnapshot || !keyMaterial) {
+            throw Object.assign(new Error('Cloud backup is not configured'), {
+                code: 'BACKUP_NOT_CONFIGURED'
+            });
+        }
+        const revisionBeforeStage = cloudBackupMutationRevision;
+        if (expenseStore) {
+            await expenseStore.ensureReady();
+            expenseMonthCount = expenseStore.monthCount();
+        }
+        if (!backupHasData()) {
+            throw Object.assign(new Error('Nothing to back up'), { code: 'NO_BACKUP_DATA' });
+        }
+        const payload = await buildBackupPayload({ includeReceipts: true });
+        const envelope = await crypto.encryptBackupWithKey(payload, keyMaterial);
+        const sizeBytes = backupTextBytes(envelope);
+        if (sizeBytes > BACKUP_MAX_FILE_BYTES) {
+            throw Object.assign(new Error('Backup is too large'), { code: 'BACKUP_TOO_LARGE' });
+        }
+        const revision = await backupTextSha256(envelope);
+        const staged = await plugin.stageEncryptedSnapshot({
+            envelope,
+            revision,
+            sizeBytes
+        });
+        if (revisionBeforeStage !== cloudBackupMutationRevision) {
+            if (plugin.markContentDirty) {
+                try { await plugin.markContentDirty(); } catch (ignored) {}
+            }
+            scheduleCloudBackupSnapshot();
+        }
+        return staged;
+    }
+
+    function queueCloudBackupSnapshot() {
+        const task = cloudBackupSnapshotChain
+            .catch(() => {})
+            .then(() => buildAndStageCloudBackupSnapshot());
+        cloudBackupSnapshotChain = task.catch(() => {});
+        return task;
+    }
+
+    function stageCloudBackupSnapshot() {
+        return queueCloudBackupSnapshot();
+    }
+
+    async function saveCloudBackupSettings() {
+        const plugin = backupDrivePlugin();
+        if (!plugin || !plugin.setSettings) return;
+        const frequencyEl = savedEl('drive-backup-frequency');
+        const wifiEl = savedEl('drive-backup-wifi-only');
+        const frequency = frequencyEl ? frequencyEl.value : 'never';
+        const networkPolicy = wifiEl && wifiEl.checked ? 'unmetered' : 'connected';
+        setBackupBusy(true, 'cloud');
+        try {
+            if (frequency !== 'never') {
+                if (!driveBackupStatus || !driveBackupStatus.connected) {
+                    throw Object.assign(new Error('Connect Google Drive first'), {
+                        code: 'AUTH_REQUIRED'
+                    });
+                }
+                if (!await readCloudBackupKey()) {
+                    throw Object.assign(new Error('Set a recovery password first'), {
+                        code: 'BACKUP_NOT_CONFIGURED'
+                    });
+                }
+                await stageCloudBackupSnapshot();
+            }
+            await plugin.setSettings({ frequency, networkPolicy });
+            await refreshDriveBackupUi();
+            showAppToast(L('Cloud backup schedule saved', 'क्लाउड बैकअप शेड्यूल सेव हुआ'));
+        } catch (error) {
+            showAppToast(error && error.code === 'BACKUP_TOO_LARGE'
+                ? L('Backup is too large, including receipt photos', 'रसीद फोटो सहित बैकअप बहुत बड़ा है')
+                : error && error.code === 'BACKUP_NOT_CONFIGURED'
+                    ? L('Set a cloud recovery password first', 'पहले क्लाउड रिकवरी पासवर्ड सेट करें')
+                    : error && error.code === 'AUTH_REQUIRED'
+                        ? L('Connect Google Drive before scheduling', 'शेड्यूल से पहले Google Drive कनेक्ट करें')
+                        : L('Could not save cloud backup schedule', 'क्लाउड बैकअप शेड्यूल सेव नहीं हुआ'));
+        } finally {
+            setBackupBusy(false);
+        }
+    }
+
+    async function backupToCloudNow() {
+        const plugin = backupDrivePlugin();
+        if (!plugin || !plugin.backupNow) return;
+        if (backupBusy) return;
+        setBackupBusy(true, 'cloud');
+        try {
+            const previousStatus = await plugin.getStatus();
+            driveManualBackupBaseline = Number(previousStatus && previousStatus.lastSuccessAt) || 0;
+            driveManualBackupPending = true;
+            driveManualBackupLocalError = '';
+            driveBackupPreparing = true;
+            renderDriveBackupProgress(previousStatus);
+            await stageCloudBackupSnapshot();
+            await plugin.backupNow();
+            driveBackupPreparing = false;
+            await refreshDriveBackupUi();
+        } catch (error) {
+            driveBackupPreparing = false;
+            driveManualBackupPending = false;
+            driveManualBackupLocalError = L(
+                'This backup could not be prepared or queued. Check the message above and try again.',
+                'यह बैकअप तैयार या कतार में नहीं जा सका। ऊपर दिया संदेश जांचकर फिर कोशिश करें।'
+            );
+            renderDriveBackupProgress({
+                state: error && error.code === 'AUTH_REQUIRED' ? 'AUTH_REQUIRED' : 'FAILED',
+                lastErrorCode: error && error.code
+            });
+            showAppToast(error && error.code === 'BACKUP_TOO_LARGE'
+                ? L('Backup is too large, including receipt photos', 'रसीद फोटो सहित बैकअप बहुत बड़ा है')
+                : error && error.code === 'VAULT_LOCKED'
+                    ? L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें')
+                    : error && error.code === 'BACKUP_NOT_CONFIGURED'
+                        ? L('Set a cloud recovery password first', 'पहले क्लाउड रिकवरी पासवर्ड सेट करें')
+                        : error && error.code === 'NO_BACKUP_DATA'
+                            ? L('Nothing to back up yet', 'अभी बैकअप के लिए कुछ नहीं')
+                            : L('Could not prepare or queue cloud backup', 'क्लाउड बैकअप तैयार या कतार में नहीं जा सका'));
+        } finally {
+            setBackupBusy(false);
+        }
+    }
+
+    async function downloadLatestCloudBackup() {
+        const plugin = backupDrivePlugin();
+        if (!plugin || !plugin.listBackups || !plugin.downloadBackup) return;
+        setBackupBusy(true, 'cloud');
+        let tempName = '';
+        try {
+            const result = await plugin.listBackups();
+            const files = result && Array.isArray(result.backups) ? result.backups : [];
+            if (!files.length) {
+                showAppToast(L('No Google Drive backup was found', 'Google Drive पर बैकअप नहीं मिला'));
+                return;
+            }
+            files.sort((a, b) => String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || '')));
+            const latest = files[0];
+            const date = latest.modifiedTime
+                ? new Date(latest.modifiedTime).toLocaleString()
+                : L('unknown date', 'अज्ञात तारीख');
+            const confirmed = await showConfirmModal(
+                L(`Download encrypted backup from ${date}?`, `${date} का एन्क्रिप्टेड बैकअप डाउनलोड करें?`),
+                L('Download', 'डाउनलोड करें')
+            );
+            if (!confirmed) return;
+            const downloaded = await plugin.downloadBackup({ fileId: latest.id });
+            tempName = downloaded.name;
+            const cap = window.Capacitor;
+            const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
+            if (!fs || !fs.readFile) throw new Error('File access is unavailable');
+            const file = await fs.readFile({
+                path: `drive-backup/${downloaded.path}`,
+                directory: 'CACHE',
+                encoding: 'utf8'
+            });
+            const text = String(file && file.data || '');
+            if (backupTextBytes(text) > BACKUP_MAX_FILE_BYTES) {
+                throw Object.assign(new Error('Backup is too large'), { code: 'BACKUP_TOO_LARGE' });
+            }
+            backupCrypto().parseEnvelope(text);
+            backupRestoreText = text;
+            backupRestoreName = 'Google Drive encrypted backup';
+            updateBackupPage();
+            savedEl('restore-password')?.focus();
+            showAppToast(L('Cloud backup downloaded. Enter its recovery password.',
+                'क्लाउड बैकअप डाउनलोड हुआ। उसका रिकवरी पासवर्ड डालें।'));
+        } catch (error) {
+            showBackupError(error);
+        } finally {
+            if (tempName) {
+                try { await plugin.deleteDownloadedBackup({ name: tempName }); } catch (ignored) {}
+            }
+            setBackupBusy(false);
+        }
+    }
+
+    async function stageScheduledCloudBackupOnBackground() {
+        if (backupBusy || appLocked || vaultReadOnly || expensesLocked) return;
+        const plugin = backupDrivePlugin();
+        if (!plugin || !plugin.getStatus) return;
+        try {
+            const status = await plugin.getStatus();
+            if (!status || !status.connected || status.frequency === 'never') return;
+            if (!await readCloudBackupKey()) return;
+            await stageCloudBackupSnapshot();
+        } catch (error) {
+            // Keep the last complete encrypted snapshot; the next foreground
+            // or background pass can stage a fresh one.
+        }
+    }
+
+    function backupTextBytes(text) {
+        const value = String(text == null ? '' : text);
+        try {
+            if (typeof Blob === 'function') return new Blob([value]).size;
+        } catch (e) {}
+        return value.length;
     }
 
     function backupFileName() {
@@ -10745,7 +22647,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function createBackup() {
         if (backupBusy) return;
-        if (vaultReadOnly) {
+        if (vaultReadOnly || expensesLocked) {
             showAppToast(L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
             return;
         }
@@ -10753,6 +22655,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!crypto) {
             showAppToast(L('Encryption is not available on this device', 'इस डिवाइस पर एन्क्रिप्शन उपलब्ध नहीं है'));
             return;
+        }
+        if (expenseStore) {
+            try {
+                await expenseStore.ensureReady();
+                expenseMonthCount = expenseStore.monthCount();
+            } catch (e) {
+                showAppToast(e && e.code === 'VAULT_LOCKED'
+                    ? L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें')
+                    : L('Expense data could not be read — backup was not created',
+                        'खर्च डेटा पढ़ा नहीं जा सका — बैकअप नहीं बना'));
+                return;
+            }
         }
         if (!backupHasData()) {
             showAppToast(L('Nothing to back up yet', 'अभी बैकअप के लिए कुछ नहीं'));
@@ -10779,8 +22693,8 @@ document.addEventListener('DOMContentLoaded', () => {
         let written = false;
         let filename = '';
         try {
-            const fileText = await crypto.encryptBackup(buildBackupPayload(), password);
-            if (fileText.length > BACKUP_MAX_FILE_BYTES) {
+            const fileText = await crypto.encryptBackup(await buildBackupPayload(), password);
+            if (backupTextBytes(fileText) > BACKUP_MAX_FILE_BYTES) {
                 throw Object.assign(new Error('Backup is too large to save'), {
                     code: 'BACKUP_TOO_LARGE'
                 });
@@ -10818,21 +22732,24 @@ document.addEventListener('DOMContentLoaded', () => {
             showAppToast(L('Encrypted backup created', 'एन्क्रिप्टेड बैकअप बन गया'));
         } catch (e) {
             const msg = String((e && e.message) || '');
+            const code = e && e.code;
             if (!/abort|cancel/i.test(msg)) {
-                showAppToast(e && e.code === 'NO_CRYPTO'
+                showAppToast(code === 'NO_CRYPTO'
                     ? L('Encryption is not available on this device', 'इस डिवाइस पर एन्क्रिप्शन उपलब्ध नहीं है')
-                    : e && e.code === 'BACKUP_TOO_LARGE'
-                        ? L('Too much data for one backup file', 'एक बैकअप फाइल के लिए डेटा बहुत ज़्यादा है')
-                        : L('Could not create backup', 'बैकअप नहीं बन सका'));
+                    : code === 'BACKUP_TOO_LARGE'
+                        ? L('Backup is too large. Export CSV or delete old receipts first.',
+                            'बैकअप बहुत बड़ा है। पहले CSV एक्सपोर्ट करें या पुरानी रसीदें हटाएँ।')
+                        : code === 'VAULT_LOCKED'
+                            ? L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें')
+                            : isExpenseStoreError(code)
+                                ? L('Expense data could not be read — backup was not created',
+                                    'खर्च डेटा पढ़ा नहीं जा सका — बैकअप नहीं बना')
+                                : L('Could not create backup', 'बैकअप नहीं बन सका'));
             }
         } finally {
-            if (written && filename) {
-                const cap = window.Capacitor;
-                const fs = cap && cap.Plugins && cap.Plugins.Filesystem;
-                if (fs && fs.deleteFile) {
-                    try { await fs.deleteFile({ path: filename, directory: 'CACHE' }); } catch (e) {}
-                }
-            }
+            // Clear this run's file plus any older app exports. Running after
+            // share() keeps the current file alive until Android copies it.
+            await sweepExportCache();
             setBackupBusy(false);
         }
     }
@@ -11043,13 +22960,37 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function validateRestoreExpenses(raw, preserveAttachments) {
+        const core = expensesCore();
+        if (!core || typeof core.validateExpenseBackup !== 'function') {
+            if (raw == null) {
+                return { empty: true, count: 0, months: {}, truncated: false, warnings: [] };
+            }
+            throw Object.assign(
+                new Error('Expense data is not available in this app version'),
+                { code: 'EXPENSES_UNAVAILABLE' }
+            );
+        }
+        const validation = core.validateExpenseBackup(raw,
+            preserveAttachments ? { preserveAttachments: true } : undefined);
+        if (!validation.ok) {
+            const versionError = (validation.errors || []).some(
+                item => item && item.code === 'BACKUP_VERSION'
+            );
+            throw Object.assign(new Error('Expense backup is not valid'), {
+                code: versionError ? 'BACKUP_VERSION' : 'EXPENSES_INVALID'
+            });
+        }
+        return validation;
+    }
+
     async function restoreBackup() {
         if (backupBusy) return;
         if (!backupRestoreText) {
             showAppToast(L('Choose a backup file first', 'पहले बैकअप फाइल चुनें'));
             return;
         }
-        if (vaultReadOnly) {
+        if (vaultReadOnly || expensesLocked) {
             showAppToast(L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें'));
             return;
         }
@@ -11086,11 +23027,68 @@ document.addEventListener('DOMContentLoaded', () => {
         let beforeHistory = null;
         let beforeResults = null;
         let beforeLedger = null;
+        let beforeExpenses = null;
+        let expenseTouched = false;
+        let receiptAttachmentIds = [];
+        let receiptCommitComplete = false;
+        let preserveReceiptAttachments = false;
+        let restoreMutationStarted = false;
         try {
             if (!payload || payload.app !== 'interest-calculator' ||
                 !payload.data || typeof payload.data !== 'object') {
                 throw Object.assign(new Error('Backup content is invalid'), { code: 'INVALID_PAYLOAD' });
             }
+            const formatVersion = payload.formatVersion == null ? 1 : Number(payload.formatVersion);
+            if (!Number.isFinite(formatVersion) || formatVersion < 1) {
+                throw Object.assign(new Error('Backup content is invalid'), { code: 'INVALID_PAYLOAD' });
+            }
+            if (formatVersion > 3) {
+                throw Object.assign(new Error('This backup needs a newer app version'), {
+                    code: 'UNSUPPORTED_VERSION'
+                });
+            }
+
+            preserveReceiptAttachments = Array.isArray(payload.data.receipts);
+            if (formatVersion >= 3 && !preserveReceiptAttachments) {
+                throw Object.assign(new Error('Backup receipts are missing'), {
+                    code: 'RECEIPTS_INVALID'
+                });
+            }
+            if (preserveReceiptAttachments) {
+                const snapshot = backupSnapshotUtil();
+                if (!snapshot) {
+                    throw Object.assign(new Error('Receipt validation is unavailable'), {
+                        code: 'RECEIPTS_UNAVAILABLE'
+                    });
+                }
+                await snapshot.validateReceipts(payload);
+            }
+
+            const expenseValidation = validateRestoreExpenses(
+                payload.data.expenses,
+                preserveReceiptAttachments
+            );
+            const expenseCount = expenseValidation.empty ? 0 : expenseValidation.count;
+            const expenseNotes = [];
+            const expenseNotesHi = [];
+            if (expenseValidation.truncated) {
+                expenseNotes.push(`Only the first ${BACKUP_MAX_EXPENSES} expenses can be restored.`);
+                expenseNotesHi.push(`केवल पहले ${BACKUP_MAX_EXPENSES} खर्च रिस्टोर हो सकते हैं।`);
+            }
+            if (expenseValidation.skipped) {
+                expenseNotes.push(`${expenseValidation.skipped} invalid expense ` +
+                    `${expenseValidation.skipped === 1 ? 'record was' : 'records were'} skipped.`);
+                expenseNotesHi.push(`${expenseValidation.skipped} अमान्य खर्च रिकॉर्ड छोड़े गए।`);
+            }
+            const expensePayload = payload.data.expenses != null && !expenseValidation.empty ? {
+                schemaVersion: 1,
+                months: expenseValidation.months,
+                catalog: expenseValidation.catalog,
+                settings: expenseValidation.settings,
+                budgets: expenseValidation.budgets,
+                recurring: expenseValidation.recurring,
+                people: expenseValidation.people
+            } : null;
 
             const rawSaved = Array.isArray(payload.data.saved)
                 ? payload.data.saved.slice(0, BACKUP_MAX_SAVED)
@@ -11104,9 +23102,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const ledgerCount = importedLedger.length;
             const historyCount = importedHistory.length;
 
-            if (!imported.length && !importedLedger.length && !importedHistory.length) {
-                showAppToast(L('This backup has no saved calculations, bills or history',
-                    'इस बैकअप में कोई सेव कैलकुलेशन, बिल या हिस्ट्री नहीं है'));
+            const receiptCount = preserveReceiptAttachments ? payload.data.receipts.length : 0;
+            if (!imported.length && !importedLedger.length && !importedHistory.length &&
+                !expensePayload && !receiptCount) {
+                showAppToast(L('This backup has no saved calculations, bills, expenses or history',
+                    'इस बैकअप में कोई सेव कैलकुलेशन, बिल, खर्च या हिस्ट्री नहीं है'));
                 setBackupBusy(false);
                 return;
             }
@@ -11129,11 +23129,22 @@ document.addEventListener('DOMContentLoaded', () => {
                 parts.push(`${historyCount} history entr${historyCount === 1 ? 'y' : 'ies'}`);
                 partsHi.push(`${historyCount} हिस्ट्री एंट्री`);
             }
-            const message = mode === 'replace'
+            if (expenseCount) {
+                parts.push(`${expenseCount} expense${expenseCount === 1 ? '' : 's'}`);
+                partsHi.push(`${expenseCount} खर्च`);
+            }
+            if (receiptCount) {
+                parts.push(`${receiptCount} receipt photo${receiptCount === 1 ? '' : 's'}`);
+                partsHi.push(`${receiptCount} रसीद फोटो`);
+            }
+            const baseMessage = mode === 'replace'
                 ? L(`Replace all data on this phone with ${parts.join(', ')}? This cannot be undone.`,
                     `इस फोन का सारा डेटा ${partsHi.join(', ')} से बदलें? इसे वापस नहीं लाया जा सकता।`)
                 : L(`Add ${parts.join(', ')} to this phone? Existing items are kept.`,
                     `इस फोन पर ${partsHi.join(', ')} जोड़ें? मौजूदा आइटम बने रहेंगे।`);
+            const message = expenseNotes.length
+                ? baseMessage + ' ' + L(expenseNotes.join(' '), expenseNotesHi.join(' '))
+                : baseMessage;
             const confirmed = await showConfirmModal(message, mode === 'replace'
                 ? L('Replace', 'रीप्लेस करें')
                 : L('Merge', 'जोड़ें'));
@@ -11146,6 +23157,37 @@ document.addEventListener('DOMContentLoaded', () => {
             beforeHistory = appState.history.slice();
             beforeResults = vaultResults ? JSON.parse(JSON.stringify(vaultResults)) : null;
             beforeLedger = ledgerBills.slice();
+            if (expensePayload) {
+                if (!expenseStore) {
+                    throw Object.assign(
+                        new Error('Expense data is not available in this app version'),
+                        { code: 'EXPENSES_UNAVAILABLE' }
+                    );
+                }
+                beforeExpenses = await expenseStore.exportBackup({ includeAttachments: true });
+            }
+
+            if (preserveReceiptAttachments && expensePayload) {
+                const snapshot = backupSnapshotUtil();
+                const attachmentPlugin = backupReceiptPlugin();
+                if (!attachmentPlugin || !attachmentPlugin.saveAttachmentFromBackup ||
+                    !attachmentPlugin.deleteAttachment) {
+                    throw Object.assign(new Error('Receipt restore is unavailable'), {
+                        code: 'RECEIPTS_UNAVAILABLE'
+                    });
+                }
+                const remapped = await snapshot.remapReceipts(
+                    expensePayload,
+                    payload.data.receipts,
+                    (receipt) => attachmentPlugin.saveAttachmentFromBackup({
+                        bytes: receipt.bytes,
+                        sizeBytes: receipt.sizeBytes,
+                        sha256: receipt.sha256
+                    }),
+                    (attachmentId) => attachmentPlugin.deleteAttachment({ attachmentId })
+                );
+                receiptAttachmentIds = remapped.attachmentIds;
+            }
 
             let nextSaved;
             let nextHistory;
@@ -11163,6 +23205,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 nextLedger = backupMergeLedger(beforeLedger, importedLedger);
             }
 
+            restoreMutationStarted = true;
+            cloudBackupMutationSuppressed = true;
             savedItems = nextSaved;
             appState.history = nextHistory;
             vaultResults = nextResults;
@@ -11175,6 +23219,20 @@ document.addEventListener('DOMContentLoaded', () => {
             ]);
             if (writes.some(ok => !ok)) {
                 throw new Error(L('Restored data could not be saved', 'रिस्टोर डेटा सेव नहीं हो सका'));
+            }
+
+            if (expensePayload) {
+                expenseTouched = true;
+                if (mode === 'replace') {
+                    await expenseStore.replaceAll(expensePayload, {
+                        preserveAttachments: preserveReceiptAttachments
+                    });
+                } else {
+                    await expenseStore.mergeAll(expensePayload, {
+                        preserveAttachments: preserveReceiptAttachments
+                    });
+                }
+                await refreshExpenseCounts();
             }
 
             try { applyBackupSettings(payload.data.settings); } catch (e) {}
@@ -11210,11 +23268,47 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             updateBackupPage();
+            await expensesAfterExternalChange();
+            const snapshot = backupSnapshotUtil();
+            const attachmentPlugin = backupReceiptPlugin();
+            let retainedReceiptIds = new Set();
+            if (expensePayload && snapshot) {
+                const persistedExpenses = await expenseStore.exportBackup({
+                    includeAttachments: true
+                });
+                retainedReceiptIds = new Set(snapshot.referencedIds(persistedExpenses));
+            }
+            receiptCommitComplete = true;
+            if (beforeExpenses && snapshot && attachmentPlugin &&
+                attachmentPlugin.deleteAttachment) {
+                for (const oldId of snapshot.referencedIds(beforeExpenses)) {
+                    if (!retainedReceiptIds.has(oldId)) {
+                        try { await attachmentPlugin.deleteAttachment({ attachmentId: oldId }); } catch (ignored) {}
+                    }
+                }
+            }
+            if (receiptAttachmentIds.length && attachmentPlugin &&
+                attachmentPlugin.deleteAttachment) {
+                for (const newId of receiptAttachmentIds) {
+                    if (!retainedReceiptIds.has(newId)) {
+                        try { await attachmentPlugin.deleteAttachment({ attachmentId: newId }); } catch (ignored) {}
+                    }
+                }
+            }
             const restoredTotal = nextSaved.length + nextLedger.length;
+            const baseEn = `Restored ${restoredTotal} item${restoredTotal === 1 ? '' : 's'}${nextLedger.length ? ` (${nextLedger.length} khata)` : ''}`;
+            const baseHi = `${restoredTotal} आइटम रिस्टोर हुए${nextLedger.length ? ` (${nextLedger.length} खाता)` : ''}`;
             showAppToast(L(
-                `Restored ${restoredTotal} item${restoredTotal === 1 ? '' : 's'}${nextLedger.length ? ` (${nextLedger.length} khata)` : ''}`,
-                `${restoredTotal} आइटम रिस्टोर हुए${nextLedger.length ? ` (${nextLedger.length} खाता)` : ''}`));
+                baseEn + (expenseCount ? ` · ${expenseCount} expense${expenseCount === 1 ? '' : 's'}` : ''),
+                baseHi + (expenseCount ? ` · ${expenseCount} खर्च` : '')));
+            cloudBackupMutationSuppressed = false;
+            noteCloudBackupContentChanged();
         } catch (e) {
+            if (beforeExpenses && expenseTouched && expenseStore) {
+                try {
+                    await expenseStore.replaceAll(beforeExpenses, { preserveAttachments: true });
+                } catch (ignored) {}
+            }
             if (beforeSaved) {
                 savedItems = beforeSaved;
                 appState.history = beforeHistory;
@@ -11233,7 +23327,45 @@ document.addEventListener('DOMContentLoaded', () => {
                 renderHistory();
                 if (vaultResults) restoreResultsFromStorage(vaultResults);
             }
-            showAppToast((e && e.message) || L('Could not restore backup', 'बैकअप रिस्टोर नहीं हो सका'));
+            if (expenseTouched) await expensesAfterExternalChange();
+            if (!receiptCommitComplete && receiptAttachmentIds.length) {
+                const attachmentPlugin = backupReceiptPlugin();
+                if (attachmentPlugin && attachmentPlugin.deleteAttachment) {
+                    for (const attachmentId of receiptAttachmentIds) {
+                        try { await attachmentPlugin.deleteAttachment({ attachmentId }); } catch (ignored) {}
+                    }
+                }
+            }
+            if (restoreMutationStarted) {
+                cloudBackupMutationSuppressed = false;
+                noteCloudBackupContentChanged();
+            }
+            const code = e && e.code;
+            showAppToast(
+                code === 'UNSUPPORTED_VERSION' || code === 'BACKUP_VERSION'
+                    ? L('This backup needs a newer app version', 'यह बैकअप नए ऐप वर्जन के लिए है')
+                    : code === 'VAULT_LOCKED'
+                        ? L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें')
+                        : code === 'EXPENSES_UNAVAILABLE'
+                            ? L('Expense data is not available in this app version',
+                                'इस ऐप वर्जन में खर्च डेटा उपलब्ध नहीं है')
+                            : code === 'EXPENSES_INVALID' || code === 'BACKUP_INVALID' || code === 'BACKUP_MONTHS'
+                                ? L('Expense data in this backup is not valid',
+                                    'इस बैकअप में खर्च डेटा सही नहीं है')
+                                : code === 'BACKUP_TOO_LARGE'
+                                    ? preserveReceiptAttachments
+                                        ? L('Receipt photos make this backup too large to restore.',
+                                            'रसीद फोटो के कारण यह बैकअप रिस्टोर सीमा से बड़ा है।')
+                                        : L('Expenses on this phone are above the backup limit. Export CSV or remove old records first.',
+                                            'इस फोन में बैकअप सीमा से ज़्यादा खर्च हैं। पहले CSV एक्सपोर्ट करें या पुराने रिकॉर्ड हटाएँ।')
+                                    : code === 'LIMIT_REACHED'
+                                        ? L('Merging would cross the expense limit. Use replace or export CSV first.',
+                                            'मर्ज करने पर खर्च सीमा पार हो जाएगी। पहले CSV एक्सपोर्ट करें या रिप्लेस चुनें।')
+                                        : isExpenseStoreError(code)
+                                            ? L('Expense data could not be restored — nothing was changed',
+                                                'खर्च डेटा रिस्टोर नहीं हो सका — कुछ नहीं बदला')
+                                            : (e && e.message) || L('Could not restore backup', 'बैकअप रिस्टोर नहीं हो सका')
+            );
         } finally {
             setBackupBusy(false);
         }
@@ -11250,10 +23382,26 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function initBackupFeature() {
+
         savedEl('open-backup-page')?.addEventListener('click', () => {
             playClickSound();
             updateBackupPage();
             openSavedPage('backup-page');
+            refreshDriveBackupUi();
+        });
+        savedEl('open-logs-page')?.addEventListener('click', () => {
+            playClickSound();
+            updateLogsPage();
+            openSavedPage('logs-page');
+        });
+        savedEl('logs-export-btn')?.addEventListener('click', () => {
+            if (window.AppLogger) window.AppLogger.exportTxt();
+        });
+        savedEl('logs-clear-btn')?.addEventListener('click', () => {
+            if (window.AppLogger) {
+                window.AppLogger.clear();
+                updateLogsPage();
+            }
         });
         savedEl('backup-create-btn')?.addEventListener('click', createBackup);
         savedEl('backup-pick-btn')?.addEventListener('click', () => {
@@ -11268,8 +23416,26 @@ document.addEventListener('DOMContentLoaded', () => {
         savedEl('backup-password-confirm')?.addEventListener('input', updateBackupPage);
         savedEl('restore-password')?.addEventListener('input', updateBackupPage);
         savedEl('backup-restore-btn')?.addEventListener('click', restoreBackup);
+        savedEl('drive-backup-connect-btn')?.addEventListener('click', connectCloudBackup);
+        savedEl('drive-backup-disconnect-btn')?.addEventListener('click', disconnectCloudBackup);
+        savedEl('drive-backup-key-btn')?.addEventListener('click', setupCloudBackupKey);
+        savedEl('drive-backup-save-settings-btn')?.addEventListener('click', saveCloudBackupSettings);
+        savedEl('drive-backup-now-btn')?.addEventListener('click', backupToCloudNow);
+        savedEl('drive-backup-restore-btn')?.addEventListener('click', downloadLatestCloudBackup);
+        savedEl('drive-backup-frequency')?.addEventListener('change', () => {
+            if (savedEl('drive-backup-frequency')?.value === 'never') {
+                savedEl('drive-backup-wifi-only').checked = false;
+            }
+        });
         document.querySelectorAll('input[name="restore-mode"]').forEach((radio) => {
             radio.addEventListener('change', updateBackupPage);
+        });
+        refreshDriveBackupUi();
+        document.addEventListener('visibilitychange', () => {
+            const page = savedEl('backup-page');
+            if (!document.hidden && page && !page.classList.contains('hidden')) {
+                refreshDriveBackupUi();
+            }
         });
 
         document.addEventListener('click', (e) => {
@@ -11277,6 +23443,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 e.preventDefault();
                 updateBackupPage();
                 openSavedPage('backup-page');
+                refreshDriveBackupUi();
                 return;
             }
             if (e.target.closest('[data-backup-snooze]')) {
@@ -11294,9 +23461,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     initSecurityFeatures();
     initSavedFeature();
+    initExpensesFeature();
     initLedgerFeature();
     initInvoiceFeature();
     initUiLanguageFeature();
+    initAppUpdater();
     initBackupFeature();
     applyUiLanguage();
     cleanupLegacyMirrors();

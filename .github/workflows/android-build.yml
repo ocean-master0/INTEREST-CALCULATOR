@@ -43,23 +43,62 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
 
+      - name: Configure release signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release-key.jks
+          if [[ ! -s android/release-key.jks ]]; then
+            echo "::error::The configured Android keystore secret could not be decoded."
+            exit 1
+          fi
+
       - name: Build release APK (R8-minified, non-debuggable)
-        run: cd android && ./gradlew assembleRelease --no-daemon
+        env:
+          ANDROID_KEYSTORE_FILE: release-key.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: cd android && ./gradlew assembleRelease -PappVersionCode=${{ github.run_number }} -PappVersionName=1.0.${{ github.run_number }} --no-daemon
+
+      - name: Prepare release APK and update manifest
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk interest-calculator.apk
+          node scripts/create-update-manifest.js \
+            android/app/build/outputs/apk/release/output-metadata.json \
+            interest-calculator.apk \
+            update-manifest.json
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6
         with:
           name: app-release
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: |
+            interest-calculator.apk
+            update-manifest.json
 
       - name: Publish APK to Releases
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.event_name == 'workflow_dispatch' && 'manual' || github.sha }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk interest-calculator.apk
           # Rolling release: replace the previous build under the same tag
           gh release delete apk-latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create apk-latest interest-calculator.apk \
+          gh release create apk-latest interest-calculator.apk update-manifest.json \
             --title "Interest Calculator APK ($VERSION)" \
-            --notes "Release APK auto-built from the apk branch. Install: download interest-calculator.apk and open it on your Android phone (allow 'Install unknown apps' if asked). Fully offline - works without internet."
+            --notes "Signed APK auto-built from the apk branch. The app can check this release in Settings. Install: download interest-calculator.apk and open it on your Android phone (allow 'Install unknown apps' if asked). Fully offline - works without internet."
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f android/release-key.jks

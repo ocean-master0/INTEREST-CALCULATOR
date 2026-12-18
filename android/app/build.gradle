@@ -1,5 +1,44 @@
 apply plugin: 'com.android.application'
 
+def releaseSigningPropertiesFile = rootProject.file('key.properties')
+def releaseSigningProperties = new Properties()
+if (releaseSigningPropertiesFile.isFile()) {
+    releaseSigningPropertiesFile.withInputStream { stream ->
+        releaseSigningProperties.load(stream)
+    }
+}
+
+def releaseSigningKeys = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword']
+def releaseSigningValues = [
+        storeFile: releaseSigningProperties.getProperty('storeFile')?.trim() ?:
+                System.getenv('ANDROID_KEYSTORE_FILE')?.trim(),
+        storePassword: releaseSigningProperties.getProperty('storePassword')?.trim() ?:
+                System.getenv('ANDROID_KEYSTORE_PASSWORD'),
+        keyAlias: releaseSigningProperties.getProperty('keyAlias')?.trim() ?:
+                System.getenv('ANDROID_KEY_ALIAS'),
+        keyPassword: releaseSigningProperties.getProperty('keyPassword')?.trim() ?:
+                System.getenv('ANDROID_KEY_PASSWORD')
+]
+def missingReleaseSigningKeys = releaseSigningKeys.findAll {
+    !releaseSigningValues[it]?.trim()
+}
+def releaseKeystorePath = releaseSigningValues.storeFile
+def releaseKeystoreFile = releaseKeystorePath ? rootProject.file(releaseKeystorePath) : null
+def anyReleaseSigningValue = releaseSigningKeys.any { releaseSigningValues[it]?.trim() }
+def releaseSigningConfigured = missingReleaseSigningKeys.isEmpty() &&
+        releaseKeystoreFile != null &&
+        releaseKeystoreFile.isFile()
+
+if ((releaseSigningPropertiesFile.isFile() || anyReleaseSigningValue) && !releaseSigningConfigured) {
+    def problem = missingReleaseSigningKeys.isEmpty()
+            ? 'The configured release keystore file does not exist.'
+            : "Missing required entries: ${missingReleaseSigningKeys.join(', ')}."
+    throw new GradleException("Invalid android/key.properties. ${problem}")
+}
+
+def releaseVersionCode = (findProperty('appVersionCode') ?: '1').toString().toInteger()
+def releaseVersionName = (findProperty('appVersionName') ?: '1.0').toString()
+
 android {
     namespace "com.oceanmaster0.interestcalculator"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +46,8 @@ android {
         applicationId "com.oceanmaster0.interestcalculator"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode releaseVersionCode
+        versionName releaseVersionName
         resConfigs "en"      // drop unused library translations (smaller APK)
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -17,15 +56,52 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            release {
+                storeFile releaseKeystoreFile
+                storePassword releaseSigningValues.storePassword
+                keyAlias releaseSigningValues.keyAlias
+                keyPassword releaseSigningValues.keyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
-            // Not debuggable + R8-optimised. Signed with the debug key so the APK is installable
-            // without a keystore (use your own keystore for Play Store).
-            signingConfig signingConfigs.debug
+            // Public release builds must use the private key in android/key.properties.
+            if (releaseSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+tasks.withType(JavaCompile) {
+    // PaymentParserTest contains Devanagari-digit fixtures; keep source
+    // encoding stable on Windows so they are not mangled.
+    options.encoding = 'UTF-8'
+}
+
+def verifyReleaseSigning = tasks.register('verifyReleaseSigning') {
+    doLast {
+        if (!releaseSigningConfigured) {
+            throw new GradleException(
+                    'Release signing is not configured. Create android/key.properties from android/key.properties.example.'
+            )
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'assembleRelease' || task.name == 'bundleRelease') {
+        task.dependsOn verifyReleaseSigning
     }
 }
 
@@ -41,6 +117,17 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    // Bundled Latin OCR. Works fully offline; no Play Services model download.
+    implementation "com.google.mlkit:text-recognition:16.0.1"
+    // Bundled Devanagari OCR. Also recognises Latin text. Used only when
+    // the Latin pass is blank, short, garbled, or contains Devanagari.
+    implementation "com.google.mlkit:text-recognition-devanagari:16.0.1"
+    // EXIF orientation for gallery/share images.
+    implementation "androidx.exifinterface:exifinterface:1.3.7"
+    // Modern Google user-data authorization for the Drive app-data folder.
+    implementation "com.google.android.gms:play-services-auth:21.3.0"
+    // Durable best-effort encrypted snapshot uploads.
+    implementation "androidx.work:work-runtime:2.10.0"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

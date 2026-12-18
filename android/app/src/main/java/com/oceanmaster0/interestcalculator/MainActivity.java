@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.UUID;
 
 public class MainActivity extends BridgeActivity {
 
@@ -33,6 +34,12 @@ public class MainActivity extends BridgeActivity {
     // was paused while the display was off.
     private boolean screenOffPending = false;
     private boolean screenReceiverRegistered = false;
+
+    // Phase 1B share intake. The intent (and its temporary URI grant) is
+    // kept in memory only; if the process dies Android redelivers the
+    // original share intent on the next launch.
+    private volatile Intent pendingShareIntent;
+    private volatile String pendingShareId;
     private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -48,7 +55,13 @@ public class MainActivity extends BridgeActivity {
         try {
             registerPlugin(PrivacyScreenPlugin.class);
             registerPlugin(ClipboardPlugin.class);
+            registerPlugin(ExpenseOcrPlugin.class);
+            registerPlugin(DriveBackupPlugin.class);
+            registerPlugin(AppUpdatePlugin.class);
             super.onCreate(savedInstanceState);
+            // A share can launch the app from a cold start. Capture it after
+            // the bridge exists so the pending queue is ready for JS.
+            captureShareIntent(getIntent());
             registerScreenOffReceiver();
             // Default on; the web layer turns it off if the user disabled it.
             setPrivacyScreen(true);
@@ -57,6 +70,73 @@ public class MainActivity extends BridgeActivity {
             // trace so it can be shared/screenshotted from an affected phone.
             reportStartupFailure(t);
         }
+    }
+
+    /*
+     * Store only image share intents. Launcher/MAIN intents and text shares
+     * are ignored so a normal app open never creates a phantom scan.
+     */
+    private void captureShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) &&
+            !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            return;
+        }
+        pendingShareIntent = intent;
+        pendingShareId = UUID.randomUUID().toString();
+    }
+
+    public boolean hasPendingShareIntent() {
+        return pendingShareIntent != null;
+    }
+
+    /*
+     * Peek exists so ExpenseOcrPlugin can copy/normalize first and clear the
+     * intent only after a successful copy (a failed read can be retried).
+     */
+    public Intent peekPendingShareIntent() {
+        return pendingShareIntent;
+    }
+
+    public String peekPendingShareId() {
+        return pendingShareId;
+    }
+
+    /*
+     * The web layer acknowledges only the share it actually turned into a
+     * draft. If another screenshot arrived in the meantime, its id differs
+     * and the newer queue entry is kept.
+     */
+    public boolean consumePendingShareIntent(String shareId) {
+        if (shareId == null || pendingShareId == null ||
+            !shareId.equals(pendingShareId)) {
+            return false;
+        }
+        pendingShareIntent = null;
+        pendingShareId = null;
+        // Do not let an activity recreation replay a share that JS already
+        // turned into a draft.
+        setIntent(new Intent());
+        return true;
+    }
+
+    public void clearPendingShareIntent() {
+        pendingShareIntent = null;
+        pendingShareId = null;
+        setIntent(new Intent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        // Keep getIntent() consistent, capture before BridgeActivity fans the
+        // intent out to plugins (a plugin may notify JS immediately), then
+        // let the bridge deliver handleOnNewIntent.
+        if (intent != null) {
+            setIntent(intent);
+        }
+        captureShareIntent(intent);
+        super.onNewIntent(intent);
     }
 
     /*

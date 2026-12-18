@@ -95,7 +95,7 @@
             <button id="open-history" class="icon-btn history-toggle" aria-label="Open history">
                 <i class="bi bi-clock-history"></i>
             </button>
-            <h1>Calculator</h1>
+            <h1 class="app-title">Calculator</h1>
             <div style="display:flex;gap:6px;align-items:center;">
                 <button id="settings-toggle" class="icon-btn" aria-label="Settings">
                     <i class="bi bi-gear-fill"></i>
@@ -117,6 +117,11 @@
                         <span class="settings-link-text"><b>Saved Calculations</b><small>View, edit, share &amp; delete</small></span>
                         <span class="settings-link-count" id="saved-count-badge">0</span>
                     </button>
+                    <button type="button" class="settings-link settings-link-expenses" id="open-expenses-page">
+                        <span class="settings-link-icon"><i class="bi bi-wallet2"></i></span>
+                        <span class="settings-link-text"><b id="expenses-link-title">Expenses</b><small id="expenses-link-sub">Track spending, scan receipts</small></span>
+                        <span class="settings-link-count hidden" id="expenses-count-badge" data-expenses-count>0</span>
+                    </button>
                     <button type="button" class="settings-link settings-link-khata" id="open-khata-page">
                         <span class="settings-link-icon"><i class="bi bi-journal-text"></i></span>
                         <span class="settings-link-text"><b>Khata / Ledger</b><small>Udhaar, payments &amp; reminders</small></span>
@@ -135,6 +140,20 @@
                     <button type="button" class="settings-link" id="open-backup-page">
                         <span class="settings-link-icon"><i class="bi bi-cloud-arrow-up-fill"></i></span>
                         <span class="settings-link-text"><b>Backup &amp; Restore</b><small id="backup-settings-status">Never backed up</small></span>
+                        <span class="settings-link-count"><i class="bi bi-chevron-right"></i></span>
+                    </button>
+                    <button type="button" class="settings-link" id="open-logs-page">
+                        <span class="settings-link-icon"><i class="bi bi-bug-fill"></i></span>
+                        <span class="settings-link-text"><b>Debug Logs</b><small id="logs-count-label">App errors &amp; events</small></span>
+                        <span class="settings-link-count" id="logs-count-badge">0</span>
+                    </button>
+                    <button type="button" class="settings-link hidden" id="check-app-update"
+                            aria-label="Check for app updates" aria-live="polite">
+                        <span class="settings-link-icon"><i class="bi bi-arrow-down-circle"></i></span>
+                        <span class="settings-link-text">
+                            <b id="app-update-title">Check for updates</b>
+                            <small id="app-update-status">Get the latest version</small>
+                        </span>
                         <span class="settings-link-count"><i class="bi bi-chevron-right"></i></span>
                     </button>
                     <button type="button" class="settings-link settings-link-danger" id="open-erase-data">
@@ -1293,6 +1312,68 @@
     </section>
 
     <!-- ============================================================
+         Expenses (khata-style tracker: home, transactions, reports)
+         ============================================================ -->
+    <section id="expenses-page" class="saved-page expenses-page hidden" aria-label="Expenses">
+        <div class="saved-phead expenses-phead">
+            <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+            <h2 id="expenses-title">Expenses</h2>
+            <div class="expenses-phead-actions">
+                <button type="button" class="icon-btn expenses-privacy" id="expenses-privacy-toggle"
+                        aria-label="Hide amounts" aria-pressed="false">
+                    <i class="bi bi-eye-slash" id="expenses-privacy-icon"></i>
+                </button>
+                <button type="button" class="icon-btn expenses-settings-btn" id="expenses-settings-toggle"
+                        aria-label="Expense settings">
+                    <i class="bi bi-sliders"></i>
+                </button>
+                <button type="button" class="icon-btn expenses-add" id="expenses-add"
+                        aria-label="Add transaction" disabled>
+                    <i class="bi bi-plus-lg"></i>
+                </button>
+            </div>
+        </div>
+
+        <div class="expenses-subnav" role="tablist" aria-label="Expense views">
+            <button type="button" class="expenses-tab active" role="tab" id="expenses-tab-home"
+                    aria-selected="true" aria-controls="expenses-view" data-expenses-view="home">Home</button>
+            <button type="button" class="expenses-tab" role="tab" id="expenses-tab-transactions"
+                    aria-selected="false" aria-controls="expenses-view" data-expenses-view="transactions">Transactions</button>
+            <button type="button" class="expenses-tab" role="tab" id="expenses-tab-budgets"
+                    aria-selected="false" aria-controls="expenses-view" data-expenses-view="budgets">Budgets</button>
+            <button type="button" class="expenses-tab" role="tab" id="expenses-tab-recurring"
+                    aria-selected="false" aria-controls="expenses-view" data-expenses-view="recurring">Recurring</button>
+            <button type="button" class="expenses-tab" role="tab" id="expenses-tab-people"
+                    aria-selected="false" aria-controls="expenses-view" data-expenses-view="people">People</button>
+            <button type="button" class="expenses-tab" role="tab" id="expenses-tab-reports"
+                    aria-selected="false" aria-controls="expenses-view" data-expenses-view="reports">Reports</button>
+        </div>
+
+        <div class="expenses-body" id="expenses-view" role="tabpanel" aria-labelledby="expenses-tab-home">
+            <div class="expenses-skeleton" id="expenses-skeleton" aria-hidden="true">
+                <div class="expenses-skel-grid">
+                    <div class="expenses-skel-card"></div>
+                    <div class="expenses-skel-card"></div>
+                    <div class="expenses-skel-card"></div>
+                    <div class="expenses-skel-card"></div>
+                </div>
+                <div class="expenses-skel-row"></div>
+                <div class="expenses-skel-row"></div>
+                <div class="expenses-skel-row"></div>
+            </div>
+            <div class="expenses-shell hidden" id="expenses-shell" aria-live="polite"></div>
+        </div>
+
+        <div class="expenses-fab-wrap hidden" id="expenses-fab-wrap">
+            <button type="button" class="expenses-fab" id="expenses-scan" aria-label="Scan receipt">
+                <i class="bi bi-camera"></i><span>Scan</span>
+            </button>
+        </div>
+    </section>
+
+    <!-- ============================================================
          Khata / Ledger (udhaar, partial payments, WhatsApp statement)
          ============================================================ -->
     <section id="khata-page" class="saved-page khata-page hidden" aria-label="Khata / Ledger">
@@ -1362,6 +1443,34 @@
         </div>
     </section>
 
+    <section id="logs-page" class="saved-page hidden" aria-label="Debug Logs">
+        <div class="saved-phead">
+            <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+            <h2>Debug Logs</h2>
+            <span class="saved-phead-sp"></span>
+        </div>
+        <div class="saved-plist">
+            <p class="export-note">
+                <i class="bi bi-bug-fill"></i>
+                App errors, warnings, and events. Stored locally (max 500 entries).
+            </p>
+            <div style="display:flex;gap:8px;margin:12px 0;">
+                <button type="button" class="saved-btn soft" id="logs-export-btn" style="flex:1;">
+                    <i class="bi bi-download"></i> Export TXT
+                </button>
+                <button type="button" class="saved-btn danger" id="logs-clear-btn" style="flex:1;">
+                    <i class="bi bi-trash3"></i> Clear
+                </button>
+            </div>
+            <div id="logs-count-info" style="font-size:12px;color:var(--muted);margin:8px 0;">0 entries</div>
+            <div id="logs-list" style="max-height:60vh;overflow-y:auto;font-family:var(--mono);font-size:11px;line-height:1.4;padding:8px;background:rgba(0,0,0,0.03);border-radius:8px;border:1px solid var(--line);">
+                <div style="color:var(--muted);text-align:center;padding:20px;">No logs yet</div>
+            </div>
+        </div>
+    </section>
+
     <section id="backup-page" class="saved-page hidden" aria-label="Backup and Restore">
         <div class="saved-phead">
             <button type="button" class="icon-btn" data-saved-close aria-label="Back to calculator">
@@ -1375,11 +1484,98 @@
                 <span class="backup-hero-icon"><i class="bi bi-file-earmark-lock2-fill"></i></span>
                 <div>
                     <b>Password-protected backup</b>
-                    <small>Saved calculations, khata bills, history and settings are encrypted on this phone before the file leaves. The password is the only key — nobody can recover it for you.</small>
+                    <small>
+                        <ul class="backup-hero-points">
+                            <li>Saved calculations, khata bills, history and settings are encrypted on this phone before the file leaves.</li>
+                            <li>The password is the only key. Nobody can recover it for you.</li>
+                            <li>Choose a password you will remember. It cannot be reset.</li>
+                            <li>Opens the Android share sheet. Save to Files or Google Drive.</li>
+                            <li>The temporary cache copy is deleted right after sharing.</li>
+                        </ul>
+                    </small>
                 </div>
             </div>
 
             <div class="backup-status" id="backup-status" role="status" aria-live="polite"></div>
+            <div class="backup-hint hidden" id="backup-expenses-note"></div>
+
+            <section id="drive-backup-card" class="backup-cloud-card" aria-labelledby="drive-backup-title">
+                <h3 class="backup-h" id="drive-backup-title">
+                    <i class="bi bi-cloud-lock-fill" aria-hidden="true"></i>
+                    <span>Encrypted Google Drive backup</span>
+                </h3>
+                <p class="backup-note">
+                    Only encrypted snapshots and receipt photos are uploaded. Google cannot read them.
+                    Keep the recovery password safe; it cannot be reset. Drive can still see file size and timing.
+                </p>
+                <div id="drive-backup-status" class="backup-hint" role="status" aria-live="polite">
+                    Checking Google Drive…
+                </div>
+                <div id="drive-backup-progress" class="drive-backup-progress hidden">
+                    <div class="drive-backup-progress-heading">
+                        <span id="drive-backup-progress-label">Preparing encrypted backup…</span>
+                        <strong id="drive-backup-progress-percent"></strong>
+                    </div>
+                    <div id="drive-backup-progress-bar" class="drive-backup-progress-track"
+                         role="progressbar" aria-labelledby="drive-backup-progress-label"
+                         aria-valuemin="0" aria-valuemax="100">
+                        <span id="drive-backup-progress-fill" class="drive-backup-progress-fill"></span>
+                    </div>
+                    <small id="drive-backup-progress-detail" class="drive-backup-progress-detail"></small>
+                </div>
+                <div id="drive-backup-result" class="drive-backup-result hidden" role="status" aria-live="polite"></div>
+                <div class="backup-actions">
+                    <button type="button" class="saved-btn soft" id="drive-backup-connect-btn">
+                        <i class="bi bi-google"></i> Connect Google Drive
+                    </button>
+                    <button type="button" class="saved-btn soft" id="drive-backup-disconnect-btn">
+                        <i class="bi bi-x-circle"></i> Disconnect
+                    </button>
+                </div>
+
+                <div class="saved-field">
+                    <label class="saved-label" for="drive-backup-password">Cloud recovery password</label>
+                    <input type="password" id="drive-backup-password" minlength="8"
+                           autocomplete="new-password" placeholder="At least 8 characters">
+                </div>
+                <div class="saved-field">
+                    <label class="saved-label" for="drive-backup-password-confirm">Confirm recovery password</label>
+                    <input type="password" id="drive-backup-password-confirm" minlength="8"
+                           autocomplete="new-password" placeholder="Type it again">
+                </div>
+                <button type="button" class="saved-btn soft" id="drive-backup-key-btn">
+                    <i class="bi bi-key-fill"></i> Set recovery password
+                </button>
+                <div class="backup-hint" id="drive-backup-key-state"></div>
+
+                <div class="saved-field">
+                    <label class="saved-label" for="drive-backup-frequency">Automatic backup</label>
+                    <select id="drive-backup-frequency">
+                        <option value="never">Never — manual only</option>
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                    </select>
+                </div>
+                <label class="backup-mode" for="drive-backup-wifi-only">
+                    <input type="checkbox" id="drive-backup-wifi-only">
+                    <span class="backup-mode-text">
+                        <b>Wi-Fi only</b>
+                        <small>Wait for an unmetered connection before uploading.</small>
+                    </span>
+                </label>
+                <button type="button" class="saved-btn soft" id="drive-backup-save-settings-btn">
+                    Save backup schedule
+                </button>
+                <div class="backup-actions">
+                    <button type="button" class="saved-btn primary" id="drive-backup-now-btn">
+                        <i class="bi bi-cloud-arrow-up-fill"></i> Back up now
+                    </button>
+                    <button type="button" class="saved-btn green" id="drive-backup-restore-btn">
+                        <i class="bi bi-cloud-download-fill"></i> Download latest backup
+                    </button>
+                </div>
+            </section>
 
             <h3 class="backup-h"><i class="bi bi-shield-lock-fill"></i> Create backup</h3>
             <div class="saved-field">
@@ -1418,11 +1614,19 @@
                 <div class="backup-modes">
                     <label class="backup-mode">
                         <input type="radio" name="restore-mode" value="merge" checked>
-                        <span><b>Merge</b><small>Keep this phone's data and add missing items.</small></span>
+                        <span class="backup-mode-icon"><i class="bi bi-arrow-left-right"></i></span>
+                        <span class="backup-mode-text">
+                            <b>Merge</b>
+                            <small>Keep this phone's data and add missing items from the backup.</small>
+                        </span>
                     </label>
                     <label class="backup-mode">
                         <input type="radio" name="restore-mode" value="replace">
-                        <span><b>Replace</b><small>Delete current data and use the backup.</small></span>
+                        <span class="backup-mode-icon"><i class="bi bi-arrow-repeat"></i></span>
+                        <span class="backup-mode-text">
+                            <b>Replace</b>
+                            <small>Delete current data and use the backup entirely.</small>
+                        </span>
                     </label>
                 </div>
             </div>
@@ -1489,9 +1693,21 @@
                     <textarea id="saved-desc-input" maxlength="300" rows="3"
                               placeholder="Why are you saving this calculation?"></textarea>
                 </div>
-                <div class="saved-field">
-                    <label class="saved-label" for="saved-reminder-input">Reminder <span>(optional)</span></label>
-                    <input id="saved-reminder-input" type="datetime-local">
+                <div class="saved-field" role="group" aria-labelledby="saved-reminder-label">
+                    <div class="saved-label" id="saved-reminder-label">Reminder <span>(optional)</span></div>
+                    <div class="saved-reminder-fields">
+                        <div class="saved-field">
+                            <label class="saved-label" for="saved-reminder-date">Date</label>
+                            <input id="saved-reminder-date" type="date">
+                        </div>
+                        <div class="saved-field">
+                            <label class="saved-label" for="saved-reminder-time">Time</label>
+                            <input id="saved-reminder-time" type="time">
+                        </div>
+                    </div>
+                    <button type="button" class="saved-btn soft hidden" id="saved-reminder-clear" style="margin-top:6px;">
+                        <i class="bi bi-x-circle"></i> Clear reminder
+                    </button>
                 </div>
                 <div class="saved-field">
                     <label class="saved-label" for="saved-folder-input">Folder <span>(optional)</span></label>
@@ -1636,6 +1852,863 @@
     </div>
 
     <!-- ============================================================
+         Expenses add/edit sheet
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="expenses-sheet-overlay">
+        <div class="saved-sheet expenses-sheet" role="dialog" aria-modal="true" aria-labelledby="expenses-sheet-title">
+            <div class="saved-shead">
+                <h2 id="expenses-sheet-title">Add expense</h2>
+                <button type="button" class="icon-btn" id="expenses-sheet-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody expenses-sheet-body">
+                <div class="expenses-sheet-alert" id="expenses-sheet-error" role="alert" hidden></div>
+                <form id="expenses-sheet-form" novalidate>
+                    <div class="expenses-seg" role="group" aria-label="Transaction type">
+                        <button type="button" class="expenses-seg-btn active" data-expenses-type="expense" aria-pressed="true">Expense</button>
+                        <button type="button" class="expenses-seg-btn" data-expenses-type="income" aria-pressed="false">Income</button>
+                        <button type="button" class="expenses-seg-btn" data-expenses-type="transfer" aria-pressed="false">Transfer</button>
+                        <button type="button" class="expenses-seg-btn" data-expenses-type="refund" aria-pressed="false">Refund</button>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-amount-label" for="expenses-amount">Amount <span>*</span></label>
+                        <div class="expenses-money">
+                            <span aria-hidden="true">₹</span>
+                            <input id="expenses-amount" type="text" inputmode="decimal" autocomplete="off"
+                                   placeholder="0.00" aria-describedby="expenses-amount-error">
+                        </div>
+                        <div class="expenses-field-error" id="expenses-amount-error" data-expenses-error="amount" role="alert" hidden></div>
+                    </div>
+
+                    <div class="expenses-field" id="expenses-category-field">
+                        <label class="saved-label" id="expenses-category-label" for="expenses-category">Category <span>*</span></label>
+                        <select id="expenses-category" aria-describedby="expenses-category-error"></select>
+                        <div class="expenses-field-error" id="expenses-category-error" data-expenses-error="category" role="alert" hidden></div>
+                    </div>
+
+                    <div class="expenses-field" id="expenses-account-field">
+                        <label class="saved-label" id="expenses-account-label" for="expenses-account">Account <span>*</span></label>
+                        <select id="expenses-account" aria-describedby="expenses-account-error"></select>
+                        <div class="expenses-field-error" id="expenses-account-error" data-expenses-error="account" role="alert" hidden></div>
+                    </div>
+
+                    <div class="expenses-field hidden" id="expenses-transfer-account-field">
+                        <label class="saved-label" id="expenses-transfer-account-label" for="expenses-transfer-account">To account <span>*</span></label>
+                        <select id="expenses-transfer-account" aria-describedby="expenses-transfer-account-error"></select>
+                        <div class="expenses-field-error" id="expenses-transfer-account-error" data-expenses-error="transferAccount" role="alert" hidden></div>
+                    </div>
+
+                    <p class="expenses-sheet-note hidden" id="expenses-transfer-note">
+                        Transfers move money between your accounts and are not counted as spending.
+                    </p>
+
+                    <div class="expenses-field hidden" id="expenses-refund-field">
+                        <label class="saved-label" id="expenses-refund-original-label" for="expenses-refund-original">Original expense <span>*</span></label>
+                        <select id="expenses-refund-original" aria-describedby="expenses-refund-original-error"></select>
+                        <div class="expenses-field-error" id="expenses-refund-original-error" data-expenses-error="original" role="alert" hidden></div>
+                        <div class="expenses-field expenses-refund-kind">
+                            <label class="saved-label" id="expenses-refund-kind-label" for="expenses-refund-kind">Kind</label>
+                            <select id="expenses-refund-kind">
+                                <option value="refund">Refund</option>
+                                <option value="reversal">Reversal</option>
+                            </select>
+                        </div>
+                        <p class="expenses-sheet-note" id="expenses-refund-note">
+                            A refund lowers the original category's spending in the refund month. It is not income.
+                        </p>
+                    </div>
+
+                    <div class="expenses-field-row">
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-date-label" for="expenses-date">Date <span>*</span></label>
+                            <input id="expenses-date" type="date" aria-describedby="expenses-date-error">
+                            <div class="expenses-field-error" id="expenses-date-error" data-expenses-error="date" role="alert" hidden></div>
+                        </div>
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-time-label" for="expenses-time">Time <span>(optional)</span></label>
+                            <input id="expenses-time" type="time" aria-describedby="expenses-time-error">
+                            <div class="expenses-field-error" id="expenses-time-error" data-expenses-error="time" role="alert" hidden></div>
+                        </div>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-merchant-label" for="expenses-merchant">Merchant / person</label>
+                        <input id="expenses-merchant" maxlength="120" autocomplete="off"
+                               placeholder="e.g., Sharma Store" aria-describedby="expenses-merchant-error">
+                        <div class="expenses-field-error" id="expenses-merchant-error" data-expenses-error="merchant" role="alert" hidden></div>
+                    </div>
+
+                    <div class="expenses-field-row">
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-payment-app-label" for="expenses-payment-app">Payment app</label>
+                            <select id="expenses-payment-app"></select>
+                        </div>
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-payment-method-label" for="expenses-payment-method">Payment method</label>
+                            <select id="expenses-payment-method"></select>
+                        </div>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-status-label" for="expenses-status">Status</label>
+                        <select id="expenses-status"></select>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-reference-label" for="expenses-reference">Reference / UTR</label>
+                        <input id="expenses-reference" maxlength="40" autocomplete="off"
+                               placeholder="UTR or reference" aria-describedby="expenses-reference-error">
+                        <div class="expenses-field-error" id="expenses-reference-error" data-expenses-error="reference" role="alert" hidden></div>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-notes-label" for="expenses-notes">Notes</label>
+                        <textarea id="expenses-notes" maxlength="500" rows="3"
+                                  placeholder="Optional note" aria-describedby="expenses-notes-error"></textarea>
+                        <div class="expenses-field-error" id="expenses-notes-error" data-expenses-error="notes" role="alert" hidden></div>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-tags-label" for="expenses-tags">Tags</label>
+                        <input id="expenses-tags" autocomplete="off" placeholder="comma separated, e.g. work, family"
+                               aria-describedby="expenses-tags-error">
+                        <div class="expenses-field-error" id="expenses-tags-error" data-expenses-error="tags" role="alert" hidden></div>
+                    </div>
+
+                    <div class="expenses-field hidden" id="expenses-split-field">
+                        <label class="saved-label" id="expenses-split-label">Split <span>(optional)</span></label>
+                        <button type="button" class="saved-btn soft expenses-split-toggle" id="expenses-split-toggle"
+                                aria-expanded="false" aria-controls="expenses-split-panel">Split this expense</button>
+                        <div class="expenses-split-panel" id="expenses-split-panel" hidden>
+                            <div class="expenses-field">
+                                <label class="saved-label" id="expenses-split-mode-label" for="expenses-split-mode">Split mode</label>
+                                <select id="expenses-split-mode">
+                                    <option value="equal">Equal</option>
+                                    <option value="custom">Custom amounts</option>
+                                    <option value="percentage">Percentage</option>
+                                </select>
+                            </div>
+                            <div class="expenses-split-people" id="expenses-split-people"></div>
+                            <button type="button" class="saved-btn soft expenses-split-add" id="expenses-split-add">+ Add person</button>
+                            <p class="expenses-split-summary" id="expenses-split-summary" aria-live="polite"></p>
+                            <div class="expenses-field-error" id="expenses-split-error" data-expenses-error="split" role="alert" hidden></div>
+                            <button type="button" class="saved-btn soft expenses-split-clear" id="expenses-split-clear">Remove split</button>
+                        </div>
+                    </div>
+
+                    <!-- Phase 1B: receipt scanner/attachments unhide these controls. -->
+                    <div class="expenses-field expenses-receipt hidden" id="expenses-receipt-field">
+                        <label class="saved-label" id="expenses-receipt-label">Receipt</label>
+                        <div class="expenses-receipt-row">
+                            <button type="button" class="expenses-receipt-preview-btn hidden"
+                                    id="expenses-receipt-preview-btn" aria-label="Expand receipt preview">
+                                <img id="expenses-receipt-preview" class="expenses-receipt-preview" alt="Receipt preview">
+                            </button>
+                            <button type="button" class="saved-btn soft" id="expenses-receipt-attach">Attach image</button>
+                            <button type="button" class="saved-btn soft hidden" id="expenses-receipt-remove">Remove</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+            <div class="saved-sfoot expenses-sheet-foot">
+                <button type="button" class="saved-btn soft" id="expenses-sheet-cancel">Cancel</button>
+                <button type="submit" class="saved-btn primary grow" id="expenses-sheet-save"
+                        form="expenses-sheet-form">Save</button>
+                <button type="button" class="saved-btn danger hidden" id="expenses-sheet-delete">Delete</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+         Expenses OCR review sheet (WP-21/WP-22)
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="expenses-review-overlay">
+        <div class="saved-sheet expenses-review-sheet" role="dialog" aria-modal="true"
+             aria-labelledby="expenses-review-title">
+            <div class="saved-shead">
+                <h2 id="expenses-review-title">Review scan</h2>
+                <button type="button" class="icon-btn" id="expenses-review-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody expenses-review-body">
+                <div class="expenses-sheet-alert" id="expenses-review-error" role="alert" hidden></div>
+
+                <div class="expenses-review-preview-wrap">
+                    <button type="button" class="expenses-review-preview-btn"
+                            id="expenses-review-preview-btn" aria-label="Expand receipt preview">
+                        <img id="expenses-review-preview" class="expenses-review-preview" alt="Scanned receipt">
+                        <span class="expenses-review-preview-missing" id="expenses-review-preview-missing">
+                            <i class="bi bi-receipt" aria-hidden="true"></i>
+                            <span id="expenses-review-preview-missing-copy">Preview not available</span>
+                        </span>
+                        <span class="expenses-review-zoom-hint" id="expenses-review-zoom-hint">
+                            <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                        </span>
+                    </button>
+                    <p class="expenses-review-preview-meta" id="expenses-review-preview-meta"></p>
+                </div>
+
+                <div class="expenses-review-banner" id="expenses-review-warnings"
+                     role="status" aria-live="polite" hidden></div>
+
+                <div class="expenses-review-banner warn" id="expenses-review-duplicates" hidden>
+                    <div class="expenses-review-banner-head">
+                        <i class="bi bi-copy" aria-hidden="true"></i>
+                        <span id="expenses-review-duplicates-copy"></span>
+                    </div>
+                    <div class="expenses-review-dup-actions">
+                        <button type="button" class="saved-btn soft" id="expenses-review-duplicates-view">View</button>
+                        <button type="button" class="saved-btn soft" id="expenses-review-duplicates-save">Save anyway</button>
+                    </div>
+                    <div class="expenses-review-dup-details" id="expenses-review-duplicates-details"
+                         hidden></div>
+                </div>
+
+                <form id="expenses-review-form" novalidate>
+                    <div class="expenses-seg" role="group" aria-label="Transaction type" id="expenses-review-type-group">
+                        <button type="button" class="expenses-seg-btn active"
+                                data-expenses-review-type="expense" aria-pressed="true">Expense</button>
+                        <button type="button" class="expenses-seg-btn"
+                                data-expenses-review-type="income" aria-pressed="false">Income</button>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-review-amount-label"
+                               for="expenses-review-amount">Amount <span>*</span>
+                            <span class="expenses-confidence" id="expenses-review-amount-confidence"></span>
+                        </label>
+                        <div class="expenses-money">
+                            <span aria-hidden="true">₹</span>
+                            <input id="expenses-review-amount" type="text" inputmode="decimal"
+                                   autocomplete="off" placeholder="0.00">
+                        </div>
+                        <div class="expenses-field-error" data-expenses-review-error="amount"
+                             id="expenses-review-amount-error" role="alert" hidden></div>
+                        <p class="expenses-evidence" id="expenses-review-amount-evidence" hidden></p>
+                    </div>
+
+                    <div class="expenses-field-row">
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-review-date-label"
+                                   for="expenses-review-date">Date <span>*</span>
+                                <span class="expenses-confidence" id="expenses-review-date-confidence"></span>
+                            </label>
+                            <input id="expenses-review-date" type="date">
+                            <div class="expenses-field-error" data-expenses-review-error="date"
+                                 id="expenses-review-date-error" role="alert" hidden></div>
+                            <p class="expenses-evidence" id="expenses-review-date-evidence" hidden></p>
+                        </div>
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-review-time-label"
+                                   for="expenses-review-time">Time
+                                <span class="expenses-confidence" id="expenses-review-time-confidence"></span>
+                            </label>
+                            <input id="expenses-review-time" type="time">
+                            <p class="expenses-evidence" id="expenses-review-time-evidence" hidden></p>
+                        </div>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-review-merchant-label"
+                               for="expenses-review-merchant">Merchant / person
+                            <span class="expenses-confidence" id="expenses-review-merchant-confidence"></span>
+                        </label>
+                        <input id="expenses-review-merchant" maxlength="120" autocomplete="off"
+                               placeholder="Name shown on the screenshot">
+                        <p class="expenses-evidence" id="expenses-review-merchant-evidence" hidden></p>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-review-reference-label"
+                               for="expenses-review-reference">Reference / UTR
+                            <span class="expenses-confidence" id="expenses-review-reference-confidence"></span>
+                        </label>
+                        <input id="expenses-review-reference" maxlength="40" autocomplete="off"
+                               placeholder="UTR or reference">
+                        <p class="expenses-evidence" id="expenses-review-reference-evidence" hidden></p>
+                    </div>
+
+                    <div class="expenses-field-row">
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-review-app-label"
+                                   for="expenses-review-app">Payment app</label>
+                            <select id="expenses-review-app"></select>
+                        </div>
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-review-method-label"
+                                   for="expenses-review-method">Payment method</label>
+                            <select id="expenses-review-method"></select>
+                        </div>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-review-status-label"
+                               for="expenses-review-status">Status <span>*</span>
+                            <span class="expenses-confidence" id="expenses-review-status-confidence"></span>
+                        </label>
+                        <select id="expenses-review-status"></select>
+                        <div class="expenses-field-error" data-expenses-review-error="status"
+                             id="expenses-review-status-error" role="alert" hidden></div>
+                        <p class="expenses-evidence" id="expenses-review-status-evidence" hidden></p>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-review-category-label"
+                               for="expenses-review-category">Category <span>*</span></label>
+                        <select id="expenses-review-category"></select>
+                        <div class="expenses-field-error" data-expenses-review-error="category"
+                             id="expenses-review-category-error" role="alert" hidden></div>
+                        <div class="expenses-review-suggestion" id="expenses-review-category-suggestion" hidden>
+                            <span id="expenses-review-category-suggestion-copy"></span>
+                            <button type="button" class="expenses-mini-btn"
+                                    id="expenses-review-category-accept">Accept</button>
+                        </div>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-review-account-label"
+                               for="expenses-review-account">Account <span>*</span></label>
+                        <select id="expenses-review-account"></select>
+                        <div class="expenses-field-error" data-expenses-review-error="account"
+                             id="expenses-review-account-error" role="alert" hidden></div>
+                    </div>
+
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-review-notes-label"
+                               for="expenses-review-notes">Notes</label>
+                        <textarea id="expenses-review-notes" maxlength="500" rows="2"
+                                  placeholder="Optional note"></textarea>
+                    </div>
+                </form>
+                <p class="expenses-review-hint" id="expenses-review-hint"></p>
+            </div>
+            <div class="saved-sfoot expenses-review-foot">
+                <button type="button" class="saved-btn soft" id="expenses-review-discard">Discard</button>
+                <button type="button" class="saved-btn primary grow" id="expenses-review-save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="expenses-review-zoom hidden" id="expenses-review-zoom"
+         role="dialog" aria-modal="true" aria-label="Receipt preview">
+        <button type="button" class="expenses-review-zoom-close" id="expenses-review-zoom-close"
+                aria-label="Close preview">
+            <i class="bi bi-x-lg"></i>
+        </button>
+        <img id="expenses-review-zoom-img" alt="Scanned receipt">
+    </div>
+
+    <div class="expenses-review-zoom hidden" id="expenses-sheet-receipt-zoom"
+         role="dialog" aria-modal="true" aria-label="Receipt preview">
+        <button type="button" class="expenses-review-zoom-close" id="expenses-sheet-receipt-zoom-close"
+                aria-label="Close preview">
+            <i class="bi bi-x-lg"></i>
+        </button>
+        <img id="expenses-sheet-receipt-zoom-img" alt="Receipt">
+    </div>
+
+    <!-- ============================================================
+         Expenses filter sheet (WP-7)
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="expenses-filter-overlay">
+        <div class="saved-sheet expenses-filter-sheet" role="dialog" aria-modal="true"
+             aria-labelledby="expenses-filter-title">
+            <div class="saved-shead">
+                <h2 id="expenses-filter-title">Filters</h2>
+                <button type="button" class="icon-btn" id="expenses-filter-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody">
+                <div class="expenses-field">
+                    <label class="saved-label" id="expenses-filter-category-label"
+                           for="expenses-filter-category">Category</label>
+                    <select id="expenses-filter-category"></select>
+                </div>
+                <div class="expenses-field">
+                    <label class="saved-label" id="expenses-filter-account-label"
+                           for="expenses-filter-account">Account</label>
+                    <select id="expenses-filter-account"></select>
+                </div>
+                <div class="expenses-field">
+                    <label class="saved-label" id="expenses-filter-status-label"
+                           for="expenses-filter-status">Status</label>
+                    <select id="expenses-filter-status"></select>
+                </div>
+                <div class="expenses-field">
+                    <label class="saved-label" id="expenses-filter-app-label"
+                           for="expenses-filter-app">Payment app</label>
+                    <select id="expenses-filter-app"></select>
+                </div>
+                <div class="expenses-field-row">
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-filter-from-label"
+                               for="expenses-filter-from">From date</label>
+                        <input id="expenses-filter-from" type="date">
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-filter-to-label"
+                               for="expenses-filter-to">To date</label>
+                        <input id="expenses-filter-to" type="date">
+                    </div>
+                </div>
+                <p class="expenses-sheet-note" id="expenses-filter-note">
+                    Date range applies within the selected month, or across all time.
+                </p>
+            </div>
+            <div class="saved-sfoot expenses-sheet-foot">
+                <button type="button" class="saved-btn soft" id="expenses-filter-clear">Clear all</button>
+                <button type="button" class="saved-btn primary grow" id="expenses-filter-apply">Apply filters</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+         Expenses budget editor (WP-26)
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="expenses-budget-overlay">
+        <div class="saved-sheet expenses-budget-sheet" role="dialog" aria-modal="true"
+             aria-labelledby="expenses-budget-title">
+            <div class="saved-shead">
+                <h2 id="expenses-budget-title">Add budget</h2>
+                <button type="button" class="icon-btn" id="expenses-budget-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody">
+                <div class="expenses-sheet-alert" id="expenses-budget-alert" role="alert" hidden></div>
+                <form id="expenses-budget-form" novalidate>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-budget-name-label"
+                               for="expenses-budget-name">Name <span>*</span></label>
+                        <input id="expenses-budget-name" type="text" maxlength="60" autocomplete="off"
+                               aria-describedby="expenses-budget-name-error">
+                        <div class="expenses-field-error" id="expenses-budget-name-error"
+                             role="alert" hidden></div>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-budget-amount-label"
+                               for="expenses-budget-amount">Budget amount <span>*</span></label>
+                        <input id="expenses-budget-amount" type="text" inputmode="decimal"
+                               autocomplete="off" placeholder="5,000"
+                               aria-describedby="expenses-budget-amount-error">
+                        <div class="expenses-field-error" id="expenses-budget-amount-error"
+                             role="alert" hidden></div>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-budget-category-label"
+                               for="expenses-budget-category">Category</label>
+                        <select id="expenses-budget-category"></select>
+                        <p class="expenses-settings-hint" id="expenses-budget-category-hint">
+                            All spending includes every expense category.
+                        </p>
+                    </div>
+                    <div class="expenses-field">
+                        <span class="saved-label" id="expenses-budget-period-label">Period</span>
+                        <div class="expenses-seg expenses-budget-seg" role="group"
+                             aria-labelledby="expenses-budget-period-label">
+                            <button type="button" class="expenses-seg-btn active" aria-pressed="true"
+                                    data-expenses-budget-period="monthly">Monthly</button>
+                            <button type="button" class="expenses-seg-btn" aria-pressed="false"
+                                    data-expenses-budget-period="weekly">Weekly</button>
+                            <button type="button" class="expenses-seg-btn" aria-pressed="false"
+                                    data-expenses-budget-period="custom">Custom</button>
+                        </div>
+                    </div>
+                    <div class="expenses-field-row hidden" id="expenses-budget-dates">
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-budget-from-label"
+                                   for="expenses-budget-from">From</label>
+                            <input id="expenses-budget-from" type="date"
+                                   aria-describedby="expenses-budget-date-error">
+                        </div>
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-budget-to-label"
+                                   for="expenses-budget-to">To</label>
+                            <input id="expenses-budget-to" type="date"
+                                   aria-describedby="expenses-budget-date-error">
+                        </div>
+                    </div>
+                    <div class="expenses-field-error" id="expenses-budget-date-error"
+                         role="alert" hidden></div>
+                    <div class="expenses-settings-toggle">
+                        <div class="expenses-settings-toggle-copy">
+                            <b id="expenses-budget-active-title">Budget active</b>
+                            <small id="expenses-budget-active-sub">Pause it any time without deleting.</small>
+                        </div>
+                        <button type="button" class="expenses-switch" id="expenses-budget-active"
+                                role="switch" aria-checked="true"
+                                aria-labelledby="expenses-budget-active-title">
+                            <span aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <p class="expenses-sheet-note" id="expenses-budget-note">
+                        Alerts at 50%, 75%, 90% and 100% of the limit. Everything stays on this device.
+                    </p>
+                </form>
+            </div>
+            <div class="saved-sfoot expenses-sheet-foot">
+                <button type="button" class="saved-btn soft" id="expenses-budget-delete" hidden>Delete</button>
+                <button type="button" class="saved-btn soft" id="expenses-budget-cancel">Cancel</button>
+                <button type="button" class="saved-btn primary grow" id="expenses-budget-save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+         Expenses recurring rule editor (WP-27)
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="expenses-recurring-overlay">
+        <div class="saved-sheet expenses-recurring-sheet" role="dialog" aria-modal="true"
+             aria-labelledby="expenses-recurring-title">
+            <div class="saved-shead">
+                <h2 id="expenses-recurring-title">Add recurring payment</h2>
+                <button type="button" class="icon-btn" id="expenses-recurring-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody">
+                <div class="expenses-sheet-alert" id="expenses-recurring-alert" role="alert" hidden></div>
+                <form id="expenses-recurring-form" novalidate>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-recurring-name-label"
+                               for="expenses-recurring-name">Name <span>*</span></label>
+                        <input id="expenses-recurring-name" type="text" maxlength="60" autocomplete="off"
+                               placeholder="Rent, EMI, milk…"
+                               aria-describedby="expenses-recurring-name-error">
+                        <div class="expenses-field-error" id="expenses-recurring-name-error"
+                             role="alert" hidden></div>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-recurring-amount-label"
+                               for="expenses-recurring-amount">Amount <span>*</span></label>
+                        <input id="expenses-recurring-amount" type="text" inputmode="decimal"
+                               autocomplete="off" placeholder="5,000"
+                               aria-describedby="expenses-recurring-amount-error">
+                        <div class="expenses-field-error" id="expenses-recurring-amount-error"
+                             role="alert" hidden></div>
+                    </div>
+                    <div class="expenses-field">
+                        <span class="saved-label" id="expenses-recurring-type-label">Type</span>
+                        <div class="expenses-seg expenses-recurring-seg" role="group"
+                             aria-labelledby="expenses-recurring-type-label">
+                            <button type="button" class="expenses-seg-btn active" aria-pressed="true"
+                                    data-expenses-recurring-type="expense">Expense</button>
+                            <button type="button" class="expenses-seg-btn" aria-pressed="false"
+                                    data-expenses-recurring-type="income">Income</button>
+                        </div>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-recurring-category-label"
+                               for="expenses-recurring-category">Category</label>
+                        <select id="expenses-recurring-category"></select>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-recurring-account-label"
+                               for="expenses-recurring-account">Account</label>
+                        <select id="expenses-recurring-account"></select>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-recurring-merchant-label"
+                               for="expenses-recurring-merchant">Paid to (optional)</label>
+                        <input id="expenses-recurring-merchant" type="text" maxlength="120"
+                               autocomplete="off" placeholder="Landlord, bank…">
+                    </div>
+                    <div class="expenses-field">
+                        <span class="saved-label" id="expenses-recurring-frequency-label">Repeats</span>
+                        <div class="expenses-seg expenses-recurring-freq" role="group"
+                             aria-labelledby="expenses-recurring-frequency-label">
+                            <button type="button" class="expenses-seg-btn" aria-pressed="false"
+                                    data-expenses-recurring-frequency="daily">Daily</button>
+                            <button type="button" class="expenses-seg-btn" aria-pressed="false"
+                                    data-expenses-recurring-frequency="weekly">Weekly</button>
+                            <button type="button" class="expenses-seg-btn active" aria-pressed="true"
+                                    data-expenses-recurring-frequency="monthly">Monthly</button>
+                            <button type="button" class="expenses-seg-btn" aria-pressed="false"
+                                    data-expenses-recurring-frequency="yearly">Yearly</button>
+                            <button type="button" class="expenses-seg-btn" aria-pressed="false"
+                                    data-expenses-recurring-frequency="custom">Custom</button>
+                        </div>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-recurring-interval-label"
+                               for="expenses-recurring-interval">Repeat every</label>
+                        <div class="expenses-recurring-interval">
+                            <input id="expenses-recurring-interval" type="number" inputmode="numeric"
+                                   min="1" max="365" step="1" value="1"
+                                   aria-describedby="expenses-recurring-interval-unit">
+                            <span id="expenses-recurring-interval-unit">months</span>
+                        </div>
+                    </div>
+                    <div class="expenses-field-row">
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-recurring-next-label"
+                                   for="expenses-recurring-next">Next due</label>
+                            <input id="expenses-recurring-next" type="date"
+                                   aria-describedby="expenses-recurring-date-error">
+                        </div>
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-recurring-end-label"
+                                   for="expenses-recurring-end">Ends (optional)</label>
+                            <input id="expenses-recurring-end" type="date">
+                        </div>
+                    </div>
+                    <div class="expenses-field-error" id="expenses-recurring-date-error"
+                         role="alert" hidden></div>
+                    <div class="expenses-settings-toggle">
+                        <div class="expenses-settings-toggle-copy">
+                            <b id="expenses-recurring-reminder-title">Remind me</b>
+                            <small id="expenses-recurring-reminder-sub">One local notification before each due date.</small>
+                        </div>
+                        <button type="button" class="expenses-switch" id="expenses-recurring-reminder"
+                                role="switch" aria-checked="false"
+                                aria-labelledby="expenses-recurring-reminder-title">
+                            <span aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <div class="expenses-field-row hidden" id="expenses-recurring-reminder-fields">
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-recurring-days-label"
+                                   for="expenses-recurring-days">Days before</label>
+                            <input id="expenses-recurring-days" type="number" inputmode="numeric"
+                                   min="0" max="30" step="1" value="1">
+                        </div>
+                        <div class="expenses-field">
+                            <label class="saved-label" id="expenses-recurring-time-label"
+                                   for="expenses-recurring-time">Reminder time</label>
+                            <input id="expenses-recurring-time" type="time" value="09:00">
+                        </div>
+                    </div>
+                    <div class="expenses-settings-toggle">
+                        <div class="expenses-settings-toggle-copy">
+                            <b id="expenses-recurring-active-title">Rule active</b>
+                            <small id="expenses-recurring-active-sub">Pause it any time without deleting.</small>
+                        </div>
+                        <button type="button" class="expenses-switch" id="expenses-recurring-active"
+                                role="switch" aria-checked="true"
+                                aria-labelledby="expenses-recurring-active-title">
+                            <span aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <p class="expenses-sheet-note" id="expenses-recurring-note">
+                        Recurring payments never save themselves. Record or skip each due date yourself.
+                    </p>
+                </form>
+            </div>
+            <div class="saved-sfoot expenses-sheet-foot">
+                <button type="button" class="saved-btn soft" id="expenses-recurring-delete" hidden>Delete</button>
+                <button type="button" class="saved-btn soft" id="expenses-recurring-cancel">Cancel</button>
+                <button type="button" class="saved-btn primary grow" id="expenses-recurring-save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+         Expenses person editor (WP-28)
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="expenses-person-overlay">
+        <div class="saved-sheet expenses-person-sheet" role="dialog" aria-modal="true"
+             aria-labelledby="expenses-person-title">
+            <div class="saved-shead">
+                <h2 id="expenses-person-title">Add person</h2>
+                <button type="button" class="icon-btn" id="expenses-person-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody">
+                <div class="expenses-sheet-alert" id="expenses-person-alert" role="alert" hidden></div>
+                <form id="expenses-person-form" novalidate>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-person-name-label"
+                               for="expenses-person-name">Name <span>*</span></label>
+                        <input id="expenses-person-name" type="text" maxlength="80" autocomplete="off"
+                               placeholder="Ravi Kumar"
+                               aria-describedby="expenses-person-name-error">
+                        <div class="expenses-field-error" id="expenses-person-name-error"
+                             role="alert" hidden></div>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-person-phone-label"
+                               for="expenses-person-phone">Phone (optional)</label>
+                        <input id="expenses-person-phone" type="tel" inputmode="tel" maxlength="24"
+                               autocomplete="off" placeholder="98765 43210">
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-person-link-label"
+                               for="expenses-person-link">Khata party</label>
+                        <select id="expenses-person-link"></select>
+                        <p class="expenses-settings-hint" id="expenses-person-link-hint">
+                            Link one Khata party to see its udhaar balance here.
+                        </p>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-person-notes-label"
+                               for="expenses-person-notes">Notes (optional)</label>
+                        <textarea id="expenses-person-notes" maxlength="300" rows="3"
+                                  placeholder="Shop, family, or any detail"></textarea>
+                    </div>
+                    <div class="expenses-settings-toggle">
+                        <div class="expenses-settings-toggle-copy">
+                            <b id="expenses-person-archived-title">Archived</b>
+                            <small id="expenses-person-archived-sub">Hide from the active list. Khata bills stay untouched.</small>
+                        </div>
+                        <button type="button" class="expenses-switch" id="expenses-person-archived"
+                                role="switch" aria-checked="false"
+                                aria-labelledby="expenses-person-archived-title">
+                            <span aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <p class="expenses-sheet-note" id="expenses-person-note">
+                        Udhaar balances come from Khata bills. Tagged expenses never change that balance.
+                    </p>
+                </form>
+            </div>
+            <div class="saved-sfoot expenses-sheet-foot">
+                <button type="button" class="saved-btn soft" id="expenses-person-delete" hidden>Delete</button>
+                <button type="button" class="saved-btn soft" id="expenses-person-cancel">Cancel</button>
+                <button type="button" class="saved-btn primary grow" id="expenses-person-save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
+         Expenses settings + catalog (WP-10)
+         ============================================================ -->
+    <div class="saved-scrim hidden" id="expenses-settings-overlay">
+        <div class="saved-sheet expenses-settings-sheet" role="dialog" aria-modal="true"
+             aria-labelledby="expenses-settings-title">
+            <div class="saved-shead">
+                <h2 id="expenses-settings-title">Expense settings</h2>
+                <button type="button" class="icon-btn" id="expenses-settings-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody expenses-settings-body">
+                <div class="expenses-sheet-alert" id="expenses-settings-error" role="alert" hidden></div>
+
+                <section class="expenses-settings-section">
+                    <h3 id="expenses-settings-prefs-title">Preferences</h3>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-default-account-label"
+                               for="expenses-default-account">Default account</label>
+                        <select id="expenses-default-account"></select>
+                        <p class="expenses-settings-hint" id="expenses-default-account-hint">
+                            Used when you add a new transaction.
+                        </p>
+                    </div>
+                    <div class="expenses-settings-toggle">
+                        <div class="expenses-settings-toggle-copy">
+                            <b id="expenses-settings-hide-title">Hide amounts</b>
+                            <small id="expenses-settings-hide-sub">Mask amounts across the tracker.</small>
+                        </div>
+                        <button type="button" class="expenses-switch" id="expenses-settings-hide"
+                                role="switch" aria-checked="false"
+                                aria-labelledby="expenses-settings-hide-title">
+                            <span aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <div class="expenses-settings-toggle">
+                        <div class="expenses-settings-toggle-copy">
+                            <b id="expenses-settings-keep-title">Keep receipt images</b>
+                            <small id="expenses-settings-keep-sub">Save the scanned image with a reviewed transaction.</small>
+                        </div>
+                        <button type="button" class="expenses-switch" id="expenses-settings-keep-receipts"
+                                role="switch" aria-checked="true"
+                                aria-labelledby="expenses-settings-keep-title">
+                            <span aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <div class="expenses-settings-storage hidden" id="expenses-settings-storage">
+                        <b id="expenses-settings-storage-title">Receipt storage</b>
+                        <small id="expenses-settings-storage-usage">Calculating…</small>
+                    </div>
+                </section>
+
+                <section class="expenses-settings-section">
+                    <div class="expenses-settings-head">
+                        <h3 id="expenses-settings-cat-title">Categories</h3>
+                        <button type="button" class="saved-btn soft expenses-settings-add"
+                                id="expenses-add-category">Add</button>
+                    </div>
+                    <div class="expenses-seg expenses-settings-seg" role="group"
+                         aria-label="Category type">
+                        <button type="button" class="expenses-seg-btn active" aria-pressed="true"
+                                data-expenses-settings-cat-type="expense">Expense</button>
+                        <button type="button" class="expenses-seg-btn" aria-pressed="false"
+                                data-expenses-settings-cat-type="income">Income</button>
+                    </div>
+                    <div class="expenses-catalog-list" id="expenses-categories-list"></div>
+                </section>
+
+                <section class="expenses-settings-section">
+                    <div class="expenses-settings-head">
+                        <h3 id="expenses-settings-acc-title">Accounts</h3>
+                        <button type="button" class="saved-btn soft expenses-settings-add"
+                                id="expenses-add-account">Add</button>
+                    </div>
+                    <div class="expenses-catalog-list" id="expenses-accounts-list"></div>
+                </section>
+            </div>
+            <div class="saved-sfoot">
+                <button type="button" class="saved-btn primary grow" id="expenses-settings-done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="saved-scrim hidden" id="expenses-catalog-overlay">
+        <div class="saved-sheet expenses-catalog-sheet" role="dialog" aria-modal="true"
+             aria-labelledby="expenses-catalog-title">
+            <div class="saved-shead">
+                <h2 id="expenses-catalog-title">Add category</h2>
+                <button type="button" class="icon-btn" id="expenses-catalog-close" aria-label="Close">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </div>
+            <div class="saved-sbody">
+                <div class="expenses-sheet-alert" id="expenses-catalog-error" role="alert" hidden></div>
+                <form id="expenses-catalog-form" novalidate>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-catalog-name-label"
+                               for="expenses-catalog-name">Name <span>*</span></label>
+                        <input id="expenses-catalog-name" type="text" maxlength="60" autocomplete="off"
+                               aria-describedby="expenses-catalog-name-error">
+                        <div class="expenses-field-error" id="expenses-catalog-name-error"
+                             role="alert" hidden></div>
+                    </div>
+                    <div class="expenses-field">
+                        <label class="saved-label" id="expenses-catalog-name-hi-label"
+                               for="expenses-catalog-name-hi">Hindi name (optional)</label>
+                        <input id="expenses-catalog-name-hi" type="text" maxlength="60" autocomplete="off">
+                    </div>
+                    <div class="expenses-field" id="expenses-catalog-type-field">
+                        <label class="saved-label" id="expenses-catalog-type-label"
+                               for="expenses-catalog-type">Type</label>
+                        <select id="expenses-catalog-type">
+                            <option value="expense">Expense</option>
+                            <option value="income">Income</option>
+                        </select>
+                    </div>
+                    <div class="expenses-field" id="expenses-catalog-account-type-field">
+                        <label class="saved-label" id="expenses-catalog-account-type-label"
+                               for="expenses-catalog-account-type">Account type</label>
+                        <select id="expenses-catalog-account-type"></select>
+                    </div>
+                    <p class="expenses-sheet-note" id="expenses-catalog-note">
+                        Archived items stay on old transactions but cannot be picked for new ones.
+                    </p>
+                </form>
+            </div>
+            <div class="saved-sfoot expenses-sheet-foot">
+                <button type="button" class="saved-btn soft" id="expenses-catalog-cancel">Cancel</button>
+                <button type="button" class="saved-btn primary grow" id="expenses-catalog-save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================
          First-run 3-step tour
          ============================================================ -->
     <div id="app-tour" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="tour-title">
@@ -1716,6 +2789,11 @@
     <script src="static/js/invoice-core.js"></script>
     <script src="static/js/nav-core.js"></script>
     <script src="static/js/backup-crypto.js"></script>
+    <script src="static/js/glass-filter.js"></script>
+    <script src="static/js/app-logger.js"></script>
+    <script src="static/js/expense-core.js"></script>
+    <script src="static/js/expense-store.js"></script>
+    <script src="static/js/backup-snapshot.js"></script>
 
     <!-- Scripts: Android 8 WebViews (Chrome < 80) cannot parse optional
          chaining or nullish coalescing, so they get a Babel-transpiled build. -->

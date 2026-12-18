@@ -7,7 +7,7 @@
 // Configuration
 // ============================================================
 
-const CACHE_NAME = 'interest-calc-apk-v13';
+const CACHE_NAME = 'interest-calc-apk-v34';
 
 const ASSETS_TO_CACHE = [
     './',
@@ -20,6 +20,9 @@ const ASSETS_TO_CACHE = [
     './static/js/invoice-core.js',
     './static/js/nav-core.js',
     './static/js/backup-crypto.js',
+    './static/js/backup-snapshot.js',
+    './static/js/expense-core.js',
+    './static/js/expense-store.js',
     './static/images/icon-192x192.png',
     './static/images/icon-512x512.png',
     './static/images/app-bg.webp',
