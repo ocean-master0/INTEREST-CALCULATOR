@@ -1,0 +1,60 @@
+{
+  "source_report": "APK_DIFF_REVIEW_PACKET.md (post-remediation independent review, 2026-12-23)",
+  "created_at": "2026-12-23T00:00:00Z",
+  "config": {
+    "max_attempts": 3,
+    "severities_in_scope": [
+      "critical",
+      "high",
+      "medium",
+      "low",
+      "info"
+    ]
+  },
+  "issues": [
+    {
+      "id": "P1-MERGE-REFUND-AGGREGATE",
+      "title": "Expense merge can exceed cumulative refund amount",
+      "severity": "high",
+      "location": [
+        "web/static/js/expense-store.js:3438-3547",
+        "web/static/js/expense-core.js:3940-3977",
+        "web/static/js/expense-core.js:4121-4175"
+      ],
+      "description": "mergeAll validates refunds in the incoming backup, then merges those records with local transactions without validating the combined refund total. A valid incoming refund can therefore push already-valid local refunds over the original expense amount.",
+      "suggested_fix": "Validate the full merged dataset's refund relationships before persisting. Reject the merge without writing if the combined set contains an invalid refund, preserving all local data.",
+      "status": "fixed_verified",
+      "attempts": [
+        {
+          "attempt_number": 1,
+          "approach": "Validate the complete merged local-plus-incoming expense dataset with the existing backup refund validator before any atomic writes; reject the merge if a refund relationship is invalid.",
+          "files_changed": [
+            "web/static/js/expense-store.js",
+            "tests/expense-store.test.js"
+          ],
+          "fixer_summary": "mergeAll now validates the union before persistence and throws INVALID_INPUT with SKIPPED_REFUND warnings; the regression reproduces a 700 + 400 over-refund against 1,000 and asserts rejection plus an unchanged local backup.",
+          "verification": {
+            "method": "Fresh-context static trace of mergeAll and validateExpenseBackup",
+            "result": "fail",
+            "reason": "validateExpenseBackup truncates the union at 20,000 records, below the store 50,000-record cap. A valid original/refund pair after the truncated prefix is never checked, and mergeAll persists the untruncated union."
+          }
+        },
+        {
+          "attempt_number": 2,
+          "approach": "Use an untruncated linear validation over every record in the merged months: validate each refund link and aggregate completed refund totals by original before persisting.",
+          "files_changed": [
+            "web/static/js/expense-store.js",
+            "tests/expense-store.test.js"
+          ],
+          "fixer_summary": "Replaced truncated backup revalidation with full-set validation using the core refund-link validator and grouped completed-refund totals. Added a 20,002-local-record regression that places the original/refunds after the backup validator?s 20,000-record prefix.",
+          "verification": {
+            "method": "Fresh-context independent static trace of mergeAll through the complete merged-set validator and atomic persistence boundary. The verifier did not run tests; coordinator ran focused Node regressions (3 passed) and the full suite (270 passed).",
+            "result": "pass",
+            "reason": "The validator flattens all merged months without the backup validator cap, checks refund links, and sums all nondeleted completed refunds per original before persistAtomicExpenseChanges. The 20,000-record regression rejects the over-refund and confirms the stored month blobs are unchanged; the ordinary valid merge regression passes."
+          }
+        }
+      ],
+      "final_note": "Resolved by validating every merged record before persistence. Attempt 1 was rejected because validateExpenseBackup truncates at 20,000 records; attempt 2 uses an uncapped full-set validator and passed independent verification plus regression testing."
+    }
+  ]
+}

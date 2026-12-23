@@ -19,15 +19,29 @@ public final class DriveAuthorizationActivity extends Activity {
     public static final String EXTRA_TOKEN = "drive_access_token";
     public static final String EXTRA_ERROR = "drive_auth_error";
     private static final int REQUEST_AUTHORIZATION = 7312;
+    private static final String STATE_AWAITING_RESOLUTION = "awaiting_authorization_resolution";
     private static final String DRIVE_APPDATA_SCOPE =
         "https://www.googleapis.com/auth/drive.appdata";
     private static final String USERINFO_EMAIL_SCOPE =
         "https://www.googleapis.com/auth/userinfo.email";
+    private DriveAuthorizationState authorizationState;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state == null) authorize();
+        authorizationState = new DriveAuthorizationState(
+            state != null && state.getBoolean(STATE_AWAITING_RESOLUTION, false)
+        );
+        if (authorizationState.shouldStartAuthorization()) authorize();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean(
+            STATE_AWAITING_RESOLUTION,
+            authorizationState != null && authorizationState.isAwaitingResolution()
+        );
+        super.onSaveInstanceState(outState);
     }
 
     private void authorize() {
@@ -49,6 +63,7 @@ public final class DriveAuthorizationActivity extends Activity {
         }
         if (result.hasResolution()) {
             try {
+                authorizationState.beginResolution();
                 startIntentSenderForResult(
                     result.getPendingIntent().getIntentSender(),
                     REQUEST_AUTHORIZATION,
@@ -69,6 +84,7 @@ public final class DriveAuthorizationActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQUEST_AUTHORIZATION) return;
+        authorizationState.finishResolution();
         if (resultCode != RESULT_OK || data == null) {
             finishWithError("USER_CANCELLED");
             return;
@@ -83,6 +99,7 @@ public final class DriveAuthorizationActivity extends Activity {
     }
 
     private void finishWithToken(String token) {
+        authorizationState.finishResolution();
         if (token == null || token.isEmpty()) {
             finishWithError("AUTH_REQUIRED");
             return;
@@ -94,6 +111,7 @@ public final class DriveAuthorizationActivity extends Activity {
     }
 
     private void finishWithError(String code) {
+        if (authorizationState != null) authorizationState.finishResolution();
         Intent result = new Intent();
         result.putExtra(EXTRA_ERROR, code);
         setResult(RESULT_CANCELED, result);

@@ -23,6 +23,7 @@
     // ---------------------------------------------------------------------
 
     var VERSION = 1;
+    var STORE_GENERATION_MARKER = '__icExpenseStoreGeneration';
 
     var TYPES = ['expense', 'income', 'transfer', 'refund', 'reversal'];
     var STATUSES = [
@@ -648,6 +649,24 @@
         return 'exp';
     }
 
+    function copyStoreGeneration(source, target) {
+        if (!source || !target || !hasOwn(source, STORE_GENERATION_MARKER)) return target;
+        var generation = Number(source[STORE_GENERATION_MARKER]);
+        if (!isFinite(generation) || generation < 0 || Math.floor(generation) !== generation) {
+            return target;
+        }
+        try {
+            Object.defineProperty(target, STORE_GENERATION_MARKER, {
+                value: generation,
+                configurable: true,
+                enumerable: false
+            });
+        } catch (e) {
+            // The marker is only an optimistic concurrency hint.
+        }
+        return target;
+    }
+
     function normalizeTransaction(raw, now) {
         if (!isPlainObject(raw)) return null;
 
@@ -718,6 +737,7 @@
             record.transferDirection = null;
         }
 
+        copyStoreGeneration(raw, record);
         return record;
     }
 
@@ -1225,6 +1245,7 @@
     function updateTransaction(existing, patch, now) {
         if (!isPlainObject(existing)) return null;
         var merged = extend({}, existing);
+        copyStoreGeneration(existing, merged);
         if (isPlainObject(patch)) {
             for (var key in patch) {
                 if (hasOwn(patch, key)) merged[key] = patch[key];
@@ -1239,6 +1260,7 @@
     function softDeleteTransaction(record, now) {
         if (!isPlainObject(record)) return null;
         var copy = extend({}, record);
+        copyStoreGeneration(record, copy);
         var ts = nowMs(now);
         copy.deletedAt = new Date(ts).toISOString();
         copy.updatedAt = copy.deletedAt;
@@ -1249,6 +1271,7 @@
     function restoreTransaction(record, now) {
         if (!isPlainObject(record)) return null;
         var copy = extend({}, record);
+        copyStoreGeneration(record, copy);
         var ts = nowMs(now);
         copy.deletedAt = null;
         copy.updatedAt = new Date(ts).toISOString();
@@ -2528,15 +2551,15 @@
                 order.push(date);
             }
             map[date].records.push(record);
-            if (record.status !== 'completed') continue;
             var amount = toInteger(record.amountMinor);
             if (amount == null || amount <= 0) continue;
             if (REFUND_TYPES.indexOf(record.type) !== -1) {
+                if (record.status !== 'completed') continue;
                 map[date].refundedMinor += amount;
             } else if (record.type === 'expense' &&
                 SPEND_STATUSES.indexOf(String(record.status)) !== -1) {
                 map[date].spentMinor += amount;
-            } else if (record.type === 'income') {
+            } else if (record.type === 'income' && record.status === 'completed') {
                 map[date].receivedMinor += amount;
             }
         }
@@ -2878,7 +2901,9 @@
     function rupeesToMinor(value) {
         var n = Number(value);
         if (!isFinite(n) || n < 0) return 0;
-        return Math.round(n * 100);
+        var scaled = n * 100;
+        if (!isFinite(scaled) || scaled > Number.MAX_SAFE_INTEGER) return 0;
+        return Math.floor(scaled + 0.5 + Number.EPSILON * Math.max(1, scaled));
     }
 
     function personPartyKeyFromName(displayName, phoneLabel) {
@@ -3843,7 +3868,9 @@
                     continue;
                 }
                 var record = normalizeTransaction(raw);
-                if (!record || record.amountMinor <= 0 || !normalizeDate(record.date) ||
+                if (!record || record.amountMinor <= 0 ||
+                    record.amountMinor > MAX_AMOUNT_MINOR ||
+                    !normalizeDate(record.date) ||
                     TYPES.indexOf(record.type) === -1) {
                     result.skipped += 1;
                     warnings.push({ code: 'SKIPPED_RECORD', message: 'Skipped invalid record ' + raw.id });
@@ -3909,6 +3936,50 @@
                 message: 'Backup contains more than ' + BACKUP_MAX_EXPENSES + ' expenses; extras were skipped'
             });
         }
+
+        var backupRecordsById = Object.create(null);
+        var acceptedRefundRecords = [];
+        var refundCandidates = [];
+        for (var bi = 0; bi < ordered.length; bi++) {
+            var backupRecord = ordered[bi];
+            backupRecordsById[backupRecord.id] = backupRecord;
+            if (REFUND_TYPES.indexOf(backupRecord.type) !== -1) {
+                refundCandidates.push(backupRecord);
+            } else {
+                acceptedRefundRecords.push(backupRecord);
+            }
+        }
+        // Check refunds cumulatively in a deterministic order so one invalid,
+        // oversized refund does not cause every linked refund to be discarded.
+        refundCandidates.sort(function (a, b) {
+            var dateOrder = compareText(a.date, b.date);
+            if (dateOrder) return dateOrder;
+            return compareText(a.id, b.id);
+        });
+        var acceptedRefundIds = Object.create(null);
+        for (var ri = 0; ri < refundCandidates.length; ri++) {
+            var candidate = refundCandidates[ri];
+            var original = backupRecordsById[candidate.originalTransactionId];
+            var refundCheck = validateRefundLink(
+                original,
+                candidate.amountMinor,
+                acceptedRefundRecords
+            );
+            if (!refundCheck.ok) {
+                result.skipped += 1;
+                warnings.push({
+                    code: 'SKIPPED_REFUND',
+                    message: 'Skipped refund with an invalid original or amount ' + candidate.id
+                });
+                continue;
+            }
+            acceptedRefundRecords.push(candidate);
+            acceptedRefundIds[candidate.id] = true;
+        }
+        ordered = ordered.filter(function (record) {
+            return REFUND_TYPES.indexOf(record.type) === -1 ||
+                acceptedRefundIds[record.id] === true;
+        });
 
         for (var m = 0; m < ordered.length; m++) {
             var item = ordered[m];
@@ -4166,6 +4237,7 @@
 
     return {
         VERSION: VERSION,
+        STORE_GENERATION_MARKER: STORE_GENERATION_MARKER,
         TYPES: TYPES,
         STATUSES: STATUSES,
         SPEND_STATUSES: SPEND_STATUSES,

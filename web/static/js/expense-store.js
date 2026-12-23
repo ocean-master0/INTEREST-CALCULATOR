@@ -32,6 +32,11 @@
     var STORE_META = 'meta';
     var STORE_MONTHS = 'months';
     var STORE_DRAFTS = 'drafts';
+    var REPOSITORY_REVISION_KEY = '__expense_store_revision__';
+    var STORE_GENERATION_KEY = '__expense_store_generation__';
+    var FALLBACK_LOCK_KEY = '__expense_store_fallback_lock__';
+    var FALLBACK_LOCK_LEASE_MS = 30000;
+    var FALLBACK_LOCK_RETRY_MS = 40;
 
     var DRAFT_LIMIT = 20;
     var DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -379,6 +384,10 @@
             totalCount: 0,
             cache: Object.create(null),
             monthChains: Object.create(null),
+            writeChain: Promise.resolve(),
+            revision: null,
+            storeGeneration: null,
+            fallbackLockToken: null,
             draftChain: null,
             budgetChain: null,
             recurringChain: null,
@@ -547,39 +556,85 @@
             });
         }
 
-        function idbPut(name, value) {
+        function idbWriteOperation(name, operation) {
             return openDatabase().then(function () {
-                var tx = state.db.transaction(name, 'readwrite');
-                var done = transactionDone(tx, 'DB_WRITE_FAILED', 'The expense database could not be updated');
-                tx.objectStore(name).put(value);
+                var lockToken = state.fallbackLockToken;
+                var names = lockToken && name !== STORE_META
+                    ? [name, STORE_META]
+                    : [name];
+                var tx = state.db.transaction(names, 'readwrite');
+                var done = transactionDone(
+                    tx,
+                    'DB_WRITE_FAILED',
+                    'The expense database could not be updated'
+                );
+                var lostLock = false;
+                var operationError = null;
+
+                function perform() {
+                    try {
+                        operation(tx.objectStore(name));
+                    } catch (error) {
+                        operationError = error;
+                        try { tx.abort(); } catch (e) {}
+                    }
+                }
+
+                if (!lockToken) {
+                    perform();
+                } else {
+                    var lockStore = tx.objectStore(STORE_META);
+                    var request = lockStore.get(FALLBACK_LOCK_KEY);
+                    request.onsuccess = function () {
+                        var lease = request.result;
+                        if (!lease || lease.owner !== lockToken) {
+                            lostLock = true;
+                            try { tx.abort(); } catch (e) {}
+                            return;
+                        }
+                        lease.expiresAt = Date.now() + FALLBACK_LOCK_LEASE_MS;
+                        lockStore.put(lease);
+                        perform();
+                    };
+                }
+
                 return done.then(function (result) {
                     notifyChanged(name);
                     return result;
+                }, function (error) {
+                    if (lostLock) {
+                        throw new StoreError(
+                            'DB_LOCK_LOST',
+                            'The expense database lock expired before this change could be saved'
+                        );
+                    }
+                    if (operationError) {
+                        throw mapIdbError(
+                            operationError,
+                            'DB_WRITE_FAILED',
+                            'The expense database could not be updated'
+                        );
+                    }
+                    throw error;
                 });
+            });
+        }
+
+        function idbPut(name, value) {
+            return idbWriteOperation(name, function (store) {
+                store.put(value);
             });
         }
 
         function idbDelete(name, key) {
-            return openDatabase().then(function () {
-                var tx = state.db.transaction(name, 'readwrite');
-                var done = transactionDone(tx, 'DB_WRITE_FAILED', 'The expense database could not be updated');
-                tx.objectStore(name).delete(key);
-                return done.then(function (result) {
-                    notifyChanged(name);
-                    return result;
-                });
+            return idbWriteOperation(name, function (store) {
+                store.delete(key);
             });
         }
 
         function idbClear(name) {
-            return openDatabase().then(function () {
-                var tx = state.db.transaction(name, 'readwrite');
-                var done = transactionDone(tx, 'DB_WRITE_FAILED', 'The expense database could not be updated');
-                tx.objectStore(name).clear();
-                return done.then(function (result) {
-                    notifyChanged(name);
-                    return result;
-                });
+            return idbWriteOperation(name, function (store) {
+                store.clear();
             });
         }
 
@@ -730,7 +785,10 @@
                     throw error;
                 });
             }).then(function () {
-                return refreshMonthMeta();
+                return readStoreGeneration().then(function (generation) {
+                    state.storeGeneration = generation;
+                    return refreshMonthMeta();
+                });
             }).then(function (entries) {
                 if (state.locked) return null;
                 if (!canWriteNow()) {
@@ -852,6 +910,313 @@
                 if (state.draftChain === tail) state.draftChain = null;
             });
             return next;
+        }
+
+        function invalidateRepositoryCache() {
+            state.cache = Object.create(null);
+            state.catalog = null;
+            state.settings = null;
+            state.budgets = null;
+            state.recurring = null;
+            state.people = null;
+            return true;
+        }
+
+        function readRepositoryRevision() {
+            return idbGet(STORE_META, REPOSITORY_REVISION_KEY).then(function (record) {
+                if (!record) return 0;
+                var revision = Number(record.revision);
+                if (!isFinite(revision) || revision < 0 ||
+                    Math.floor(revision) !== revision || revision > 9007199254740991) {
+                    throw new StoreError('DB_CORRUPT', 'The expense store revision is invalid');
+                }
+                return revision;
+            });
+        }
+
+        function readStoreGeneration() {
+            return idbGet(STORE_META, STORE_GENERATION_KEY).then(function (record) {
+                if (!record) return 0;
+                var generation = Number(record.generation);
+                if (!isFinite(generation) || generation < 0 ||
+                    Math.floor(generation) !== generation || generation > 9007199254740991) {
+                    throw new StoreError('DB_CORRUPT', 'The expense store generation is invalid');
+                }
+                return generation;
+            });
+        }
+
+        function writeStoreGeneration(generation) {
+            return idbPut(STORE_META, {
+                k: STORE_GENERATION_KEY,
+                generation: generation
+            });
+        }
+
+        function advanceStoreGeneration() {
+            return readStoreGeneration().then(function (generation) {
+                var nextGeneration = generation + 1;
+                if (!isFinite(nextGeneration) || nextGeneration > 9007199254740991) {
+                    throw new StoreError(
+                        'DB_LIMIT_REACHED',
+                        'The expense store generation limit was reached'
+                    );
+                }
+                return writeStoreGeneration(nextGeneration).then(function () {
+                    state.storeGeneration = nextGeneration;
+                    return nextGeneration;
+                });
+            });
+        }
+
+        function writeRepositoryRevision(revision) {
+            return idbPut(STORE_META, {
+                k: REPOSITORY_REVISION_KEY,
+                revision: revision
+            });
+        }
+
+        function sharedLockManager() {
+            if (opts.locks !== undefined) return opts.locks;
+            if (typeof navigator !== 'undefined' && navigator.locks) {
+                return navigator.locks;
+            }
+            return null;
+        }
+
+        function executeWithRepositoryRevision(task, lockOptions) {
+            return readRepositoryRevision().then(function (revision) {
+                return readStoreGeneration().then(function (storeGeneration) {
+                    if (state.revision !== revision ||
+                        state.storeGeneration !== storeGeneration) {
+                        state.storeGeneration = storeGeneration;
+                        return invalidateRepositoryCache();
+                    }
+                    state.storeGeneration = storeGeneration;
+                    return false;
+                }).then(function (stale) {
+                    if (stale) {
+                        return refreshMonthMeta().then(function () {
+                            state.revision = revision;
+                            return runTaskWithRevision(task, revision, lockOptions);
+                        });
+                    }
+                    return runTaskWithRevision(task, revision, lockOptions);
+                });
+            });
+        }
+
+        function tryAcquireFallbackLock(token) {
+            return openDatabase().then(function () {
+                var tx = state.db.transaction(STORE_META, 'readwrite');
+                var done = transactionDone(
+                    tx,
+                    'DB_LOCK_FAILED',
+                    'Could not coordinate access to the expense database'
+                );
+                var acquired = false;
+                var store = tx.objectStore(STORE_META);
+                var request = store.get(FALLBACK_LOCK_KEY);
+                request.onsuccess = function () {
+                    var lease = request.result;
+                    var now = Date.now();
+                    if (!lease || !lease.owner ||
+                        !isFinite(Number(lease.expiresAt)) ||
+                        Number(lease.expiresAt) <= now) {
+                        acquired = true;
+                        store.put({
+                            k: FALLBACK_LOCK_KEY,
+                            owner: token,
+                            expiresAt: now + FALLBACK_LOCK_LEASE_MS
+                        });
+                    }
+                };
+                return done.then(function () {
+                    return acquired;
+                });
+            });
+        }
+
+        function acquireFallbackLock(token) {
+            function attempt() {
+                return tryAcquireFallbackLock(token).then(function (acquired) {
+                    if (acquired) return true;
+                    return new Promise(function (resolve) {
+                        setTimeout(resolve, FALLBACK_LOCK_RETRY_MS);
+                    }).then(attempt);
+                });
+            }
+            return attempt();
+        }
+
+        function renewFallbackLock(token) {
+            return openDatabase().then(function () {
+                var tx = state.db.transaction(STORE_META, 'readwrite');
+                var done = transactionDone(
+                    tx,
+                    'DB_LOCK_FAILED',
+                    'Could not renew access to the expense database'
+                );
+                var renewed = false;
+                var store = tx.objectStore(STORE_META);
+                var request = store.get(FALLBACK_LOCK_KEY);
+                request.onsuccess = function () {
+                    var lease = request.result;
+                    if (!lease || lease.owner !== token) return;
+                    lease.expiresAt = Date.now() + FALLBACK_LOCK_LEASE_MS;
+                    renewed = true;
+                    store.put(lease);
+                };
+                return done.then(function () {
+                    return renewed;
+                });
+            });
+        }
+
+        function releaseFallbackLock(token) {
+            return openDatabase().then(function () {
+                var tx = state.db.transaction(STORE_META, 'readwrite');
+                var done = transactionDone(
+                    tx,
+                    'DB_LOCK_FAILED',
+                    'Could not release access to the expense database'
+                );
+                var released = false;
+                var store = tx.objectStore(STORE_META);
+                var request = store.get(FALLBACK_LOCK_KEY);
+                request.onsuccess = function () {
+                    var lease = request.result;
+                    if (!lease || lease.owner !== token) return;
+                    released = true;
+                    store.delete(FALLBACK_LOCK_KEY);
+                };
+                return done.then(function () {
+                    return released;
+                });
+            });
+        }
+
+        function runWithFallbackDatabaseLock(task, lockOptions) {
+            var token = 'exp-lock-' + Date.now().toString(36) + '-' +
+                Math.random().toString(36).slice(2);
+            var heartbeat = null;
+            return acquireFallbackLock(token).then(function () {
+                state.fallbackLockToken = token;
+                heartbeat = setInterval(function () {
+                    renewFallbackLock(token).catch(function () {
+                        // The operation checks its fencing token before each write.
+                    });
+                }, Math.floor(FALLBACK_LOCK_LEASE_MS / 3));
+
+                return executeWithRepositoryRevision(task, lockOptions).then(function (result) {
+                    return renewFallbackLock(token).then(function (held) {
+                        if (!held) {
+                            throw new StoreError(
+                                'DB_LOCK_LOST',
+                                'Access to the expense database changed before the operation finished'
+                            );
+                        }
+                        return result;
+                    });
+                }).then(function (result) {
+                    clearInterval(heartbeat);
+                    heartbeat = null;
+                    state.fallbackLockToken = null;
+                    return releaseFallbackLock(token).then(function () {
+                        return result;
+                    }, function () {
+                        // The lease expires automatically if its release cannot be recorded.
+                        return result;
+                    });
+                }, function (error) {
+                    if (heartbeat != null) clearInterval(heartbeat);
+                    state.fallbackLockToken = null;
+                    return releaseFallbackLock(token).then(function () {
+                        throw error;
+                    }, function () {
+                        throw error;
+                    });
+                });
+            });
+        }
+
+        function runWithSharedDatabaseLock(task, lockOptions) {
+            lockOptions = lockOptions || {};
+            var manager = sharedLockManager();
+            if (!manager || typeof manager.request !== 'function') {
+                // IndexedDB serializes read-write transactions across tabs. The
+                // persisted lease below extends that coordination across the
+                // multiple transactions used by a repository operation.
+                return runWithFallbackDatabaseLock(task, lockOptions);
+            }
+
+            return Promise.resolve().then(function () {
+                return manager.request(
+                    'ic-expense-store:' + dbName,
+                    { mode: lockOptions.mode === 'shared' ? 'shared' : 'exclusive' },
+                    function () {
+                        return executeWithRepositoryRevision(task, lockOptions);
+                    }
+                );
+            });
+        }
+
+        function runTaskWithRevision(task, revision, lockOptions) {
+            if (lockOptions.bumpRevision === false) {
+                state.revision = revision;
+                return task();
+            }
+
+            var nextRevision = revision + 1;
+            if (!isFinite(nextRevision) || nextRevision > 9007199254740991) {
+                return Promise.reject(new StoreError(
+                    'DB_LIMIT_REACHED',
+                    'The expense store revision limit was reached'
+                ));
+            }
+            return writeRepositoryRevision(nextRevision).then(function () {
+                state.revision = nextRevision;
+                return task();
+            });
+        }
+
+        function serializeRead(method, transform) {
+            return function () {
+                var args = arguments;
+                var previousWrites = state.writeChain || Promise.resolve();
+                return previousWrites.then(function () {
+                    return ensureReady();
+                }).then(function () {
+                    return runWithSharedDatabaseLock(function () {
+                        return Promise.resolve(method.apply(null, args)).then(function (result) {
+                            return typeof transform === 'function' ? transform(result) : result;
+                        });
+                    }, { bumpRevision: false, mode: 'shared' });
+                });
+            };
+        }
+
+        function serializeWrite(method, lockOptions) {
+            lockOptions = lockOptions || {};
+            return function () {
+                var args = arguments;
+                var previous = state.writeChain || Promise.resolve();
+                var next = previous.then(function () {
+                    return runWithSharedDatabaseLock(function () {
+                        return method.apply(null, args);
+                    }, lockOptions);
+                }, function () {
+                    return runWithSharedDatabaseLock(function () {
+                        return method.apply(null, args);
+                    }, lockOptions);
+                });
+                state.writeChain = next.then(function () {
+                    return null;
+                }, function () {
+                    return null;
+                });
+                return next;
+            };
         }
 
         function hasPendingWrites() {
@@ -996,6 +1361,209 @@
             });
         }
 
+        function encodeAtomicExpenseChanges(monthChanges, metaValues) {
+            var encodedMonths = [];
+            var encodedMeta = [];
+            return sequence(monthChanges || [], function (change) {
+                var month = change && change.month;
+                var records = change && Array.isArray(change.records) ? change.records : [];
+                if (!isMonthKey(month)) {
+                    throw new StoreError('INVALID_INPUT', 'Atomic expense change has an invalid month');
+                }
+                if (!records.length) {
+                    encodedMonths.push({
+                        month: month,
+                        record: null,
+                        records: [],
+                        warning: null
+                    });
+                    return null;
+                }
+
+                var payload = {
+                    schemaVersion: MONTH_BLOB_VERSION,
+                    month: month,
+                    records: records
+                };
+                var serialized;
+                try {
+                    serialized = JSON.stringify(payload);
+                } catch (error) {
+                    throw new StoreError(
+                        'INVALID_INPUT',
+                        'Expense records could not be serialized'
+                    );
+                }
+                var oversized = serialized.length > MONTH_BLOB_WARN_BYTES;
+                return encryptJson(payload).then(function (encrypted) {
+                    var warning = oversized || encrypted.length > MONTH_BLOB_WARN_BYTES
+                        ? {
+                            code: 'MONTH_TOO_LARGE',
+                            message: 'This month is above 5 MB. Export a backup and archive old records.'
+                        }
+                        : null;
+                    encodedMonths.push({
+                        month: month,
+                        record: {
+                            m: month,
+                            v: MONTH_BLOB_VERSION,
+                            enc: encrypted,
+                            updatedAt: currentTime(),
+                            count: records.length
+                        },
+                        records: records.slice(),
+                        warning: warning
+                    });
+                });
+            }).then(function () {
+                return sequence(metaValues || [], function (entry) {
+                    if (!entry || typeof entry.key !== 'string' || !entry.key) {
+                        throw new StoreError(
+                            'INVALID_INPUT',
+                            'Atomic expense metadata has an invalid key'
+                        );
+                    }
+                    return encryptJson(entry.value).then(function (encrypted) {
+                        encodedMeta.push({
+                            k: entry.key,
+                            enc: encrypted,
+                            updatedAt: currentTime()
+                        });
+                    });
+                });
+            }).then(function () {
+                return {
+                    months: encodedMonths,
+                    meta: encodedMeta
+                };
+            });
+        }
+
+        function commitAtomicExpenseChanges(encoded, options) {
+            options = options || {};
+            return openDatabase().then(function () {
+                var tx = state.db.transaction([STORE_MONTHS, STORE_META], 'readwrite');
+                var done = transactionDone(
+                    tx,
+                    'DB_WRITE_FAILED',
+                    'The expense data could not be updated atomically'
+                );
+                var months = tx.objectStore(STORE_MONTHS);
+                var meta = tx.objectStore(STORE_META);
+                var token = state.fallbackLockToken;
+                var advanceGeneration = options.advanceGeneration === true;
+                var lockLost = false;
+                var commitError = null;
+                var loaded = 0;
+                var requiredReads = (token ? 1 : 0) + (advanceGeneration ? 1 : 0);
+                var lease = null;
+                var currentGeneration = 0;
+                var nextGeneration = null;
+
+                function abortWith(error, lost) {
+                    commitError = error;
+                    lockLost = !!lost;
+                    try { tx.abort(); } catch (e) {}
+                }
+
+                function commit() {
+                    if (token && (!lease || lease.owner !== token)) {
+                        abortWith(new StoreError(
+                            'DB_LOCK_LOST',
+                            'The expense database lock changed before the atomic update could be saved'
+                        ), true);
+                        return;
+                    }
+                    if (advanceGeneration) {
+                        if (!isFinite(currentGeneration) || currentGeneration < 0 ||
+                            Math.floor(currentGeneration) !== currentGeneration ||
+                            currentGeneration >= 9007199254740991) {
+                            abortWith(new StoreError(
+                                'DB_CORRUPT',
+                                'The expense store generation is invalid'
+                            ));
+                            return;
+                        }
+                        nextGeneration = currentGeneration + 1;
+                    }
+
+                    try {
+                        if (lease) {
+                            lease.expiresAt = Date.now() + FALLBACK_LOCK_LEASE_MS;
+                            meta.put(lease);
+                        }
+                        if (advanceGeneration) {
+                            meta.put({
+                                k: STORE_GENERATION_KEY,
+                                generation: nextGeneration
+                            });
+                        }
+                        for (var i = 0; i < encoded.months.length; i++) {
+                            var change = encoded.months[i];
+                            if (change.record) months.put(change.record);
+                            else months.delete(change.month);
+                        }
+                        for (var j = 0; j < encoded.meta.length; j++) {
+                            meta.put(encoded.meta[j]);
+                        }
+                    } catch (error) {
+                        abortWith(error);
+                    }
+                }
+
+                function onLoaded() {
+                    loaded += 1;
+                    if (loaded === requiredReads) commit();
+                }
+
+                if (token) {
+                    var lockRequest = meta.get(FALLBACK_LOCK_KEY);
+                    lockRequest.onsuccess = function () {
+                        lease = lockRequest.result || null;
+                        onLoaded();
+                    };
+                }
+                if (advanceGeneration) {
+                    var generationRequest = meta.get(STORE_GENERATION_KEY);
+                    generationRequest.onsuccess = function () {
+                        var record = generationRequest.result;
+                        currentGeneration = record ? Number(record.generation) : 0;
+                        onLoaded();
+                    };
+                }
+                if (!requiredReads) commit();
+
+                return done.then(function () {
+                    for (var i = 0; i < encoded.months.length; i++) {
+                        var change = encoded.months[i];
+                        if (change.record) state.cache[change.month] = change.records.slice();
+                        else delete state.cache[change.month];
+                    }
+                    if (advanceGeneration) state.storeGeneration = nextGeneration;
+                    if (encoded.months.length) notifyChanged(STORE_MONTHS);
+                    if (encoded.meta.length || advanceGeneration) notifyChanged(STORE_META);
+                    var warnings = [];
+                    for (var j = 0; j < encoded.months.length; j++) {
+                        if (encoded.months[j].warning) warnings.push(encoded.months[j].warning);
+                    }
+                    return {
+                        generation: nextGeneration,
+                        warnings: warnings
+                    };
+                }, function (error) {
+                    if (lockLost) throw commitError;
+                    if (commitError) throw commitError;
+                    throw error;
+                });
+            });
+        }
+
+        function persistAtomicExpenseChanges(monthChanges, metaValues, options) {
+            return encodeAtomicExpenseChanges(monthChanges, metaValues).then(function (encoded) {
+                return commitAtomicExpenseChanges(encoded, options);
+            });
+        }
+
         // -----------------------------------------------------------------
         // Metadata blobs (catalog and settings)
         // -----------------------------------------------------------------
@@ -1034,12 +1602,9 @@
             if (state.catalog) return Promise.resolve(state.catalog);
             return readMetaJson('catalog').then(function (payload) {
                 if (payload == null) {
-                    if (!canWriteNow()) throw lockedError('Vault is read-only');
                     var seed = defaultCatalogValue();
-                    return writeMetaJson('catalog', seed).then(function () {
-                        state.catalog = seed;
-                        return seed;
-                    });
+                    state.catalog = seed;
+                    return seed;
                 }
                 var catalog = normalizeCatalogValue(payload);
                 state.catalog = catalog;
@@ -1072,12 +1637,9 @@
             if (state.settings) return Promise.resolve(state.settings);
             return readMetaJson('settings').then(function (payload) {
                 if (payload == null) {
-                    if (!canWriteNow()) throw lockedError('Vault is read-only');
                     var seed = defaultSettings(currentTime());
-                    return writeMetaJson('settings', seed).then(function () {
-                        state.settings = seed;
-                        return seed;
-                    });
+                    state.settings = seed;
+                    return seed;
                 }
                 var settings = normalizeSettings(payload, currentTime());
                 state.settings = settings;
@@ -1438,7 +2000,11 @@
         }
 
         function monthCount() {
-            return state.monthCount;
+            return ensureReady().then(function () {
+                return refreshMonthMeta();
+            }).then(function (entries) {
+                return entries.length;
+            });
         }
 
         // -----------------------------------------------------------------
@@ -1484,6 +2050,32 @@
                 if (indexOfRecord(state.cache[keys[i]], id) !== -1) return keys[i];
             }
             return null;
+        }
+
+        function decorateTransactionForRead(record) {
+            if (!record) return null;
+            var copy = cloneJson(record);
+            if (state.storeGeneration != null) {
+                try {
+                    Object.defineProperty(copy, core.STORE_GENERATION_MARKER, {
+                        value: state.storeGeneration,
+                        configurable: true,
+                        enumerable: false
+                    });
+                } catch (e) {
+                    // A read without an optimistic token remains readable.
+                }
+            }
+            return copy;
+        }
+
+        function decorateTransactionsForRead(records) {
+            var list = Array.isArray(records) ? records : [];
+            var out = [];
+            for (var i = 0; i < list.length; i++) {
+                out.push(decorateTransactionForRead(list[i]));
+            }
+            return out;
         }
 
         function findMonthForId(id) {
@@ -1589,18 +2181,123 @@
         // Transaction writes
         // -----------------------------------------------------------------
 
+        function validateRefundForWrite(record) {
+            if (!record) {
+                return Promise.resolve();
+            }
+            if (record.type !== 'refund' && record.type !== 'reversal') {
+                if (Number(record.revision) > 1 || record.deletedAt || cachedMonthForId(record.id)) {
+                    return validateExistingRefundsForOriginal(record);
+                }
+                return Promise.resolve();
+            }
+            return allTransactions().then(function (records) {
+                var original = null;
+                for (var i = 0; i < records.length; i++) {
+                    if (records[i] && records[i].id === record.originalTransactionId) {
+                        original = records[i];
+                        break;
+                    }
+                }
+                var check = core.validateRefundLink(
+                    original,
+                    record.amountMinor,
+                    records,
+                    { excludeId: record.id }
+                );
+                if (!check.ok) {
+                    throw new StoreError(
+                        'INVALID_INPUT',
+                        'Refund is not valid for the original expense',
+                        { errors: check.errors }
+                    );
+                }
+            });
+        }
+
+        function validateExistingRefundsForOriginal(original) {
+            return allTransactions().then(function (records) {
+                var linked = [];
+                for (var i = 0; i < records.length; i++) {
+                    var candidate = records[i];
+                    if (!candidate || candidate.deletedAt ||
+                        (candidate.type !== 'refund' && candidate.type !== 'reversal') ||
+                        candidate.originalTransactionId !== original.id) {
+                        continue;
+                    }
+                    linked.push(candidate);
+                }
+                if (!linked.length) return;
+
+                for (var j = 0; j < linked.length; j++) {
+                    var check = core.validateRefundLink(
+                        original,
+                        linked[j].amountMinor,
+                        records,
+                        { excludeId: linked[j].id }
+                    );
+                    if (!check.ok) {
+                        throw new StoreError(
+                            'REFUND_ORIGINAL_PROTECTED',
+                            'The original transaction change would invalidate a linked refund',
+                            {
+                                originalId: original.id,
+                                refundId: linked[j].id,
+                                errors: check.errors
+                            }
+                        );
+                    }
+                }
+            });
+        }
+
+        function validateOriginalCanBeDeleted(original) {
+            if (!original) return Promise.resolve();
+            return allTransactions().then(function (records) {
+                var linkedIds = [];
+                for (var i = 0; i < records.length; i++) {
+                    var candidate = records[i];
+                    if (candidate && !candidate.deletedAt &&
+                        (candidate.type === 'refund' || candidate.type === 'reversal') &&
+                        candidate.originalTransactionId === original.id) {
+                        linkedIds.push(candidate.id);
+                    }
+                }
+                if (linkedIds.length) {
+                    throw new StoreError(
+                        'REFUND_ORIGINAL_PROTECTED',
+                        'Delete or void linked refunds before deleting the original expense',
+                        { originalId: original.id, refundIds: linkedIds }
+                    );
+                }
+            });
+        }
+
         function putTransaction(transaction, options) {
             var putOptions = isPlainObject(options) ? options : {};
+            var expectedStoreGeneration = transaction && transaction[core.STORE_GENERATION_MARKER];
 
             return requireWritable().then(function () {
                 if (!isPlainObject(transaction)) {
                     throw new StoreError('INVALID_INPUT', 'Transaction must be an object');
+                }
+                if (expectedStoreGeneration != null &&
+                    Number(expectedStoreGeneration) !== state.storeGeneration) {
+                    throw new StoreError(
+                        'STALE_RECORD',
+                        'This transaction changed during a restore. Reload it before saving.',
+                        {
+                            expectedGeneration: Number(expectedStoreGeneration),
+                            currentGeneration: state.storeGeneration
+                        }
+                    );
                 }
 
                 var record = core.normalizeTransaction(transaction);
                 if (!record) {
                     throw new StoreError('INVALID_INPUT', 'Transaction could not be normalized');
                 }
+                delete record[core.STORE_GENERATION_MARKER];
                 var validation = core.validateTransaction(record);
                 if (!validation.ok) {
                     throw new StoreError('INVALID_INPUT', 'Transaction is invalid', {
@@ -1609,47 +2306,49 @@
                     });
                 }
 
-                var month = core.monthKey(record.date);
-                if (!month) {
-                    throw new StoreError('INVALID_INPUT', 'Transaction date is invalid', {
-                        errors: [{ field: 'date', code: 'DATE_INVALID', message: 'Date is invalid' }]
-                    });
-                }
-
-                var previousMonth = cleanId(putOptions.previousMonth);
-                if (previousMonth && !isMonthKey(previousMonth)) {
-                    throw new StoreError('INVALID_INPUT', 'previousMonth must be YYYY-MM');
-                }
-
-                var revision = Number(record.revision);
-                if (!isFinite(revision) || revision < 1) revision = 1;
-
-                var findPrevious;
-                if (previousMonth) {
-                    findPrevious = Promise.resolve(previousMonth);
-                } else {
-                    var cachedMonth = cachedMonthForId(record.id);
-                    if (cachedMonth) {
-                        findPrevious = Promise.resolve(cachedMonth);
-                    } else if (revision > 1) {
-                        findPrevious = flush().then(function () {
-                            return findMonthForId(record.id);
+                return validateRefundForWrite(record).then(function () {
+                    var month = core.monthKey(record.date);
+                    if (!month) {
+                        throw new StoreError('INVALID_INPUT', 'Transaction date is invalid', {
+                            errors: [{ field: 'date', code: 'DATE_INVALID', message: 'Date is invalid' }]
                         });
-                    } else {
-                        findPrevious = Promise.resolve(null);
                     }
-                }
 
-                return findPrevious.then(function (oldMonth) {
-                    if (!isMonthKey(oldMonth)) oldMonth = null;
-                    var months = oldMonth && oldMonth !== month ? [month, oldMonth] : [month];
-                    return runChained(months, function () {
-                        return putTransactionLocked(
-                            record,
-                            month,
-                            oldMonth,
-                            validation.warnings
-                        );
+                    var previousMonth = cleanId(putOptions.previousMonth);
+                    if (previousMonth && !isMonthKey(previousMonth)) {
+                        throw new StoreError('INVALID_INPUT', 'previousMonth must be YYYY-MM');
+                    }
+
+                    var revision = Number(record.revision);
+                    if (!isFinite(revision) || revision < 1) revision = 1;
+
+                    var findPrevious;
+                    if (previousMonth) {
+                        findPrevious = Promise.resolve(previousMonth);
+                    } else {
+                        var cachedMonth = cachedMonthForId(record.id);
+                        if (cachedMonth) {
+                            findPrevious = Promise.resolve(cachedMonth);
+                        } else if (revision > 1) {
+                            findPrevious = flush().then(function () {
+                                return findMonthForId(record.id);
+                            });
+                        } else {
+                            findPrevious = Promise.resolve(null);
+                        }
+                    }
+
+                    return findPrevious.then(function (oldMonth) {
+                        if (!isMonthKey(oldMonth)) oldMonth = null;
+                        var months = oldMonth && oldMonth !== month ? [month, oldMonth] : [month];
+                        return runChained(months, function () {
+                            return putTransactionLocked(
+                                record,
+                                month,
+                                oldMonth,
+                                validation.warnings
+                            );
+                        });
                     });
                 });
             });
@@ -1687,44 +2386,43 @@
                 if (at === -1) destination.push(record);
                 else destination[at] = record;
 
-                return persistMonth(month, destination).then(function (written) {
-                    if (written.warning) warnings.push(written.warning);
+                var result = {
+                    ok: true,
+                    record: record,
+                    month: month,
+                    previousMonth: oldMonth || null,
+                    moved: !!(oldMonth && oldMonth !== month),
+                    warnings: warnings
+                };
 
-                    var result = {
-                        ok: true,
-                        record: record,
-                        month: month,
-                        previousMonth: oldMonth || null,
-                        moved: !!(oldMonth && oldMonth !== month),
-                        warnings: warnings
-                    };
-
-                    if (!oldMonth || oldMonth === month) {
+                if (!oldMonth || oldMonth === month) {
+                    return persistMonth(month, destination).then(function (written) {
+                        if (written.warning) warnings.push(written.warning);
                         return refreshMonthMeta().then(function () {
                             return result;
                         });
-                    }
+                    });
+                }
 
-                    return loadMonthInternal(oldMonth).then(function (sourceLoaded) {
-                        var source = sourceLoaded.slice();
-                        var sourceAt = indexOfRecord(source, record.id);
-                        if (sourceAt === -1) {
-                            return refreshMonthMeta().then(function () {
-                                return result;
-                            });
-                        }
+                return loadMonthInternal(oldMonth).then(function (sourceLoaded) {
+                    var source = sourceLoaded.slice();
+                    var sourceAt = indexOfRecord(source, record.id);
+                    var changes = [{ month: month, records: destination }];
+                    if (sourceAt !== -1) {
                         source.splice(sourceAt, 1);
-                        return persistMonth(oldMonth, source).then(function () {
-                            return refreshMonthMeta().then(function () {
-                                return result;
-                            });
+                        changes.push({ month: oldMonth, records: source });
+                    }
+                    return persistAtomicExpenseChanges(changes, [], {}).then(function (written) {
+                        warnings.push.apply(warnings, written.warnings);
+                        return refreshMonthMeta().then(function () {
+                            return result;
                         });
                     });
                 });
             });
         }
 
-        function deleteTransaction(id, month, hard) {
+        function deleteTransaction(id, month, hard, expectedStoreGeneration) {
             var recordId = cleanId(id);
             if (!recordId) {
                 return Promise.reject(new StoreError('INVALID_INPUT', 'Transaction id is required'));
@@ -1737,6 +2435,33 @@
                 if (useMonth) return useMonth;
                 return flush().then(function () {
                     return findMonthForId(recordId);
+                });
+            }).then(function (targetMonth) {
+                if (!isMonthKey(targetMonth)) {
+                    throw new StoreError('NOT_FOUND', 'Transaction was not found');
+                }
+                return loadMonthInternal(targetMonth).then(function (records) {
+                    var targetAt = indexOfRecord(records, recordId);
+                    if (targetAt === -1) {
+                        throw new StoreError('NOT_FOUND', 'Transaction was not found', {
+                            id: recordId,
+                            month: targetMonth
+                        });
+                    }
+                    if (expectedStoreGeneration != null &&
+                        Number(expectedStoreGeneration) !== state.storeGeneration) {
+                        throw new StoreError(
+                            'STALE_RECORD',
+                            'This transaction changed during a restore. Reload it before deleting.',
+                            {
+                                expectedGeneration: Number(expectedStoreGeneration),
+                                currentGeneration: state.storeGeneration
+                            }
+                        );
+                    }
+                    return validateOriginalCanBeDeleted(records[targetAt]).then(function () {
+                        return targetMonth;
+                    });
                 });
             }).then(function (targetMonth) {
                 if (!isMonthKey(targetMonth)) {
@@ -1808,10 +2533,21 @@
             var nowTs = now == null ? currentTime() : nowMs(now);
             var cutoff = nowTs - Math.floor(dayCount * 24 * 60 * 60 * 1000);
             var removed = 0;
+            var protectedOriginals = Object.create(null);
 
             return requireWritable().then(function () {
                 return flush();
             }).then(function () {
+                return allTransactions();
+            }).then(function (allRecords) {
+                for (var i = 0; i < allRecords.length; i++) {
+                    var candidate = allRecords[i];
+                    if (candidate && !candidate.deletedAt &&
+                        (candidate.type === 'refund' || candidate.type === 'reversal') &&
+                        candidate.originalTransactionId) {
+                        protectedOriginals[candidate.originalTransactionId] = true;
+                    }
+                }
                 return refreshMonthMeta();
             }).then(function (entries) {
                 return sequence(entries, function (entry) {
@@ -1819,10 +2555,11 @@
                         return loadMonthInternal(entry.m).then(function (records) {
                             var kept = [];
                             var changed = false;
-                            for (var i = 0; i < records.length; i++) {
-                                var record = records[i];
+                            for (var j = 0; j < records.length; j++) {
+                                var record = records[j];
+                                var hasLiveRefund = record && protectedOriginals[record.id];
                                 if (record && record.deletedAt &&
-                                    parseIsoMs(record.deletedAt) <= cutoff) {
+                                    parseIsoMs(record.deletedAt) <= cutoff && !hasLiveRefund) {
                                     removed += 1;
                                     changed = true;
                                 } else {
@@ -2249,6 +2986,7 @@
                 idbGet(STORE_META, BUDGETS_META_KEY),
                 idbGet(STORE_META, RECURRING_META_KEY),
                 idbGet(STORE_META, PEOPLE_META_KEY),
+                idbGet(STORE_META, STORE_GENERATION_KEY),
                 includeDrafts ? idbGetAll(STORE_DRAFTS) : Promise.resolve(null)
             ]).then(function (values) {
                 return {
@@ -2258,7 +2996,8 @@
                     budgets: values[3] || null,
                     recurring: values[4] || null,
                     people: values[5] || null,
-                    drafts: values[6]
+                    storeGeneration: values[6] || null,
+                    drafts: values[7]
                 };
             });
         }
@@ -2284,6 +3023,8 @@
             }).then(function () {
                 return restoreMetaRaw(PEOPLE_META_KEY, snapshot.people);
             }).then(function () {
+                return restoreMetaRaw(STORE_GENERATION_KEY, snapshot.storeGeneration);
+            }).then(function () {
                 if (!snapshot.drafts) return null;
                 return idbClear(STORE_DRAFTS).then(function () {
                     return sequence(snapshot.drafts, function (draft) {
@@ -2297,13 +3038,18 @@
                 state.budgets = null;
                 state.recurring = null;
                 state.people = null;
+                var generation = snapshot.storeGeneration
+                    ? Number(snapshot.storeGeneration.generation)
+                    : 0;
+                state.storeGeneration = isFinite(generation) && generation >= 0
+                    ? generation : 0;
                 return refreshMonthMeta();
             });
         }
 
         function runWithRollback(task, includeDrafts) {
             return snapshotRaw(includeDrafts).then(function (snapshot) {
-                return task().then(function (result) {
+                return advanceStoreGeneration().then(task).then(function (result) {
                     return result;
                 }, function (error) {
                     return restoreRaw(snapshot).then(function () {
@@ -2311,6 +3057,288 @@
                     }, function () {
                         throw error;
                     });
+                });
+            });
+        }
+
+        function encodeReplacement(prepared, validation) {
+            var warnings = prepared.warnings.slice();
+            var monthRecords = [];
+            var metaRecords = [];
+            var monthKeys = Object.keys(prepared.months).sort();
+            var metaValues = [
+                { key: 'catalog', value: prepared.catalog },
+                { key: 'settings', value: prepared.settings },
+                {
+                    key: BUDGETS_META_KEY,
+                    value: {
+                        version: SCHEMA_VERSION,
+                        budgets: core.normalizeBudgets(validation.budgets || [])
+                    }
+                },
+                {
+                    key: RECURRING_META_KEY,
+                    value: {
+                        version: SCHEMA_VERSION,
+                        rules: core.normalizeRecurringRules(validation.recurring || [])
+                    }
+                },
+                {
+                    key: PEOPLE_META_KEY,
+                    value: {
+                        version: SCHEMA_VERSION,
+                        people: core.normalizePeople(validation.people || [])
+                    }
+                }
+            ];
+
+            return sequence(monthKeys, function (month) {
+                var records = prepared.months[month];
+                var payload = {
+                    schemaVersion: MONTH_BLOB_VERSION,
+                    month: month,
+                    records: records
+                };
+                var serialized;
+                try {
+                    serialized = JSON.stringify(payload);
+                } catch (error) {
+                    throw new StoreError(
+                        'INVALID_INPUT',
+                        'Expense records could not be serialized'
+                    );
+                }
+                var plainWarning = serialized.length > MONTH_BLOB_WARN_BYTES;
+                return encryptJson(payload).then(function (encrypted) {
+                    if (plainWarning || encrypted.length > MONTH_BLOB_WARN_BYTES) {
+                        warnings.push({
+                            code: 'MONTH_TOO_LARGE',
+                            message: 'This month is above 5 MB. Export a backup and archive old records.'
+                        });
+                    }
+                    monthRecords.push({
+                        m: month,
+                        v: MONTH_BLOB_VERSION,
+                        enc: encrypted,
+                        updatedAt: currentTime(),
+                        count: records.length
+                    });
+                });
+            }).then(function () {
+                return sequence(metaValues, function (entry) {
+                    return encryptJson(entry.value).then(function (encrypted) {
+                        metaRecords.push({
+                            k: entry.key,
+                            enc: encrypted,
+                            updatedAt: currentTime()
+                        });
+                    });
+                });
+            }).then(function () {
+                return {
+                    monthRecords: monthRecords,
+                    metaRecords: metaRecords,
+                    warnings: warnings,
+                    budgetValue: metaValues[2].value,
+                    recurringValue: metaValues[3].value,
+                    peopleValue: metaValues[4].value
+                };
+            });
+        }
+
+        function commitReplacementAtomically(encoded) {
+            return openDatabase().then(function () {
+                var tx = state.db.transaction(
+                    [STORE_MONTHS, STORE_META, STORE_DRAFTS],
+                    'readwrite'
+                );
+                var done = transactionDone(
+                    tx,
+                    'DB_WRITE_FAILED',
+                    'The expense backup could not be restored'
+                );
+                var months = tx.objectStore(STORE_MONTHS);
+                var meta = tx.objectStore(STORE_META);
+                var drafts = tx.objectStore(STORE_DRAFTS);
+                var token = state.fallbackLockToken;
+                var lockLost = false;
+                var commitError = null;
+                var loaded = 0;
+                var requiredReads = token ? 3 : 2;
+                var currentRevision = 0;
+                var currentGeneration = 0;
+                var lease = null;
+                var nextRevision = 0;
+                var nextGeneration = 0;
+
+                function abortWith(error, lost) {
+                    commitError = error;
+                    lockLost = !!lost;
+                    try { tx.abort(); } catch (e) {}
+                }
+
+                function beginCommit() {
+                    if (token && (!lease || lease.owner !== token)) {
+                        abortWith(new StoreError(
+                            'DB_LOCK_LOST',
+                            'The expense database lock changed before the backup could be restored'
+                        ), true);
+                        return;
+                    }
+
+                    if (!isFinite(currentRevision) || currentRevision < 0 ||
+                        Math.floor(currentRevision) !== currentRevision ||
+                        currentRevision >= 9007199254740991 ||
+                        !isFinite(currentGeneration) || currentGeneration < 0 ||
+                        Math.floor(currentGeneration) !== currentGeneration ||
+                        currentGeneration >= 9007199254740991) {
+                        abortWith(new StoreError(
+                            'DB_CORRUPT',
+                            'The expense store revision or generation is invalid'
+                        ));
+                        return;
+                    }
+
+                    nextRevision = currentRevision + 1;
+                    nextGeneration = currentGeneration + 1;
+                    if (lease) {
+                        lease.expiresAt = Date.now() + FALLBACK_LOCK_LEASE_MS;
+                        meta.put(lease);
+                    }
+
+                    months.clear();
+                    drafts.clear();
+                    function shouldPreserveMeta(entry) {
+                        return !entry || entry.k === 'schema' ||
+                            entry.k === REPOSITORY_REVISION_KEY ||
+                            entry.k === STORE_GENERATION_KEY ||
+                            entry.k === FALLBACK_LOCK_KEY;
+                    }
+
+                    function writeReplacementRecords() {
+                        for (var j = 0; j < encoded.monthRecords.length; j++) {
+                            months.put(encoded.monthRecords[j]);
+                        }
+                        for (var k = 0; k < encoded.metaRecords.length; k++) {
+                            meta.put(encoded.metaRecords[k]);
+                        }
+                        meta.put({
+                            k: REPOSITORY_REVISION_KEY,
+                            revision: nextRevision
+                        });
+                        meta.put({
+                            k: STORE_GENERATION_KEY,
+                            generation: nextGeneration
+                        });
+                    }
+
+                    if (typeof meta.getAll === 'function') {
+                        var entriesRequest = meta.getAll();
+                        entriesRequest.onsuccess = function () {
+                            var entries = entriesRequest.result || [];
+                            for (var i = 0; i < entries.length; i++) {
+                                if (!shouldPreserveMeta(entries[i])) {
+                                    meta.delete(entries[i].k);
+                                }
+                            }
+                            writeReplacementRecords();
+                        };
+                    } else {
+                        var cursorRequest = meta.openCursor();
+                        cursorRequest.onsuccess = function () {
+                            var cursor = cursorRequest.result;
+                            if (!cursor) {
+                                writeReplacementRecords();
+                                return;
+                            }
+                            if (!shouldPreserveMeta(cursor.value)) {
+                                cursor.delete();
+                            }
+                            cursor.continue();
+                        };
+                    }
+                }
+
+                function onLoaded() {
+                    loaded += 1;
+                    if (loaded === requiredReads) beginCommit();
+                }
+
+                var revisionRequest = meta.get(REPOSITORY_REVISION_KEY);
+                revisionRequest.onsuccess = function () {
+                    var record = revisionRequest.result;
+                    currentRevision = record ? Number(record.revision) : 0;
+                    onLoaded();
+                };
+                var generationRequest = meta.get(STORE_GENERATION_KEY);
+                generationRequest.onsuccess = function () {
+                    var record = generationRequest.result;
+                    currentGeneration = record ? Number(record.generation) : 0;
+                    onLoaded();
+                };
+                if (token) {
+                    var lockRequest = meta.get(FALLBACK_LOCK_KEY);
+                    lockRequest.onsuccess = function () {
+                        lease = lockRequest.result || null;
+                        onLoaded();
+                    };
+                }
+
+                return done.then(function () {
+                    notifyChanged(STORE_MONTHS);
+                    notifyChanged(STORE_META);
+                    return {
+                        revision: nextRevision,
+                        generation: nextGeneration
+                    };
+                }, function (error) {
+                    if (lockLost) throw commitError;
+                    if (commitError) throw commitError;
+                    throw error;
+                });
+            });
+        }
+
+        function replaceAllWithoutSharedLocks(prepared, validation) {
+            var warnings = [];
+            return encodeReplacement(prepared, validation).then(function (encoded) {
+                warnings = encoded.warnings;
+                return commitReplacementAtomically(encoded);
+            }).then(function (versions) {
+                state.revision = versions.revision;
+                state.storeGeneration = versions.generation;
+                state.cache = Object.create(null);
+                var monthKeys = Object.keys(prepared.months);
+                for (var i = 0; i < monthKeys.length; i++) {
+                    state.cache[monthKeys[i]] = prepared.months[monthKeys[i]].slice();
+                }
+                state.catalog = prepared.catalog;
+                state.settings = validation.settings || defaultSettings(currentTime());
+                state.budgets = {
+                    version: SCHEMA_VERSION,
+                    budgets: core.normalizeBudgets(validation.budgets || [])
+                };
+                state.recurring = {
+                    version: SCHEMA_VERSION,
+                    rules: core.normalizeRecurringRules(validation.recurring || [])
+                };
+                state.people = {
+                    version: SCHEMA_VERSION,
+                    people: core.normalizePeople(validation.people || [])
+                };
+                return refreshMonthMeta().then(function () {
+                    return {
+                        ok: true,
+                        replaced: true,
+                        empty: false,
+                        count: prepared.count,
+                        months: Object.keys(prepared.months).length,
+                        skipped: validation.skipped,
+                        truncated: validation.truncated,
+                        warnings: warnings,
+                        mappedCategories: prepared.mappedCategories,
+                        mappedAccounts: prepared.mappedAccounts
+                    };
                 });
             });
         }
@@ -2343,6 +3371,11 @@
                     : defaultCatalogValue();
                 var baseSettings = validation.settings || defaultSettings(currentTime());
                 var prepared = prepareImportedData(validation, baseCatalog, baseSettings, options);
+
+                var manager = sharedLockManager();
+                if (!manager || typeof manager.request !== 'function') {
+                    return replaceAllWithoutSharedLocks(prepared, validation);
+                }
 
                 return runWithRollback(function () {
                     return idbClear(STORE_MONTHS).then(function () {
@@ -2400,6 +3433,62 @@
                     });
                 }, true);
             });
+        }
+
+        function validateMergedRefundRelationships(months) {
+            var records = core.flattenExpenseMonths(months);
+            var recordsById = Object.create(null);
+            var completedRefundTotals = Object.create(null);
+            var warnings = [];
+            var i;
+
+            for (i = 0; i < records.length; i++) {
+                if (records[i] && records[i].id) {
+                    recordsById[records[i].id] = records[i];
+                }
+            }
+
+            for (i = 0; i < records.length; i++) {
+                var record = records[i];
+                if (!record || (record.type !== 'refund' && record.type !== 'reversal')) continue;
+
+                var original = recordsById[record.originalTransactionId];
+                var linkCheck = core.validateRefundLink(
+                    original,
+                    record.amountMinor,
+                    [],
+                    {}
+                );
+                if (!linkCheck.ok) {
+                    warnings.push({
+                        code: 'SKIPPED_REFUND',
+                        message: 'Merged data contains an invalid refund ' + record.id
+                    });
+                }
+
+                if (record.deletedAt || record.status !== 'completed') continue;
+                var amount = Number(record.amountMinor);
+                if (!isFinite(amount) || amount <= 0 || Math.floor(amount) !== amount) continue;
+                var originalId = record.originalTransactionId;
+                completedRefundTotals[originalId] =
+                    (completedRefundTotals[originalId] || 0) + amount;
+            }
+
+            var originalIds = Object.keys(completedRefundTotals);
+            for (i = 0; i < originalIds.length; i++) {
+                var id = originalIds[i];
+                var originalRecord = recordsById[id];
+                var originalAmount = Number(originalRecord && originalRecord.amountMinor);
+                if (!originalRecord || !isFinite(originalAmount) ||
+                    completedRefundTotals[id] > originalAmount) {
+                    warnings.push({
+                        code: 'SKIPPED_REFUND',
+                        message: 'Merged refunds exceed the original transaction amount ' + id
+                    });
+                }
+            }
+
+            return warnings;
         }
 
         function mergeAll(backup, options) {
@@ -2489,40 +3578,50 @@
                                 );
                             }
 
-                            return runWithRollback(function () {
-                                var writeMonths = prepared.count > 0
-                                    ? sequence(monthKeys, function (month) {
-                                        return persistMonth(month, merged.months[month]);
-                                    })
-                                    : Promise.resolve();
+                            var refundWarnings = validateMergedRefundRelationships(merged.months);
+                            if (refundWarnings.length) {
+                                throw new StoreError(
+                                    'INVALID_INPUT',
+                                    'The merged expense data contains an invalid refund relationship',
+                                    {
+                                        warnings: refundWarnings
+                                    }
+                                );
+                            }
 
-                                return writeMonths.then(function () {
-                                    return sequence(staleMonths, function (month) {
-                                        return idbDelete(STORE_MONTHS, month).then(function () {
-                                            delete state.cache[month];
-                                        });
+                            var monthChanges = [];
+                            if (prepared.count > 0) {
+                                for (var m = 0; m < monthKeys.length; m++) {
+                                    monthChanges.push({
+                                        month: monthKeys[m],
+                                        records: merged.months[monthKeys[m]]
                                     });
-                                }).then(function () {
-                                    return writeMetaJson('catalog', prepared.catalog);
-                                }).then(function () {
-                                    state.catalog = prepared.catalog;
-                                    return writeMetaJson('settings', finalSettings);
-                                }).then(function () {
-                                    state.settings = finalSettings;
-                                    return writeMetaJson(BUDGETS_META_KEY, finalBudgets);
-                                }).then(function () {
-                                    state.budgets = finalBudgets;
-                                    return writeMetaJson(RECURRING_META_KEY, finalRecurring);
-                                }).then(function () {
-                                    state.recurring = finalRecurring;
-                                    return writeMetaJson(PEOPLE_META_KEY, finalPeople);
-                                }).then(function () {
-                                    state.people = finalPeople;
-                                    return refreshMonthMeta();
-                                }).then(function () {
+                                }
+                            }
+                            for (var d = 0; d < staleMonths.length; d++) {
+                                monthChanges.push({
+                                    month: staleMonths[d],
+                                    records: []
+                                });
+                            }
+
+                            return persistAtomicExpenseChanges(monthChanges, [
+                                { key: 'catalog', value: prepared.catalog },
+                                { key: 'settings', value: finalSettings },
+                                { key: BUDGETS_META_KEY, value: finalBudgets },
+                                { key: RECURRING_META_KEY, value: finalRecurring },
+                                { key: PEOPLE_META_KEY, value: finalPeople }
+                            ], { advanceGeneration: true }).then(function (written) {
+                                prepared.warnings.push.apply(prepared.warnings, written.warnings);
+                                state.catalog = prepared.catalog;
+                                state.settings = finalSettings;
+                                state.budgets = finalBudgets;
+                                state.recurring = finalRecurring;
+                                state.people = finalPeople;
+                                return refreshMonthMeta().then(function () {
                                     return merged;
                                 });
-                            }, false).then(function (result) {
+                            }).then(function (result) {
                                 return {
                                     ok: true,
                                     merged: true,
@@ -2554,47 +3653,29 @@
             }).then(function () {
                 return flush();
             }).then(function () {
+                return advanceStoreGeneration().then(function () {
+                    return idbClear(STORE_MONTHS);
+                }).then(function () {
+                    return idbClear(STORE_DRAFTS);
+                }).then(function () {
+                    return idbGetAll(STORE_META);
+                }).then(function (entries) {
+                    return sequence(entries, function (entry) {
+                        if (!entry || entry.k === 'schema' ||
+                            entry.k === REPOSITORY_REVISION_KEY ||
+                            entry.k === STORE_GENERATION_KEY ||
+                            entry.k === FALLBACK_LOCK_KEY) {
+                            return null;
+                        }
+                        return idbDelete(STORE_META, entry.k);
+                    });
+                });
+            }).then(function () {
                 if (state.db) {
-                    try {
-                        state.db.close();
-                    } catch (e) {
-                        // The connection is being discarded anyway.
-                    }
+                    try { state.db.close(); } catch (e) {}
                 }
                 state.db = null;
                 state.dbPromise = null;
-
-                if (!idb) return { blocked: false };
-
-                return new Promise(function (resolve, reject) {
-                    var request;
-                    try {
-                        request = idb.deleteDatabase(dbName);
-                    } catch (e) {
-                        reject(mapIdbError(e, 'DB_DELETE_FAILED', 'The expense database could not be deleted'));
-                        return;
-                    }
-
-                    var settled = false;
-                    function finish(result) {
-                        if (settled) return;
-                        settled = true;
-                        resolve(result);
-                    }
-
-                    request.onsuccess = function () {
-                        finish({ blocked: false });
-                    };
-                    request.onerror = function () {
-                        if (settled) return;
-                        settled = true;
-                        reject(mapIdbError(request.error, 'DB_DELETE_FAILED', 'The expense database could not be deleted'));
-                    };
-                    request.onblocked = function () {
-                        finish({ blocked: true });
-                    };
-                });
-            }).then(function (result) {
                 state.initPromise = null;
                 state.ready = false;
                 state.initError = null;
@@ -2615,8 +3696,15 @@
                 state.recurring = null;
                 state.people = null;
 
-                return { ok: true, blocked: !!(result && result.blocked) };
+                return { ok: true, blocked: false };
             });
+        }
+
+        function decoratePutResult(result) {
+            if (result && result.record) {
+                result.record = decorateTransactionForRead(result.record);
+            }
+            return result;
         }
 
         // -----------------------------------------------------------------
@@ -2629,45 +3717,47 @@
             isLocked: isLocked,
             getBlockedError: function () { return state.blockedError; },
 
-            getCatalog: getCatalog,
-            saveCatalog: saveCatalog,
-            getSettings: getSettings,
-            saveSettings: saveSettings,
+            getCatalog: serializeRead(getCatalog),
+            saveCatalog: serializeWrite(saveCatalog),
+            getSettings: serializeRead(getSettings),
+            saveSettings: serializeWrite(saveSettings),
 
-            getBudgets: getBudgets,
-            saveBudget: saveBudget,
-            deleteBudget: deleteBudget,
+            getBudgets: serializeRead(getBudgets),
+            saveBudget: serializeWrite(saveBudget),
+            deleteBudget: serializeWrite(deleteBudget),
 
-            getRecurringRules: getRecurringRules,
-            saveRecurringRule: saveRecurringRule,
-            deleteRecurringRule: deleteRecurringRule,
+            getRecurringRules: serializeRead(getRecurringRules),
+            saveRecurringRule: serializeWrite(saveRecurringRule),
+            deleteRecurringRule: serializeWrite(deleteRecurringRule),
 
-            getPeople: getPeople,
-            savePerson: savePerson,
-            deletePerson: deletePerson,
+            getPeople: serializeRead(getPeople),
+            savePerson: serializeWrite(savePerson),
+            deletePerson: serializeWrite(deletePerson),
 
-            listMonths: listMonths,
-            monthCount: monthCount,
-            loadMonth: loadMonth,
-            putTransaction: putTransaction,
-            getTransaction: getTransaction,
-            deleteTransaction: deleteTransaction,
-            listRange: listRange,
-            allTransactions: allTransactions,
-            countTransactions: countTransactions,
-            purgeDeleted: purgeDeleted,
+            listMonths: serializeRead(listMonths),
+            monthCount: serializeRead(monthCount),
+            loadMonth: serializeRead(loadMonth, decorateTransactionsForRead),
+            putTransaction: serializeWrite(function (transaction, options) {
+                return putTransaction(transaction, options).then(decoratePutResult);
+            }),
+            getTransaction: serializeRead(getTransaction, decorateTransactionForRead),
+            deleteTransaction: serializeWrite(deleteTransaction),
+            listRange: serializeRead(listRange, decorateTransactionsForRead),
+            allTransactions: serializeRead(allTransactions, decorateTransactionsForRead),
+            countTransactions: serializeRead(countTransactions),
+            purgeDeleted: serializeWrite(purgeDeleted),
 
-            putDraft: putDraft,
-            getDraft: getDraft,
-            listDrafts: listDrafts,
-            deleteDraft: deleteDraft,
-            purgeExpiredDrafts: purgeExpiredDrafts,
-            countDrafts: countDrafts,
+            putDraft: serializeWrite(putDraft),
+            getDraft: serializeRead(getDraft),
+            listDrafts: serializeRead(listDrafts),
+            deleteDraft: serializeWrite(deleteDraft),
+            purgeExpiredDrafts: serializeWrite(purgeExpiredDrafts),
+            countDrafts: serializeRead(countDrafts),
 
-            exportBackup: exportBackup,
-            replaceAll: replaceAll,
-            mergeAll: mergeAll,
-            deleteAll: deleteAll,
+            exportBackup: serializeWrite(exportBackup, { bumpRevision: false }),
+            replaceAll: serializeWrite(replaceAll, { bumpRevision: false }),
+            mergeAll: serializeWrite(mergeAll),
+            deleteAll: serializeWrite(deleteAll),
             flush: flush
         };
 

@@ -231,29 +231,25 @@ public final class AppUpdatePlugin extends Plugin {
         }
 
         JSONArray assets = release.optJSONArray("assets");
-        JSONObject apkAsset = null;
         JSONObject manifestAsset = null;
         if (assets != null) {
             for (int i = 0; i < assets.length(); i++) {
                 JSONObject asset = assets.optJSONObject(i);
                 if (asset == null) continue;
                 String name = asset.optString("name", "");
-                if (APK_ASSET.equals(name)) apkAsset = asset;
                 if (MANIFEST_ASSET.equals(name)) manifestAsset = asset;
             }
         }
-        if (apkAsset == null || manifestAsset == null) {
+        if (manifestAsset == null) {
             throw new UpdateException("UPDATE_FEED_NOT_READY", "This release does not include update information yet");
         }
 
-        URL apkUrl = trustedReleaseAssetUrl(apkAsset.optString("browser_download_url", ""), APK_ASSET);
         URL manifestUrl = trustedReleaseAssetUrl(
             manifestAsset.optString("browser_download_url", ""), MANIFEST_ASSET
         );
         JSONObject manifest = fetchJson(manifestUrl);
         if (manifest.optInt("schemaVersion", 0) != 1 ||
-            !getContext().getPackageName().equals(manifest.optString("packageName", "")) ||
-            !APK_ASSET.equals(manifest.optString("apkAsset", ""))) {
+            !getContext().getPackageName().equals(manifest.optString("packageName", ""))) {
             throw new UpdateException("UPDATE_MANIFEST_INVALID", "The update information is invalid");
         }
 
@@ -261,11 +257,35 @@ public final class AppUpdatePlugin extends Plugin {
         String versionName = manifest.optString("versionName", "").trim();
         long sizeBytes = manifest.optLong("sizeBytes", 0);
         String sha256 = manifest.optString("sha256", "").toLowerCase(Locale.ROOT);
+        String apkAssetName = manifest.optString("apkAsset", "");
+        if (versionCode < 1 || versionName.isEmpty() || versionName.length() > 64 ||
+            !isSha256(sha256) ||
+            !UpdateAssetName.matchesManifest(apkAssetName, versionCode, sha256) ||
+            sizeBytes < 1 || sizeBytes > MAX_APK_BYTES) {
+            throw new UpdateException("UPDATE_MANIFEST_INVALID", "The update information is invalid");
+        }
+
+        JSONObject apkAsset = null;
+        if (assets != null) {
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject asset = assets.optJSONObject(i);
+                if (asset != null && apkAssetName.equals(asset.optString("name", ""))) {
+                    apkAsset = asset;
+                    break;
+                }
+            }
+        }
+        if (apkAsset == null) {
+            throw new UpdateException("UPDATE_FEED_NOT_READY", "This release does not include update information yet");
+        }
+
+        URL apkUrl = trustedReleaseAssetUrl(
+            apkAsset.optString("browser_download_url", ""),
+            apkAssetName
+        );
         long assetSize = apkAsset.optLong("size", -1);
         String assetDigest = apkAsset.optString("digest", "").toLowerCase(Locale.ROOT);
-        if (versionCode < 1 || versionName.isEmpty() || versionName.length() > 64 ||
-            !isSha256(sha256) || sizeBytes < 1 || sizeBytes > MAX_APK_BYTES ||
-            assetSize != sizeBytes ||
+        if (assetSize != sizeBytes ||
             (!assetDigest.isEmpty() && !("sha256:" + sha256).equals(assetDigest))) {
             throw new UpdateException("UPDATE_MANIFEST_INVALID", "The update information is invalid");
         }

@@ -26,6 +26,18 @@ test('ledger: new bill is unpaid and rounds money', () => {
     assert.equal(ledger.statusKey(b), 'unpaid');
 });
 
+test('ledger: rupee inputs use half-up rounding at half-paise boundaries', () => {
+    assert.equal(ledger.toAmount('1.005'), 1.01);
+    assert.equal(ledger.toAmount('1.004'), 1);
+});
+
+test('ledger: impossible dates are rejected before overdue comparisons', () => {
+    assert.equal(ledger.normalizeDate('2026-02-31'), '');
+    assert.equal(ledger.dateFromIso('2026-02-31'), null);
+    assert.equal(ledger.normalizeDate('2024-02-29'), '2024-02-29');
+    assert.equal(ledger.isOverdue(bill({ dueDate: '2026-02-31' }), new Date(2026, 2, 4)), false);
+});
+
 test('ledger: partial payment changes status and remaining', () => {
     const b = bill({
         payments: [

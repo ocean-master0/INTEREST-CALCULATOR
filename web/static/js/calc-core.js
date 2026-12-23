@@ -116,7 +116,8 @@
      */
     function emi(principal, annualRatePercent, months) {
         if (!(isFiniteNumber(principal) && isFiniteNumber(annualRatePercent) && isFiniteNumber(months)) ||
-            principal <= 0 || annualRatePercent < 0 || months <= 0) {
+            principal <= 0 || annualRatePercent < 0 || months <= 0 ||
+            !Number.isInteger(months)) {
             return { error: 'Please enter valid values' };
         }
         var monthlyRate = annualRatePercent / 12 / 100;

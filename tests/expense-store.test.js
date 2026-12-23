@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const core = require('../web/static/js/expense-core.js');
 const storeFactory = require('../web/static/js/expense-store.js');
 
@@ -88,9 +90,12 @@ class FakeObjectStore {
 }
 
 class FakeTransaction {
-    constructor(db, names, mode) {
+    constructor(db, names, mode, ready, release) {
         this.db = db;
         this.mode = mode;
+        this.ready = ready || Promise.resolve();
+        this.release = release || function () {};
+        this.released = false;
         this.pending = 0;
         this.done = false;
         this.error = null;
@@ -109,12 +114,54 @@ class FakeTransaction {
             put: (value) => tx._request(() => base._put(value, tx.db)),
             delete: (key) => tx._request(() => base._delete(key)),
             clear: () => tx._request(() => base._clear()),
-            getAll: () => tx._request(() => base._getAll()),
             count: () => tx._request(() => base._count()),
+            openCursor: () => tx._openCursor(base),
             index: (indexName) => base._index(indexName, tx)
         };
+        if (!this.db.withoutGetAll) {
+            wrapper.getAll = () => tx._request(() => base._getAll());
+        }
         this._wrappers[name] = wrapper;
         return wrapper;
+    }
+
+    _openCursor(base) {
+        this.pending += 1;
+        const request = {
+            result: null,
+            error: null,
+            onsuccess: null,
+            onerror: null
+        };
+        const entries = Array.from(base.data.entries());
+        let index = 0;
+        const schedule = () => {
+            setTimeout(() => {
+                this.ready.then(() => {
+                    if (this.done) return;
+                    if (index >= entries.length) {
+                        request.result = null;
+                        this.pending -= 1;
+                    } else {
+                        const [key, value] = entries[index];
+                        request.result = {
+                            value: clone(value),
+                            delete: () => base._delete(key),
+                            continue: () => {
+                                index += 1;
+                                schedule();
+                            }
+                        };
+                    }
+                    if (request.onsuccess) {
+                        try { request.onsuccess({ target: request }); } catch (ignored) {}
+                    }
+                    if (this.pending === 0) setTimeout(() => this._complete(), 0);
+                });
+            }, 0);
+        };
+        schedule();
+        return request;
     }
 
     _request(operation) {
@@ -126,31 +173,41 @@ class FakeTransaction {
             onerror: null
         };
         setTimeout(() => {
-            let result;
-            try {
-                result = operation();
-            } catch (error) {
-                request.error = error;
-                this.error = error;
-                this._abort();
-                if (request.onerror) {
-                    try { request.onerror({ target: request }); } catch (ignored) {}
+            this.ready.then(() => {
+                if (this.done) return;
+                let result;
+                try {
+                    result = operation();
+                } catch (error) {
+                    request.error = error;
+                    this.error = error;
+                    this._abort();
+                    if (request.onerror) {
+                        try { request.onerror({ target: request }); } catch (ignored) {}
+                    }
+                    return;
                 }
-                return;
-            }
-            request.result = result;
-            this.pending -= 1;
-            if (request.onsuccess) {
-                try { request.onsuccess({ target: request }); } catch (ignored) {}
-            }
-            if (this.pending === 0) setTimeout(() => this._complete(), 0);
+                request.result = result;
+                this.pending -= 1;
+                if (request.onsuccess) {
+                    try { request.onsuccess({ target: request }); } catch (ignored) {}
+                }
+                if (this.pending === 0) setTimeout(() => this._complete(), 0);
+            });
         }, 0);
         return request;
+    }
+
+    _release() {
+        if (this.released) return;
+        this.released = true;
+        this.release();
     }
 
     _abort() {
         if (this.done) return;
         this.done = true;
+        this._release();
         if (this.onabort) {
             try { this.onabort({ target: this }); } catch (ignored) {}
         }
@@ -162,6 +219,7 @@ class FakeTransaction {
     _complete() {
         if (this.done) return;
         this.done = true;
+        this._release();
         if (this.oncomplete) {
             try { this.oncomplete({ target: this }); } catch (ignored) {}
         }
@@ -173,6 +231,8 @@ class FakeDatabase {
         this.name = name;
         this.version = version;
         this.stores = new Map();
+        this.readwriteTails = new Map();
+        this.withoutGetAll = false;
         this.failNextPut = null;
         this.objectStoreNames = {
             contains: (storeName) => this.stores.has(storeName)
@@ -194,7 +254,21 @@ class FakeDatabase {
     transaction(names, mode) {
         const list = Array.isArray(names) ? names : [names];
         list.forEach((name) => this.store(name));
-        return new FakeTransaction(this, list, mode || 'readonly');
+        const transactionMode = mode || 'readonly';
+        if (transactionMode !== 'readwrite') {
+            return new FakeTransaction(this, list, transactionMode);
+        }
+
+        const uniqueNames = Array.from(new Set(list));
+        const predecessors = uniqueNames.map((name) =>
+            this.readwriteTails.get(name) || Promise.resolve()
+        );
+        let finish;
+        const completed = new Promise((resolve) => { finish = resolve; });
+        const ready = Promise.all(predecessors);
+        const tail = ready.then(() => completed);
+        uniqueNames.forEach((name) => this.readwriteTails.set(name, tail));
+        return new FakeTransaction(this, list, transactionMode, ready, finish);
     }
 
     close() {}
@@ -261,14 +335,31 @@ class FakeIndexedDB {
     }
 }
 
+class FakeLockManager {
+    constructor() {
+        this.queues = new Map();
+    }
+
+    request(name, options, callback) {
+        const previous = this.queues.get(name) || Promise.resolve();
+        const next = previous.then(() => callback({ name: name, mode: options.mode }));
+        this.queues.set(name, next.then(() => null, () => null));
+        return next;
+    }
+}
+
 let storeCounter = 0;
 
-function makeStore(onChange) {
+function makeStore(onChange, overrides) {
     const idb = new FakeIndexedDB();
     const dbName = 'test_expenses_' + (++storeCounter);
-    const store = storeFactory.create({
+    const locks = overrides && Object.prototype.hasOwnProperty.call(overrides, 'locks')
+        ? overrides.locks
+        : new FakeLockManager();
+    const options = Object.assign({
         idb: idb,
         dbName: dbName,
+        locks: locks,
         encrypt: (value) => 'enc:' + value,
         decrypt: (raw) => {
             if (typeof raw !== 'string' || raw.indexOf('enc:') !== 0) {
@@ -278,8 +369,9 @@ function makeStore(onChange) {
         },
         onChange: onChange,
         now: () => Date.parse('2026-12-12T10:00:00.000Z')
-    });
-    return { idb: idb, dbName: dbName, store: store };
+    }, overrides || {});
+    const store = storeFactory.create(options);
+    return { idb: idb, dbName: dbName, locks: locks, store: store };
 }
 
 function txn(overrides) {
@@ -341,6 +433,207 @@ test('expense-store reports committed data changes but excludes OCR draft writes
     assert.ok(changes.includes('months'));
     assert.ok(changes.includes('meta'));
     assert.equal(changes.includes('drafts'), false);
+});
+
+test('expense-store rejects missing-original and cumulatively oversized refunds', async () => {
+    const repo = makeStore();
+    await repo.store.init();
+    await repo.store.putTransaction(txn({ id: 'refund_store_original', amountMinor: 1000 }));
+
+    await assert.rejects(
+        repo.store.putTransaction(txn({
+            id: 'refund_missing_original',
+            type: 'refund',
+            amountMinor: 100,
+            originalTransactionId: 'not_present'
+        })),
+        (error) => error && error.code === 'INVALID_INPUT'
+    );
+
+    await repo.store.putTransaction(txn({
+        id: 'refund_store_first',
+        type: 'refund',
+        amountMinor: 600,
+        originalTransactionId: 'refund_store_original'
+    }));
+    await assert.rejects(
+        repo.store.putTransaction(txn({
+            id: 'refund_store_over',
+            type: 'refund',
+            amountMinor: 401,
+            originalTransactionId: 'refund_store_original'
+        })),
+        (error) => error && error.code === 'INVALID_INPUT'
+    );
+    assert.equal(await repo.store.getTransaction('refund_store_over'), null);
+});
+
+test('expense-store blocks original edits and deletes that invalidate live refunds', async () => {
+    const repo = makeStore();
+    await repo.store.init();
+    await repo.store.putTransaction(txn({ id: 'linked_original', amountMinor: 1000 }));
+    await repo.store.putTransaction(txn({
+        id: 'linked_refund',
+        type: 'refund',
+        amountMinor: 600,
+        originalTransactionId: 'linked_original'
+    }));
+
+    const original = await repo.store.getTransaction('linked_original');
+    await assert.rejects(
+        repo.store.putTransaction(Object.assign({}, original, {
+            amountMinor: 500,
+            revision: original.revision + 1
+        })),
+        (error) => error && error.code === 'REFUND_ORIGINAL_PROTECTED' &&
+            error.details && error.details.refundId === 'linked_refund'
+    );
+    assert.equal((await repo.store.getTransaction('linked_original')).amountMinor, 1000);
+
+    await assert.rejects(
+        repo.store.putTransaction(Object.assign({}, original, {
+            type: 'income',
+            revision: original.revision + 1
+        })),
+        (error) => error && error.code === 'REFUND_ORIGINAL_PROTECTED'
+    );
+    assert.equal((await repo.store.getTransaction('linked_original')).type, 'expense');
+
+    await assert.rejects(
+        repo.store.deleteTransaction('linked_original', '2026-12'),
+        (error) => error && error.code === 'REFUND_ORIGINAL_PROTECTED'
+    );
+    await assert.rejects(
+        repo.store.deleteTransaction('linked_original', '2026-12', true),
+        (error) => error && error.code === 'REFUND_ORIGINAL_PROTECTED'
+    );
+    assert.ok(await repo.store.getTransaction('linked_original'));
+
+    const linkedRefund = await repo.store.getTransaction('linked_refund');
+    await assert.rejects(
+        repo.store.putTransaction(Object.assign({}, linkedRefund, {
+            amountMinor: 1200,
+            revision: linkedRefund.revision + 1
+        })),
+        (error) => error && error.code === 'INVALID_INPUT'
+    );
+    assert.equal((await repo.store.getTransaction('linked_refund')).amountMinor, 600);
+
+    await repo.store.deleteTransaction('linked_refund', '2026-12');
+    await repo.store.deleteTransaction('linked_original', '2026-12', true);
+    assert.equal(await repo.store.getTransaction('linked_original'), null);
+});
+
+test('expense-store purge keeps deleted originals with active refunds', async () => {
+    const repo = makeStore();
+    await repo.store.init();
+    seedMonths(repo, {
+        '2026-12': [
+            txn({
+                id: 'purge_linked_original',
+                deletedAt: '2026-12-01T10:00:00.000Z',
+                updatedAt: '2026-12-01T10:00:00.000Z'
+            }),
+            txn({
+                id: 'purge_linked_refund',
+                type: 'refund',
+                amountMinor: 100,
+                originalTransactionId: 'purge_linked_original'
+            })
+        ]
+    });
+
+    const result = await repo.store.purgeDeleted(0, Date.parse('2026-12-12T10:00:00.000Z'));
+    assert.equal(result.removed, 0);
+    assert.ok(await repo.store.getTransaction('purge_linked_original'));
+});
+
+test('expense-store rolls back destination when a cross-month source write fails', async () => {
+    const repo = makeStore();
+    await repo.store.init();
+    await repo.store.putTransaction(txn({ id: 'moving_record' }));
+    await repo.store.putTransaction(txn({ id: 'staying_record' }));
+
+    const moving = await repo.store.getTransaction('moving_record');
+    const db = repo.idb.database(repo.dbName);
+    db.failNextPut = (storeName, value) =>
+        storeName === 'months' && value.m === '2026-12';
+
+    await assert.rejects(
+        repo.store.putTransaction(Object.assign({}, moving, {
+            date: '2027-01-02',
+            updatedAt: '2027-01-02T10:00:00.000Z',
+            revision: moving.revision + 1
+        })),
+        (error) => error && error.code === 'DB_WRITE_FAILED'
+    );
+
+    assert.equal((await repo.store.getTransaction('moving_record')).date, '2026-12-10');
+    assert.equal((await repo.store.getTransaction('staying_record')).date, '2026-12-10');
+    assert.deepEqual(await repo.store.listRange('2027-01', '2027-01'), []);
+});
+
+test('expense-store cross-month moves are atomic after fallback lease takeover', async () => {
+    let releaseEncoding;
+    let encodingStarted;
+    const started = new Promise((resolve) => { encodingStarted = resolve; });
+    const gate = new Promise((resolve) => { releaseEncoding = resolve; });
+    let pauseMove = false;
+    const target = makeStore(null, {
+        locks: null,
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseMove && parsed.records &&
+                parsed.records.some((record) => record.id === 'atomic_move')) {
+                pauseMove = false;
+                encodingStarted();
+                await gate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    const peer = storeFactory.create({
+        idb: target.idb,
+        dbName: target.dbName,
+        locks: null,
+        encrypt: (value) => 'enc:' + value,
+        decrypt: (raw) => raw.slice(4),
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+    const original = txn({
+        id: 'atomic_move',
+        date: '2026-11-12',
+        updatedAt: '2026-11-12T10:00:00.000Z'
+    });
+
+    await target.store.init();
+    await peer.init();
+    await target.store.putTransaction(original);
+    pauseMove = true;
+    const moving = target.store.putTransaction(
+        Object.assign({}, original, { date: '2026-12-12' }),
+        { previousMonth: '2026-11' }
+    );
+    await started;
+
+    const database = target.idb.database(target.dbName);
+    database.store('meta')._put({
+        k: '__expense_store_fallback_lock__',
+        owner: 'move-takeover',
+        expiresAt: Date.now() + 60000
+    }, database);
+    releaseEncoding();
+    await assert.rejects(moving, (error) => error && error.code === 'DB_LOCK_LOST');
+
+    database.store('meta')._put({
+        k: '__expense_store_fallback_lock__',
+        owner: 'move-takeover',
+        expiresAt: Date.now() - 1
+    }, database);
+    const records = await peer.allTransactions();
+    assert.equal(records.length, 1);
+    assert.equal(records[0].id, 'atomic_move');
+    assert.equal(records[0].date, '2026-11-12');
 });
 
 // ---------------------------------------------------------------------------
@@ -604,6 +897,186 @@ test('expense-store backup: merge prefers newer updatedAt and keeps existing row
     assert.equal((await target.store.getTransaction('new')).amountMinor, 300);
 });
 
+test('expense-store mergeAll rejects cumulative refunds over the original without changing local data', async () => {
+    const target = makeStore();
+    await target.store.init();
+    const original = txn({
+        id: 'merge_refund_original',
+        amountMinor: 1000,
+        date: '2026-11-10',
+        updatedAt: '2026-11-10T10:00:00.000Z'
+    });
+    await target.store.putTransaction(original);
+    await target.store.putTransaction(txn({
+        id: 'merge_refund_local_700',
+        type: 'refund',
+        amountMinor: 700,
+        originalTransactionId: original.id,
+        date: '2026-11-11',
+        updatedAt: '2026-11-11T10:00:00.000Z'
+    }));
+    const before = await target.store.exportBackup();
+
+    await assert.rejects(
+        target.store.mergeAll({
+            schemaVersion: 1,
+            months: {
+                '2026-11': [original],
+                '2026-12': [txn({
+                    id: 'merge_refund_incoming_400',
+                    type: 'refund',
+                    amountMinor: 400,
+                    originalTransactionId: original.id,
+                    date: '2026-12-01',
+                    updatedAt: '2026-12-01T10:00:00.000Z'
+                })]
+            }
+        }),
+        (error) => error && error.code === 'INVALID_INPUT' &&
+            error.details && Array.isArray(error.details.warnings) &&
+            error.details.warnings.some((warning) => warning.code === 'SKIPPED_REFUND')
+    );
+
+    assert.deepEqual(await target.store.exportBackup(), before);
+    const refunds = (await target.store.allTransactions())
+        .filter((record) => record.type === 'refund');
+    assert.equal(refunds.length, 1);
+    assert.equal(refunds[0].amountMinor, 700);
+});
+
+test('expense-store mergeAll validates refund totals beyond the backup validation cap', async () => {
+    const target = makeStore();
+    await target.store.init();
+    const seededMonths = {};
+    const fillerMonthKeys = [
+        '2030-12',
+        '2030-11',
+        '2030-10',
+        '2030-09',
+        '2030-08'
+    ];
+    for (const month of fillerMonthKeys) {
+        seededMonths[month] = [];
+        for (let index = 0; index < 4000; index += 1) {
+            seededMonths[month].push(txn({
+                id: 'refund_prefix_' + month + '_' + index,
+                amountMinor: 100,
+                date: month + '-10',
+                updatedAt: month + '-10T10:00:00.000Z'
+            }));
+        }
+    }
+
+    const original = txn({
+        id: 'large_merge_refund_original',
+        amountMinor: 1000,
+        date: '2026-07-10',
+        updatedAt: '2026-07-10T10:00:00.000Z'
+    });
+    seededMonths['2026-07'] = [
+        original,
+        txn({
+            id: 'large_merge_refund_local_700',
+            type: 'refund',
+            amountMinor: 700,
+            originalTransactionId: original.id,
+            date: '2026-07-11',
+            updatedAt: '2026-07-11T10:00:00.000Z'
+        })
+    ];
+    seedMonths(target, seededMonths);
+    const monthStore = target.idb.database(target.dbName).store('months');
+    const before = monthStore._getAll();
+
+    await assert.rejects(
+        target.store.mergeAll({
+            schemaVersion: 1,
+            months: {
+                '2026-07': [original],
+                '2026-12': [txn({
+                    id: 'large_merge_refund_incoming_400',
+                    type: 'refund',
+                    amountMinor: 400,
+                    originalTransactionId: original.id,
+                    date: '2026-12-01',
+                    updatedAt: '2026-12-01T10:00:00.000Z'
+                })]
+            }
+        }),
+        (error) => error && error.code === 'INVALID_INPUT' &&
+            error.details && Array.isArray(error.details.warnings) &&
+            error.details.warnings.some((warning) => warning.code === 'SKIPPED_REFUND')
+    );
+
+    assert.deepEqual(monthStore._getAll(), before);
+});
+
+test('expense-store mergeAll does not partially commit after fallback lease takeover', async () => {
+    let releaseEncoding;
+    let encodingStarted;
+    const started = new Promise((resolve) => { encodingStarted = resolve; });
+    const gate = new Promise((resolve) => { releaseEncoding = resolve; });
+    let pauseMerge = false;
+    const target = makeStore(null, {
+        locks: null,
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseMerge && parsed.records &&
+                parsed.records.some((record) => record.id === 'merge_atomic_new')) {
+                pauseMerge = false;
+                encodingStarted();
+                await gate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    const peer = storeFactory.create({
+        idb: target.idb,
+        dbName: target.dbName,
+        locks: null,
+        encrypt: (value) => 'enc:' + value,
+        decrypt: (raw) => raw.slice(4),
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+    await target.store.init();
+    await peer.init();
+    await target.store.putTransaction(txn({
+        id: 'merge_atomic_existing',
+        date: '2026-11-12'
+    }));
+    const before = await peer.exportBackup();
+    pauseMerge = true;
+
+    const merging = target.store.mergeAll({
+        schemaVersion: 1,
+        months: {
+            '2026-12': [txn({
+                id: 'merge_atomic_new',
+                date: '2026-12-12'
+            })]
+        },
+        settings: { hideAmounts: true }
+    });
+    await started;
+
+    const database = target.idb.database(target.dbName);
+    database.store('meta')._put({
+        k: '__expense_store_fallback_lock__',
+        owner: 'merge-takeover',
+        expiresAt: Date.now() + 60000
+    }, database);
+    releaseEncoding();
+    await assert.rejects(merging, (error) => error && error.code === 'DB_LOCK_LOST');
+
+    database.store('meta')._put({
+        k: '__expense_store_fallback_lock__',
+        owner: 'merge-takeover',
+        expiresAt: Date.now() - 1
+    }, database);
+    const after = await peer.exportBackup();
+    assert.deepEqual(after, before);
+});
+
 test('expense-store backup: tombstones participate in merge', async () => {
     const target = makeStore();
     await target.store.init();
@@ -648,6 +1121,542 @@ test('expense-store backup: replace maps missing category and account references
     const record = await target.store.getTransaction('mapped');
     assert.equal(record.categoryId, 'other_expense');
     assert.equal(record.accountId, 'acc_unspecified');
+});
+
+test('expense-store backup: a concurrent save waits until replacement restore finishes', async () => {
+    let releaseRestore;
+    let restoreStarted;
+    const started = new Promise((resolve) => { restoreStarted = resolve; });
+    const gate = new Promise((resolve) => { releaseRestore = resolve; });
+    let pauseRestore = false;
+    const target = makeStore(null, {
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseRestore && parsed.records &&
+                parsed.records.some((record) => record.id === 'restored')) {
+                pauseRestore = false;
+                restoreStarted();
+                await gate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    await target.store.init();
+    await target.store.putTransaction(txn({ id: 'before_restore' }));
+    pauseRestore = true;
+
+    const restoring = target.store.replaceAll({
+        schemaVersion: 1,
+        months: {
+            '2026-12': [txn({ id: 'restored' })]
+        }
+    });
+    await started;
+    const concurrentWrite = target.store.putTransaction(txn({ id: 'written_during_restore' }));
+    releaseRestore();
+    await Promise.all([restoring, concurrentWrite]);
+
+    assert.equal(await target.store.getTransaction('before_restore'), null);
+    assert.ok(await target.store.getTransaction('restored'));
+    assert.ok(await target.store.getTransaction('written_during_restore'));
+});
+
+test('expense-store backup: restore coordinates shared repositories and backup exports', async () => {
+    let releaseRestore;
+    let restoreStarted;
+    const started = new Promise((resolve) => { restoreStarted = resolve; });
+    const gate = new Promise((resolve) => { releaseRestore = resolve; });
+    let pauseRestore = false;
+    const locks = new FakeLockManager();
+    const target = makeStore(null, {
+        locks: locks,
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseRestore && parsed.records &&
+                parsed.records.some((record) => record.id === 'restored')) {
+                pauseRestore = false;
+                restoreStarted();
+                await gate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    const peer = storeFactory.create({
+        idb: target.idb,
+        dbName: target.dbName,
+        locks: locks,
+        encrypt: (value) => 'enc:' + value,
+        decrypt: (raw) => {
+            if (typeof raw !== 'string' || raw.indexOf('enc:') !== 0) {
+                throw new Error('not encrypted by the test driver');
+            }
+            return raw.slice(4);
+        },
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+
+    await target.store.init();
+    await peer.init();
+    await target.store.putTransaction(txn({ id: 'before_restore' }));
+    // Prime the second repository with data that replacement is meant to remove.
+    assert.ok(await peer.getTransaction('before_restore'));
+    pauseRestore = true;
+
+    const restoring = target.store.replaceAll({
+        schemaVersion: 1,
+        months: {
+            '2026-12': [txn({ id: 'restored' })]
+        }
+    });
+    await started;
+    const concurrentWrite = peer.putTransaction(txn({ id: 'written_during_restore' }));
+    const concurrentExport = peer.exportBackup();
+    releaseRestore();
+
+    await restoring;
+    await concurrentWrite;
+    const backup = await concurrentExport;
+    const restoredIds = backup.months['2026-12'].map((record) => record.id);
+    assert.deepEqual(restoredIds, ['restored', 'written_during_restore']);
+});
+
+test('expense-store backup: reads wait for restore and stale records cannot overwrite or return', async () => {
+    let releaseRestore;
+    let restoreStarted;
+    const started = new Promise((resolve) => { restoreStarted = resolve; });
+    const restoreGate = new Promise((resolve) => { releaseRestore = resolve; });
+    let pauseRestore = false;
+    const locks = new FakeLockManager();
+    const target = makeStore(null, {
+        locks: locks,
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseRestore && parsed.records &&
+                parsed.records.some((record) => record.id === 'restore_same')) {
+                pauseRestore = false;
+                restoreStarted();
+                await restoreGate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    const peer = storeFactory.create({
+        idb: target.idb,
+        dbName: target.dbName,
+        locks: locks,
+        encrypt: (value) => 'enc:' + value,
+        decrypt: (raw) => {
+            if (typeof raw !== 'string' || raw.indexOf('enc:') !== 0) {
+                throw new Error('not encrypted by the test driver');
+            }
+            return raw.slice(4);
+        },
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+
+    await target.store.init();
+    await peer.init();
+    await target.store.putTransaction(txn({ id: 'restore_same', amountMinor: 100 }));
+    await target.store.putTransaction(txn({ id: 'restore_removed', amountMinor: 200 }));
+    const staleSame = await peer.getTransaction('restore_same');
+    const staleRemoved = await peer.getTransaction('restore_removed');
+
+    pauseRestore = true;
+    const restoring = target.store.replaceAll({
+        schemaVersion: 1,
+        months: {
+            '2026-12': [txn({ id: 'restore_same', amountMinor: 250 })]
+        }
+    });
+    await started;
+
+    let readFinished = false;
+    const readDuringRestore = peer.allTransactions().then((records) => {
+        readFinished = true;
+        return records;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(readFinished, false);
+
+    releaseRestore();
+    await restoring;
+    const recordsAfterRestore = await readDuringRestore;
+    assert.deepEqual(recordsAfterRestore.map((record) => record.id), ['restore_same']);
+    assert.equal(recordsAfterRestore[0].amountMinor, 250);
+
+    const staleUpdate = core.updateTransaction(staleSame, { notes: 'old tab edit' });
+    const staleResurrection = core.updateTransaction(staleRemoved, { notes: 'old tab edit' });
+    await assert.rejects(
+        peer.putTransaction(staleUpdate),
+        (error) => error && error.code === 'STALE_RECORD'
+    );
+    await assert.rejects(
+        peer.putTransaction(staleResurrection),
+        (error) => error && error.code === 'STALE_RECORD'
+    );
+    await assert.rejects(
+        peer.deleteTransaction(
+            staleSame.id,
+            '2026-12',
+            true,
+            staleSame[core.STORE_GENERATION_MARKER]
+        ),
+        (error) => error && error.code === 'STALE_RECORD'
+    );
+    assert.equal((await peer.getTransaction('restore_same')).amountMinor, 250);
+    assert.equal(await peer.getTransaction('restore_removed'), null);
+});
+
+test('expense-store serializes concurrent repository writes when Web Locks are unavailable', async () => {
+    let releaseFirstWrite;
+    let firstWriteStarted;
+    const started = new Promise((resolve) => { firstWriteStarted = resolve; });
+    const gate = new Promise((resolve) => { releaseFirstWrite = resolve; });
+    let pauseFirstWrite = false;
+    const target = makeStore(null, {
+        locks: null,
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseFirstWrite && parsed.records &&
+                parsed.records.some((record) => record.id === 'fallback_first')) {
+                pauseFirstWrite = false;
+                firstWriteStarted();
+                await gate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    const peer = storeFactory.create({
+        idb: target.idb,
+        dbName: target.dbName,
+        locks: null,
+        encrypt: (value) => 'enc:' + value,
+        decrypt: (raw) => raw.slice(4),
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+
+    await target.store.init();
+    await peer.init();
+    pauseFirstWrite = true;
+    const firstWrite = target.store.putTransaction(txn({ id: 'fallback_first' }));
+    await started;
+
+    let peerWriteFinished = false;
+    const secondWrite = peer.putTransaction(txn({ id: 'fallback_second' })).then((result) => {
+        peerWriteFinished = true;
+        return result;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(peerWriteFinished, false);
+
+    releaseFirstWrite();
+    await Promise.all([firstWrite, secondWrite]);
+    const records = await peer.allTransactions();
+    assert.deepEqual(records.map((record) => record.id).sort(), [
+        'fallback_first',
+        'fallback_second'
+    ]);
+});
+
+test('expense-store rejects writes after a fallback lock lease is taken over', async () => {
+    let releaseFirstWrite;
+    let firstWriteStarted;
+    const started = new Promise((resolve) => { firstWriteStarted = resolve; });
+    const gate = new Promise((resolve) => { releaseFirstWrite = resolve; });
+    let pauseFirstWrite = false;
+    const repo = makeStore(null, {
+        locks: null,
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseFirstWrite && parsed.records &&
+                parsed.records.some((record) => record.id === 'lost_lock_write')) {
+                pauseFirstWrite = false;
+                firstWriteStarted();
+                await gate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    await repo.store.init();
+    pauseFirstWrite = true;
+    const writing = repo.store.putTransaction(txn({ id: 'lost_lock_write' }));
+    await started;
+
+    const database = repo.idb.database(repo.dbName);
+    database.store('meta')._put({
+        k: '__expense_store_fallback_lock__',
+        owner: 'replacement-owner',
+        expiresAt: Date.now() + 60000
+    }, database);
+    releaseFirstWrite();
+
+    await assert.rejects(
+        writing,
+        (error) => error && error.code === 'DB_LOCK_LOST'
+    );
+    database.store('meta')._put({
+        k: '__expense_store_fallback_lock__',
+        owner: 'replacement-owner',
+        expiresAt: Date.now() - 1
+    }, database);
+    assert.deepEqual(await repo.store.allTransactions(), []);
+});
+
+test('expense-store supports replacement restore without Web Locks and coordinates peers', async () => {
+    let releaseRestore;
+    let restoreStarted;
+    const started = new Promise((resolve) => { restoreStarted = resolve; });
+    const gate = new Promise((resolve) => { releaseRestore = resolve; });
+    let pauseRestore = false;
+    const target = makeStore(null, {
+        locks: null,
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseRestore && parsed.records &&
+                parsed.records.some((record) => record.id === 'fallback_restored')) {
+                pauseRestore = false;
+                restoreStarted();
+                await gate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    const peer = storeFactory.create({
+        idb: target.idb,
+        dbName: target.dbName,
+        locks: null,
+        encrypt: (value) => 'enc:' + value,
+        decrypt: (raw) => raw.slice(4),
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+
+    await target.store.init();
+    await peer.init();
+    await target.store.putTransaction(txn({ id: 'fallback_before' }));
+    assert.ok(await peer.getTransaction('fallback_before'));
+    target.idb.database(target.dbName).withoutGetAll = true;
+    pauseRestore = true;
+
+    const restoring = target.store.replaceAll({
+        schemaVersion: 1,
+        months: {
+            '2026-12': [txn({ id: 'fallback_restored' })]
+        }
+    });
+    await started;
+
+    let readFinished = false;
+    let writeFinished = false;
+    const writing = peer.putTransaction(txn({ id: 'fallback_during_restore' })).then((result) => {
+        writeFinished = true;
+        return result;
+    });
+    const reading = peer.allTransactions().then((records) => {
+        readFinished = true;
+        return records;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(readFinished, false);
+    assert.equal(writeFinished, false);
+
+    releaseRestore();
+    await restoring;
+    await writing;
+    const records = await reading;
+    assert.deepEqual(records.map((record) => record.id).sort(), [
+        'fallback_during_restore',
+        'fallback_restored'
+    ]);
+});
+
+test('expense-store erase keeps fallback coordination available to other repositories', async () => {
+    const target = makeStore(null, { locks: null });
+    const peer = storeFactory.create({
+        idb: target.idb,
+        dbName: target.dbName,
+        locks: null,
+        encrypt: (value) => 'enc:' + value,
+        decrypt: (raw) => raw.slice(4),
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+    await target.store.init();
+    await peer.init();
+    await target.store.putTransaction(txn({ id: 'erase_me' }));
+
+    const erased = await target.store.deleteAll();
+    assert.equal(erased.ok, true);
+    assert.equal((await peer.allTransactions()).length, 0);
+
+    await peer.putTransaction(txn({ id: 'after_erase' }));
+    assert.deepEqual(
+        (await target.store.allTransactions()).map((record) => record.id),
+        ['after_erase']
+    );
+});
+
+test('expense-store can erase locked expense blobs before the vault key is removed', async () => {
+    const seed = makeStore(null, { locks: null });
+    await seed.store.init();
+    await seed.store.putTransaction(txn({ id: 'locked_expense' }));
+
+    const locked = storeFactory.create({
+        idb: seed.idb,
+        dbName: seed.dbName,
+        locks: null,
+        encrypt: (value) => 'enc:' + value,
+        decrypt: () => Promise.reject(new Error('vault key unavailable')),
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+    await locked.init();
+    assert.equal(locked.isLocked(), true);
+
+    const erased = await locked.deleteAll();
+    assert.equal(erased.ok, true);
+    assert.equal(seed.idb.database(seed.dbName).store('months')._count(), 0);
+    assert.equal(
+        seed.idb.database(seed.dbName).store('meta')._getAll()
+            .some((entry) => typeof entry.enc === 'string'),
+        false
+    );
+    assert.deepEqual(await locked.allTransactions(), []);
+});
+
+test('vault reset propagates expense erase failure before removing encryption keys', () => {
+    const source = fs.readFileSync(
+        path.join(__dirname, '..', 'web', 'static', 'js', 'scripts.js'),
+        'utf8'
+    );
+    const eraseStart = source.indexOf('async function deleteExpenseDataForReset()');
+    const eraseEnd = source.indexOf('\n    function bindExpensesShellEvents', eraseStart);
+    const resetStart = source.indexOf('async function vaultStartFresh()');
+    const resetEnd = source.indexOf('\n    async function vaultWipe()', resetStart);
+    const wipeStart = resetEnd + 1;
+    const wipeEnd = source.indexOf('\n    async function ', wipeStart + 1);
+    assert.ok(eraseStart >= 0 && eraseEnd > eraseStart);
+    assert.ok(resetStart >= 0 && resetEnd > resetStart && wipeEnd > wipeStart);
+
+    const eraseHook = source.slice(eraseStart, eraseEnd);
+    assert.match(eraseHook, /if \(expenseStore\) await expenseStore\.deleteAll\(\);/);
+    assert.doesNotMatch(eraseHook, /expenseStore\.deleteAll\(\)[\s\S]{0,80}catch/);
+
+    const startFresh = source.slice(resetStart, resetEnd);
+    const wipe = source.slice(wipeStart, wipeEnd);
+    assert.ok(
+        startFresh.indexOf('await deleteExpenseDataForReset();') <
+            startFresh.indexOf('VAULT_KEY_NAMES.forEach')
+    );
+    assert.ok(
+        wipe.indexOf('await deleteExpenseDataForReset();') <
+            wipe.indexOf('VAULT_KEY_NAMES.forEach')
+    );
+});
+
+test('expense-store reads wait for writes already queued in the same repository', async () => {
+    let releaseFirstWrite;
+    let firstWriteStarted;
+    const started = new Promise((resolve) => { firstWriteStarted = resolve; });
+    const gate = new Promise((resolve) => { releaseFirstWrite = resolve; });
+    let pauseFirstWrite = false;
+    const repo = makeStore(null, {
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseFirstWrite && parsed.records &&
+                parsed.records.some((record) => record.id === 'queued_first')) {
+                pauseFirstWrite = false;
+                firstWriteStarted();
+                await gate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    await repo.store.init();
+    pauseFirstWrite = true;
+
+    const firstWrite = repo.store.putTransaction(txn({ id: 'queued_first' }));
+    await started;
+    const laterWrite = repo.store.putTransaction(txn({ id: 'queued_later' }));
+    let readFinished = false;
+    const reading = repo.store.allTransactions().then((records) => {
+        readFinished = true;
+        return records;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(readFinished, false);
+
+    releaseFirstWrite();
+    await Promise.all([firstWrite, laterWrite]);
+    const records = await reading;
+    assert.deepEqual(records.map((record) => record.id).sort(), [
+        'queued_first',
+        'queued_later'
+    ]);
+});
+
+test('expense-store backup: lazy metadata getters cannot overwrite concurrent restore', async () => {
+    let releaseRestore;
+    let restoreStarted;
+    const started = new Promise((resolve) => { restoreStarted = resolve; });
+    const restoreGate = new Promise((resolve) => { releaseRestore = resolve; });
+    let pauseRestore = false;
+    let lazyWriteCount = 0;
+    const locks = new FakeLockManager();
+    const target = makeStore(null, {
+        locks: locks,
+        encrypt: async (value) => {
+            const parsed = JSON.parse(value);
+            if (pauseRestore && parsed.records &&
+                parsed.records.some((record) => record.id === 'restored_metadata')) {
+                pauseRestore = false;
+                restoreStarted();
+                await restoreGate;
+            }
+            return 'enc:' + value;
+        }
+    });
+    const peer = storeFactory.create({
+        idb: target.idb,
+        dbName: target.dbName,
+        locks: locks,
+        encrypt: (value) => {
+            lazyWriteCount += 1;
+            return 'enc:' + value;
+        },
+        decrypt: (raw) => {
+            if (typeof raw !== 'string' || raw.indexOf('enc:') !== 0) {
+                throw new Error('not encrypted by the test driver');
+            }
+            return raw.slice(4);
+        },
+        now: () => Date.parse('2026-12-12T10:00:00.000Z')
+    });
+
+    await target.store.init();
+    await peer.init();
+    pauseRestore = true;
+    const restoring = target.store.replaceAll({
+        schemaVersion: 1,
+        months: {
+            '2026-12': [txn({ id: 'restored_metadata' })]
+        },
+        settings: { hideAmounts: true }
+    });
+    await started;
+
+    let gettersFinished = false;
+    const readingMetadata = Promise.all([peer.getCatalog(), peer.getSettings()])
+        .then((values) => {
+            gettersFinished = true;
+            return values;
+        });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(gettersFinished, false);
+
+    releaseRestore();
+    await restoring;
+    const values = await readingMetadata;
+
+    assert.equal(lazyWriteCount, 0);
+    assert.equal(values[1].hideAmounts, true);
 });
 
 // ---------------------------------------------------------------------------

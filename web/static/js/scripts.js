@@ -6395,7 +6395,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 'सेव डेटा डिक्रिप्ट नहीं हो सका। नई शुरुआत करके अनपढ़ डेटा हटाएं? इसे वापस नहीं लाया जा सकता।'),
             L('Start fresh', 'नई शुरुआत')
         );
-        if (ok) await vaultStartFresh();
+        if (ok) {
+            try {
+                await vaultStartFresh();
+            } catch (e) {
+                showAppToast(L(
+                    'Could not erase saved data. Nothing was reset; try again.',
+                    'सेव किया हुआ डेटा मिटाया नहीं जा सका। कुछ भी रीसेट नहीं हुआ; फिर कोशिश करें।'
+                ));
+            }
+        }
     }
 
     async function confirmEraseAll() {
@@ -6410,7 +6419,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 'आखिरी मौका — हर सेव आइटम, खर्च और key हमेशा के लिए मिट जाएंगे।'),
             L('Erase everything', 'सब कुछ मिटाएं')
         );
-        if (second) await vaultWipe();
+        if (second) {
+            try {
+                await vaultWipe();
+            } catch (e) {
+                showAppToast(L(
+                    'Could not erase saved data. The encryption key was kept; try again.',
+                    'सेव डेटा मिटाया नहीं जा सका। एन्क्रिप्शन key सुरक्षित रखी गई है; फिर कोशिश करें।'
+                ));
+            }
+        }
     }
 
     // ---------- privacy screen + app lock ----------
@@ -11052,9 +11070,23 @@ document.addEventListener('DOMContentLoaded', () => {
         return window.ICExpensesCore || null;
     }
 
+    function expensesCloneTransaction(record) {
+        const copy = Object.assign({}, record);
+        const core = expensesCore();
+        const marker = core && core.STORE_GENERATION_MARKER;
+        if (marker && record && record[marker] != null) {
+            Object.defineProperty(copy, marker, {
+                value: record[marker],
+                configurable: true,
+                enumerable: false
+            });
+        }
+        return copy;
+    }
+
     function isExpenseStoreError(code) {
         const value = String(code || '');
-        return /^(DB_|STORE_|VAULT_LOCKED$|ENCRYPTION_UNAVAILABLE$|CORRUPT_DATA$|SCHEMA_UNSUPPORTED$|QUOTA_EXCEEDED$|INVALID_INPUT$|NOT_FOUND$|LIMIT_REACHED$|MONTH_LIMIT_REACHED$|DRAFT_LIMIT$|BACKUP_INVALID$|BACKUP_VERSION$|BACKUP_TOO_LARGE$)/.test(value);
+        return /^(DB_|STORE_|VAULT_LOCKED$|ENCRYPTION_UNAVAILABLE$|CORRUPT_DATA$|SCHEMA_UNSUPPORTED$|QUOTA_EXCEEDED$|INVALID_INPUT$|STALE_RECORD$|NOT_FOUND$|LIMIT_REACHED$|MONTH_LIMIT_REACHED$|DRAFT_LIMIT$|BACKUP_INVALID$|BACKUP_VERSION$|BACKUP_TOO_LARGE$)/.test(value);
     }
 
     function expensesHandleError(error, fatal) {
@@ -11458,9 +11490,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function refreshExpenseCounts() {
         if (!expenseStore) return Promise.resolve();
-        expenseMonthCount = expenseStore.monthCount();
         if (expenseStore.isLocked()) {
             expensesLocked = true;
+            expenseMonthCount = 0;
             expenseTransactionCount = 0;
             expenseDraftCount = 0;
             updateExpensesBadge();
@@ -11470,11 +11502,13 @@ document.addEventListener('DOMContentLoaded', () => {
             return Promise.resolve();
         }
         return Promise.all([
+            expenseStore.monthCount(),
             expenseStore.countTransactions(),
             expenseStore.countDrafts('review')
         ]).then((counts) => {
-            expenseTransactionCount = counts[0];
-            expenseDraftCount = counts[1];
+            expenseMonthCount = counts[0];
+            expenseTransactionCount = counts[1];
+            expenseDraftCount = counts[2];
             updateExpensesBadge();
             updateExpensesLockedUi();
             refreshExpenseBackupNote();
@@ -11551,14 +11585,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (expensesReviewOpen) await closeExpensesReview(true);
         closeExpensesSheet(true);
         if (expensesTxFilterOpen) closeExpensesFilterSheet();
-        if (expenseStore) {
-            try { await expenseStore.deleteAll(); } catch (e) {}
-        }
-        try {
-            const plugin = window.Capacitor && window.Capacitor.Plugins &&
-                window.Capacitor.Plugins.ExpenseOcr;
-            if (plugin && plugin.deleteAllData) await plugin.deleteAllData();
-        } catch (e) {}
+        if (expenseStore) await expenseStore.deleteAll();
+        const plugin = window.Capacitor && window.Capacitor.Plugins &&
+            window.Capacitor.Plugins.ExpenseOcr;
+        if (plugin && plugin.deleteAllData) await plugin.deleteAllData();
         if (typeof clearPendingShare === 'function') {
             try { clearPendingShare(); } catch (e) {}
         }
@@ -11957,14 +11987,16 @@ document.addEventListener('DOMContentLoaded', () => {
             return expenseStore.init();
         }).then(function () {
             expensesReady = true;
-            expenseMonthCount = expenseStore.monthCount();
             expensesLocked = expenseStore.isLocked();
             updateExpensesBadge();
             updateExpensesLockedUi();
             updateBackupReminder();
             refreshExpenseBackupNote();
             if (expensesLocked) return null;
-            return expenseStore.purgeExpiredDrafts(Date.now());
+            return expenseStore.monthCount().then(function (count) {
+                expenseMonthCount = count;
+                return expenseStore.purgeExpiredDrafts(Date.now());
+            });
         }).then(function () {
             if (expensesLocked) return null;
             return expenseStore.purgeDeleted(30, Date.now());
@@ -13775,6 +13807,14 @@ document.addEventListener('DOMContentLoaded', () => {
             return L('Some details are not valid. Check the highlighted fields and try again.',
                 'कुछ जानकारी सही नहीं है। हाइलाइट किए फ़ील्ड जांचें और फिर कोशिश करें।');
         }
+        if (code === 'REFUND_ORIGINAL_PROTECTED') {
+            return L('Delete or void linked refunds before changing or deleting this expense.',
+                'इस खर्च को बदलने या हटाने से पहले जुड़े रिफंड हटाएं या रद्द करें।');
+        }
+        if (code === 'STALE_RECORD') {
+            return L('This expense changed during a restore. Reload it, then try again.',
+                'बैकअप बहाली के दौरान यह खर्च बदल गया। इसे फिर से खोलकर कोशिश करें।');
+        }
         return L('Could not save. Your typed details are still here — try again.',
             'सेव नहीं हो सका। आपकी जानकारी यहीं है — फिर कोशिश करें।');
     }
@@ -13886,7 +13926,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const record = expensesSheetRecord;
         const legs = (expensesSheetTransferLegs.length
             ? expensesSheetTransferLegs.slice()
-            : [record]).map((leg) => Object.assign({}, leg));
+            : [record]).map(expensesCloneTransaction);
         const month = core.monthKey(record.date);
         const attachmentId = record.attachmentId || expensesSheetAttachmentId;
         const isRefund = expensesIsRefundType(record.type);
@@ -13908,7 +13948,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         setExpensesSheetBusy(true);
         try {
-            await expenseStore.deleteTransaction(record.id, month);
+            await expenseStore.deleteTransaction(
+                record.id,
+                month,
+                false,
+                record[core.STORE_GENERATION_MARKER]
+            );
             if (isRefund) {
                 try {
                     await expensesSyncRefundStatus(record.originalTransactionId);
@@ -14557,7 +14602,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const originalIds = {};
         for (let i = 0; i < legs.length; i++) {
             try {
-                await expenseStore.deleteTransaction(legs[i].id, core.monthKey(legs[i].date), true);
+                await expenseStore.deleteTransaction(
+                    legs[i].id,
+                    core.monthKey(legs[i].date),
+                    true,
+                    record[core.STORE_GENERATION_MARKER]
+                );
                 if (expensesIsRefundType(legs[i].type) && legs[i].originalTransactionId) {
                     originalIds[legs[i].originalTransactionId] = true;
                 }
@@ -21433,7 +21483,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showAppToast(L('Could not find that transaction.', 'वह लेन-देन नहीं मिला।'));
             return;
         }
-        const copy = Object.assign({}, record);
+        const copy = expensesCloneTransaction(record);
         await closeExpensesReview(false);
         openExpensesSheet('edit', copy);
     }
@@ -22381,10 +22431,29 @@ document.addEventListener('DOMContentLoaded', () => {
             await refreshDriveBackupUi();
             showAppToast(L('Google Drive connected', 'Google Drive कनेक्ट हो गया'));
         } catch (error) {
-            showAppToast(error && error.code === 'USER_CANCELLED'
+            const code = error && String(error.code || '');
+            const diagnosticCode = code.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+            if (diagnosticCode && window.AppLogger &&
+                typeof window.AppLogger.warn === 'function') {
+                window.AppLogger.warn(
+                    'Google Drive connection failed',
+                    'code=' + diagnosticCode
+                );
+            }
+            const message = code === 'USER_CANCELLED'
                 ? L('Google Drive connection cancelled', 'Google Drive कनेक्शन रद्द हुआ')
-                : L('Could not connect Google Drive. Check Google Play Services and OAuth setup.',
-                    'Google Drive कनेक्ट नहीं हुआ। Google Play Services और OAuth सेटअप जांचें।'));
+                : code === 'AUTH_UNAVAILABLE'
+                    ? L('Google authorization is unavailable. Check Google Play Services and OAuth setup.',
+                        'Google authorization उपलब्ध नहीं है। Google Play Services और OAuth सेटअप जांचें।')
+                    : code === 'AUTH_REQUIRED'
+                        ? L('Google Drive access was not granted. Try connecting again.',
+                            'Google Drive की अनुमति नहीं मिली। फिर से कनेक्ट करें।')
+                        : code === 'WORK_SCHEDULING_FAILED'
+                            ? L('Drive connection could not be saved. Try again.',
+                                'Drive कनेक्शन सेव नहीं हुआ। फिर से कोशिश करें।')
+                            : L('Could not connect Google Drive. Try again later.',
+                                'Google Drive कनेक्ट नहीं हुआ। बाद में फिर कोशिश करें।');
+            showAppToast(message);
         } finally {
             setBackupBusy(false);
             await refreshDriveBackupUi();
@@ -22424,7 +22493,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const revisionBeforeStage = cloudBackupMutationRevision;
         if (expenseStore) {
             await expenseStore.ensureReady();
-            expenseMonthCount = expenseStore.monthCount();
+            expenseMonthCount = await expenseStore.monthCount();
         }
         if (!backupHasData()) {
             throw Object.assign(new Error('Nothing to back up'), { code: 'NO_BACKUP_DATA' });
@@ -22659,7 +22728,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (expenseStore) {
             try {
                 await expenseStore.ensureReady();
-                expenseMonthCount = expenseStore.monthCount();
+                expenseMonthCount = await expenseStore.monthCount();
             } catch (e) {
                 showAppToast(e && e.code === 'VAULT_LOCKED'
                     ? L('Saved data is locked — start fresh first', 'सेव डेटा लॉक है — पहले नई शुरुआत करें')
@@ -23358,12 +23427,15 @@ document.addEventListener('DOMContentLoaded', () => {
                                             'रसीद फोटो के कारण यह बैकअप रिस्टोर सीमा से बड़ा है।')
                                         : L('Expenses on this phone are above the backup limit. Export CSV or remove old records first.',
                                             'इस फोन में बैकअप सीमा से ज़्यादा खर्च हैं। पहले CSV एक्सपोर्ट करें या पुराने रिकॉर्ड हटाएँ।')
-                                    : code === 'LIMIT_REACHED'
-                                        ? L('Merging would cross the expense limit. Use replace or export CSV first.',
-                                            'मर्ज करने पर खर्च सीमा पार हो जाएगी। पहले CSV एक्सपोर्ट करें या रिप्लेस चुनें।')
-                                        : isExpenseStoreError(code)
-                                            ? L('Expense data could not be restored — nothing was changed',
-                                                'खर्च डेटा रिस्टोर नहीं हो सका — कुछ नहीं बदला')
+                                        : code === 'LIMIT_REACHED'
+                                            ? L('Merging would cross the expense limit. Use replace or export CSV first.',
+                                                'मर्ज करने पर खर्च सीमा पार हो जाएगी। पहले CSV एक्सपोर्ट करें या रिप्लेस चुनें।')
+                                            : code === 'DB_LOCK_REQUIRED'
+                                                ? L('Safe replace restore is unavailable in this app version. Update the app and try again.',
+                                                    'इस ऐप वर्जन में सुरक्षित रिप्लेस रिस्टोर उपलब्ध नहीं है। ऐप अपडेट करके फिर कोशिश करें।')
+                                            : isExpenseStoreError(code)
+                                                ? L('Expense data could not be restored — nothing was changed',
+                                                    'खर्च डेटा रिस्टोर नहीं हो सका — कुछ नहीं बदला')
                                             : (e && e.message) || L('Could not restore backup', 'बैकअप रिस्टोर नहीं हो सका')
             );
         } finally {

@@ -92,6 +92,7 @@ test('EMI: invalid inputs', () => {
     assert.equal(core.emi(0, 10, 12).error, 'Please enter valid values');
     assert.equal(core.emi(1000, -1, 12).error, 'Please enter valid values');
     assert.equal(core.emi(1000, 10, 0).error, 'Please enter valid values');
+    assert.equal(core.emi(1000, 10, 2.5).error, 'Please enter valid values');
 });
 
 test('settlement forward: deducted equals charges, not settlenow', () => {

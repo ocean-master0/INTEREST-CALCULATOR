@@ -71,6 +71,11 @@ test('invoice: round-off shows the exact adjustment', () => {
     assert.equal(result.roundOff, -0.4);
 });
 
+test('invoice: rupee inputs use half-up rounding at half-paise boundaries', () => {
+    assert.equal(core.round2('1.005'), 1.01);
+    assert.equal(core.round2('1.004'), 1);
+});
+
 test('invoice: a zero rate never creates tax lines', () => {
     const result = core.calculateInvoice(invoice({ gstRate: 0 }));
     assert.equal(result.tax, 0);
@@ -103,6 +108,17 @@ test('invoice: normalizeInvoice caps text and repairs numeric values', () => {
     assert.equal(inv.gstMode, 'exclusive');
     assert.equal(inv.gstType, 'cgst_sgst');
     assert.equal(inv.roundOff, false);
+});
+
+test('invoice: invalid dates and item counts are rejected instead of normalized or truncated', () => {
+    assert.equal(core.normalizeDate('2026-02-31'), '');
+    assert.equal(core.normalizeDate('2024-02-29'), '2024-02-29');
+    assert.equal(core.normalizeInvoice(invoice({
+        items: Array.from({ length: core.MAX_ITEMS + 1 }, () => ({ desc: 'Item', qty: 1, rate: 1 }))
+    })), null);
+    assert.equal(core.calculateInvoice(invoice({
+        items: Array.from({ length: core.MAX_ITEMS + 1 }, () => ({ desc: 'Item', qty: 1, rate: 1 }))
+    })).error, 'invalid');
 });
 
 test('invoice: UPI URI carries payee, amount and bill note', () => {

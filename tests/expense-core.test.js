@@ -581,6 +581,35 @@ test('expense-core summary: groupByDate is newest first and hides transfer-in', 
     assert.equal(tenth.records.some(function (r) { return r.id === 't2'; }), false);
 });
 
+test('expense-core summary: groupByDate counts partial and full refunds across dates', () => {
+    var records = [
+        txn({ id: 'partial_original', amountMinor: 1000, status: 'partially_refunded', date: '2026-12-10' }),
+        txn({
+            id: 'partial_refund', type: 'refund', amountMinor: 400,
+            originalTransactionId: 'partial_original', date: '2026-12-11'
+        }),
+        txn({ id: 'full_original', amountMinor: 700, status: 'refunded', date: '2026-12-08' }),
+        txn({
+            id: 'full_refund', type: 'refund', amountMinor: 700,
+            originalTransactionId: 'full_original', date: '2026-12-12'
+        }),
+        txn({ id: 'same_day_original', amountMinor: 900, status: 'partially_refunded', date: '2026-12-09' }),
+        txn({
+            id: 'same_day_refund', type: 'refund', amountMinor: 300,
+            originalTransactionId: 'same_day_original', date: '2026-12-09'
+        })
+    ];
+    var groups = core.groupByDate(records);
+    var spentOn = function (date) {
+        return groups.find(function (group) { return group.date === date; }).spentMinor;
+    };
+    assert.equal(spentOn('2026-12-10'), 1000);
+    assert.equal(spentOn('2026-12-11'), 0);
+    assert.equal(spentOn('2026-12-08'), 700);
+    assert.equal(spentOn('2026-12-12'), 0);
+    assert.equal(spentOn('2026-12-09'), 600);
+});
+
 test('expense-core summary: account flows use transfer out leg only', () => {
     var list = [
         txn({ id: 'a1', amountMinor: 10000, accountId: 'acc_cash' }),
@@ -940,6 +969,7 @@ test('expense-core backup: skips bad records and warns about mappings', () => {
                 backupRecord({ id: 'good' }),
                 backupRecord({ id: 'badDate', date: '2026-02-30' }),
                 backupRecord({ id: 'noAmount', amountMinor: 0 }),
+                backupRecord({ id: 'overCap', amountMinor: core.MAX_AMOUNT_MINOR + 1 }),
                 backupRecord({ id: 'badType', type: 'lending' }),
                 backupRecord({ id: 'badTransfer', type: 'transfer', categoryId: null }),
                 backupRecord({ id: 'noCategory', categoryId: null }),
@@ -951,6 +981,7 @@ test('expense-core backup: skips bad records and warns about mappings', () => {
     assert.equal(ids.indexOf('good') !== -1, true);
     assert.equal(ids.indexOf('badDate'), -1);
     assert.equal(ids.indexOf('noAmount'), -1);
+    assert.equal(ids.indexOf('overCap'), -1);
     assert.equal(ids.indexOf('badType'), -1);
     assert.equal(ids.indexOf('badTransfer'), -1);
     assert.ok(ids.indexOf('noCategory') !== -1);
@@ -962,7 +993,7 @@ test('expense-core backup: skips bad records and warns about mappings', () => {
     assert.ok(codes.indexOf('SKIPPED_RECORD') !== -1);
     assert.ok(codes.indexOf('SKIPPED_TRANSFER') !== -1);
     assert.ok(codes.indexOf('MISSING_CATEGORY') !== -1);
-    assert.equal(result.skipped, 5);
+    assert.equal(result.skipped, 6);
 });
 
 test('expense-core backup: month mismatch is recomputed', () => {
@@ -2675,6 +2706,33 @@ test('expense-core refund: backup drops refunds without an original link', () =>
     assert.equal(result.ok, true);
     assert.equal(result.skipped, 1);
     assert.equal((result.months['2026-12'] || []).length, 0);
+    assert.ok(warningCodes(result).indexOf('SKIPPED_REFUND') !== -1);
+});
+
+test('expense-core refund: backup validates cumulative amounts without dropping valid refunds', () => {
+    var result = core.validateExpenseBackup({
+        schemaVersion: 1,
+        months: {
+            '2026-12': [
+                backupRecord({ id: 'refund_original', amountMinor: 1000 }),
+                backupRecord({
+                    id: 'refund_early', type: 'refund', amountMinor: 600,
+                    originalTransactionId: 'refund_original', date: '2026-12-11'
+                }),
+                backupRecord({
+                    id: 'refund_later', type: 'refund', amountMinor: 400,
+                    originalTransactionId: 'refund_original', date: '2026-12-12'
+                }),
+                backupRecord({
+                    id: 'refund_over', type: 'refund', amountMinor: 1,
+                    originalTransactionId: 'refund_original', date: '2026-12-13'
+                })
+            ]
+        }
+    });
+    var ids = result.months['2026-12'].map(function (record) { return record.id; });
+    assert.deepEqual(ids, ['refund_original', 'refund_early', 'refund_later']);
+    assert.equal(result.skipped, 1);
     assert.ok(warningCodes(result).indexOf('SKIPPED_REFUND') !== -1);
 });
 

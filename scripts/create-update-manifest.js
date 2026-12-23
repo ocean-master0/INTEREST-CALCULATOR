@@ -2,9 +2,10 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const path = require('node:path');
 
 const EXPECTED_PACKAGE_NAME = 'com.oceanmaster0.interestcalculator';
-const APK_ASSET_NAME = 'interest-calculator.apk';
+const APK_ASSET_PREFIX = 'interest-calculator-';
 
 function createUpdateManifest(metadata, apkBytes) {
     if (!metadata || typeof metadata !== 'object' ||
@@ -26,21 +27,36 @@ function createUpdateManifest(metadata, apkBytes) {
         throw new Error('Release APK version metadata is missing or invalid');
     }
 
+    const sha256 = crypto.createHash('sha256').update(apkBytes).digest('hex');
     return {
         schemaVersion: 1,
         packageName: EXPECTED_PACKAGE_NAME,
         versionCode: Number(apkElement.versionCode),
         versionName: apkElement.versionName,
-        apkAsset: APK_ASSET_NAME,
+        apkAsset: `${APK_ASSET_PREFIX}${Number(apkElement.versionCode)}-${sha256}.apk`,
         sizeBytes: apkBytes.length,
-        sha256: crypto.createHash('sha256').update(apkBytes).digest('hex')
+        sha256
     };
+}
+
+function verifyUpdateApkAsset(manifest, apkBytes) {
+    if (!manifest || typeof manifest !== 'object' ||
+        !Buffer.isBuffer(apkBytes) ||
+        !Number.isSafeInteger(Number(manifest.sizeBytes)) ||
+        !/^[a-f0-9]{64}$/.test(String(manifest.sha256 || '')) ||
+        apkBytes.length !== Number(manifest.sizeBytes) ||
+        crypto.createHash('sha256').update(apkBytes).digest('hex') !== manifest.sha256) {
+        throw new Error('Existing APK asset does not match the update manifest');
+    }
+    return true;
 }
 
 function createUpdateManifestFromFiles(metadataPath, apkPath, outputPath) {
     const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
     const apkBytes = fs.readFileSync(apkPath);
     const manifest = createUpdateManifest(metadata, apkBytes);
+    const versionedApkPath = path.join(path.dirname(outputPath), manifest.apkAsset);
+    fs.copyFileSync(apkPath, versionedApkPath);
     fs.writeFileSync(outputPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
     return manifest;
 }
@@ -61,4 +77,8 @@ if (require.main === module) {
     }
 }
 
-module.exports = { createUpdateManifest, createUpdateManifestFromFiles };
+module.exports = {
+    createUpdateManifest,
+    createUpdateManifestFromFiles,
+    verifyUpdateApkAsset
+};

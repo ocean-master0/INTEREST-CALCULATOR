@@ -63,7 +63,12 @@
     function roundMoney(value) {
         var n = Number(value);
         if (!Number.isFinite(n)) return 0;
-        return Math.round(n * 100) / 100;
+        var scaled = Math.abs(n) * 100;
+        if (!Number.isFinite(scaled)) return n;
+        var rounded = Math.floor(
+            scaled + 0.5 + Number.EPSILON * Math.max(1, scaled)
+        );
+        return (n < 0 ? -rounded : rounded) / 100;
     }
 
     function toAmount(value) {
@@ -85,6 +90,13 @@
         return n < 10 ? '0' + n : String(n);
     }
 
+    function isValidCalendarDate(year, month, day) {
+        if (year < 1 || year > 9999 || month < 1 || month > 12) return false;
+        var leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+        var days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        return day >= 1 && day <= days[month - 1];
+    }
+
     function todayIso(now) {
         var d = now instanceof Date ? now : new Date(now == null ? Date.now() : now);
         if (Number.isNaN(d.getTime())) d = new Date();
@@ -95,16 +107,29 @@
         var text = String(value == null ? '' : value).trim();
         if (!text) return '';
         var match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
-        if (match) return match[1] + '-' + match[2] + '-' + match[3];
+        if (match) {
+            if (!isValidCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))) {
+                return '';
+            }
+            return match[1] + '-' + match[2] + '-' + match[3];
+        }
         var d = new Date(text);
         if (Number.isNaN(d.getTime())) return '';
-        return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+        var year = d.getFullYear();
+        if (!isValidCalendarDate(year, d.getMonth() + 1, d.getDate())) return '';
+        return year + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
     }
 
     function dateFromIso(iso) {
         var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
-        if (!match) return null;
-        var d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0, 0);
+        if (!match || !isValidCalendarDate(
+            Number(match[1]),
+            Number(match[2]),
+            Number(match[3])
+        )) return null;
+        var d = new Date(0);
+        d.setFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+        d.setHours(12, 0, 0, 0);
         return Number.isNaN(d.getTime()) ? null : d;
     }
 

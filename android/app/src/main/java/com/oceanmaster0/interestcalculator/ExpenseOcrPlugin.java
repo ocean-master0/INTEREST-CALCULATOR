@@ -68,7 +68,8 @@ public class ExpenseOcrPlugin extends Plugin {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicBoolean recognizing = new AtomicBoolean(false);
-    private volatile Runnable currentOcrTimeout;
+    private final OcrTimeoutRegistry ocrTimeouts = new OcrTimeoutRegistry();
+    private volatile AtomicBoolean currentOcrRequest;
 
     private ExecutorService io;
     private TextRecognizer latinRecognizer;
@@ -91,6 +92,8 @@ public class ExpenseOcrPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         main.removeCallbacksAndMessages(null);
+        ocrTimeouts.clear();
+        currentOcrRequest = null;
         if (latinRecognizer != null) {
             try { latinRecognizer.close(); } catch (Throwable ignored) {}
             latinRecognizer = null;
@@ -104,6 +107,19 @@ public class ExpenseOcrPlugin extends Plugin {
             io = null;
         }
         recognizing.set(false);
+    }
+
+    private void clearOcrTimeout(Runnable timeout) {
+        if (timeout == null) return;
+        main.removeCallbacks(timeout);
+        ocrTimeouts.clearIfCurrent(timeout);
+    }
+
+    private void releaseRecognition(AtomicBoolean request) {
+        if (request != null && currentOcrRequest == request) {
+            currentOcrRequest = null;
+            recognizing.set(false);
+        }
     }
 
     @Override
@@ -287,17 +303,18 @@ public class ExpenseOcrPlugin extends Plugin {
         }
 
         final AtomicBoolean settled = new AtomicBoolean(false);
+        currentOcrRequest = settled;
         final Runnable timeout = new Runnable() {
             @Override
             public void run() {
-                currentOcrTimeout = null;
+                ocrTimeouts.clearIfCurrent(this);
                 if (settled.compareAndSet(false, true)) {
-                    recognizing.set(false);
+                    releaseRecognition(settled);
                     reject(call, "OCR_TIMEOUT", messageFor("OCR_TIMEOUT"));
                 }
             }
         };
-        currentOcrTimeout = timeout;
+        ocrTimeouts.set(timeout);
         main.postDelayed(timeout, OCR_TIMEOUT_MS);
 
         io.execute(new Runnable() {
@@ -314,8 +331,8 @@ public class ExpenseOcrPlugin extends Plugin {
                     bitmap = null;
                 }
                 if (bitmap == null) {
-                    main.removeCallbacks(timeout);
-                    recognizing.set(false);
+                    clearOcrTimeout(timeout);
+                    releaseRecognition(settled);
                     if (settled.compareAndSet(false, true)) {
                         rejectOnMain(call, "OCR_UNSUPPORTED_IMAGE",
                             messageFor("OCR_UNSUPPORTED_IMAGE"));
@@ -329,8 +346,8 @@ public class ExpenseOcrPlugin extends Plugin {
                 try {
                     client = latinRecognizer();
                 } catch (Throwable error) {
-                    main.removeCallbacks(timeout);
-                    recognizing.set(false);
+                    clearOcrTimeout(timeout);
+                    releaseRecognition(settled);
                     safeRecycle(inputBitmap);
                     if (settled.compareAndSet(false, true)) {
                         rejectOnMain(call, "OCR_UNAVAILABLE",
@@ -343,23 +360,27 @@ public class ExpenseOcrPlugin extends Plugin {
                     .addOnSuccessListener(new com.google.android.gms.tasks.OnSuccessListener<Text>() {
                         @Override
                         public void onSuccess(Text text) {
-                            Runnable t = currentOcrTimeout;
-                            if (t != null) main.removeCallbacks(t);
-                            currentOcrTimeout = null;
+                            if (settled.get()) {
+                                safeRecycle(inputBitmap);
+                                return;
+                            }
                             String latin = text == null ? "" : text.getText();
                             if (latin == null) latin = "";
                             if (OcrScript.needsDevanagari(latin) || !hasParsedAmount(latin)) {
-                                runDevanagari(call, settled, inputBitmap, latin);
+                                runDevanagari(call, settled, inputBitmap, latin, timeout);
                             } else {
-                                finishOcr(call, settled, inputBitmap, latin, "", null);
+                                finishOcr(call, settled, inputBitmap, latin, "", null, timeout);
                             }
                         }
                     })
                     .addOnFailureListener(new com.google.android.gms.tasks.OnFailureListener() {
                         @Override
                         public void onFailure(Exception error) {
-                            main.removeCallbacks(timeout);
-                            runDevanagari(call, settled, inputBitmap, "");
+                            if (settled.get()) {
+                                safeRecycle(inputBitmap);
+                                return;
+                            }
+                            runDevanagari(call, settled, inputBitmap, "", timeout);
                         }
                     });
             }
@@ -787,12 +808,13 @@ public class ExpenseOcrPlugin extends Plugin {
     private void runDevanagari(final PluginCall call,
                                final AtomicBoolean settled,
                                final Bitmap bitmap,
-                               final String latinText) {
+                               final String latinText,
+                               final Runnable timeout) {
         TextRecognizer client;
         try {
             client = devanagariRecognizer();
         } catch (Throwable error) {
-            finishOcr(call, settled, bitmap, latinText, "", "OCR_UNAVAILABLE");
+            finishOcr(call, settled, bitmap, latinText, "", "OCR_UNAVAILABLE", timeout);
             return;
         }
         InputImage image = InputImage.fromBitmap(bitmap, 0);
@@ -800,31 +822,29 @@ public class ExpenseOcrPlugin extends Plugin {
             .addOnSuccessListener(new com.google.android.gms.tasks.OnSuccessListener<Text>() {
                 @Override
                 public void onSuccess(Text text) {
-                    Runnable t = currentOcrTimeout;
-                    if (t != null) main.removeCallbacks(t);
-                    currentOcrTimeout = null;
+                    clearOcrTimeout(timeout);
                     String devanagari = text == null ? "" : text.getText();
                     if (devanagari == null) devanagari = "";
-                    finishOcr(call, settled, bitmap, latinText, devanagari, null);
+                    finishOcr(call, settled, bitmap, latinText, devanagari, null, timeout);
                 }
             })
             .addOnFailureListener(new com.google.android.gms.tasks.OnFailureListener() {
                 @Override
                 public void onFailure(Exception error) {
-                    Runnable t = currentOcrTimeout;
-                    if (t != null) main.removeCallbacks(t);
-                    currentOcrTimeout = null;
-                    finishOcr(call, settled, bitmap, latinText, "", "OCR_UNAVAILABLE");
+                    clearOcrTimeout(timeout);
+                    finishOcr(call, settled, bitmap, latinText, "", "OCR_UNAVAILABLE", timeout);
                 }
             });
     }
 
     private void finishOcr(final PluginCall call,
                           final AtomicBoolean settled,
-                          final Bitmap bitmap,
-                          final String latinText,
-                          final String devanagariText,
-                          final String failureCode) {
+                           final Bitmap bitmap,
+                           final String latinText,
+                           final String devanagariText,
+                           final String failureCode,
+                           final Runnable timeout) {
+        clearOcrTimeout(timeout);
         try {
             if (!settled.compareAndSet(false, true)) return;
             String latin = latinText == null ? "" : latinText;
@@ -882,7 +902,7 @@ public class ExpenseOcrPlugin extends Plugin {
             call.resolve(result);
         } finally {
             safeRecycle(bitmap);
-            recognizing.set(false);
+            releaseRecognition(settled);
         }
     }
 

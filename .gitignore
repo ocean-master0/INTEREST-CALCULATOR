@@ -65,3 +65,8 @@ WhatsApp_Backup_Mechanism_Documentation.md
 android/key.properties
 *.jks
 *.keystore
+
+
+egm_lite_checklist.md
+APK_DIFF_REVIEW_PACKET.md
+APK_CODE_REVIEW_REPORT.md
