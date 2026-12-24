@@ -73,6 +73,14 @@ test('release workflow verifies existing immutable APK assets and does not clobb
         workflow,
         /gh release upload apk-latest "\$apk_asset" --clobber/
     );
+    assert.match(
+        workflow,
+        /Local encrypted \.icbackup backups now include saved Expenses receipt images/
+    );
+    assert.match(
+        workflow,
+        /OCR drafts remain excluded; older \.icbackup backups are still supported/
+    );
 });
 
 test('update manifest file generation stages the APK under its immutable asset name', () => {

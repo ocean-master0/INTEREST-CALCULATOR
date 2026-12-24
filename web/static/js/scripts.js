@@ -11442,13 +11442,13 @@ document.addEventListener('DOMContentLoaded', () => {
             );
         } else if (expenseTransactionCount > 0) {
             note.textContent = L(
-                `Includes ${expenseTransactionCount} expense transaction${expenseTransactionCount === 1 ? '' : 's'} and categories. Receipt images and OCR drafts are not included.`,
-                `${expenseTransactionCount} खर्च और श्रेणियां शामिल हैं। रसीद की तस्वीरें और OCR ड्राफ्ट शामिल नहीं हैं।`
+                `Includes ${expenseTransactionCount} expense transaction${expenseTransactionCount === 1 ? '' : 's'}, categories, and saved receipt images. OCR drafts are not included.`,
+                `${expenseTransactionCount} खर्च, श्रेणियां और सेव की गई रसीद की तस्वीरें शामिल हैं। OCR ड्राफ्ट शामिल नहीं हैं।`
             );
         } else {
             note.textContent = L(
-                'Includes expenses and categories when you have any. Receipt images and OCR drafts are not included.',
-                'खर्च और श्रेणियां (अगर हों) शामिल हैं। रसीद की तस्वीरें और OCR ड्राफ्ट शामिल नहीं हैं।'
+                'Includes expenses, categories, and saved receipt images when available. OCR drafts are not included.',
+                'खर्च, श्रेणियां और सेव की गई रसीद की तस्वीरें (अगर हों) शामिल हैं। OCR ड्राफ्ट शामिल नहीं हैं।'
             );
         }
     }
@@ -22358,13 +22358,19 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const snapshot = backupSnapshotUtil();
             const attachments = backupReceiptPlugin();
-            if (!snapshot || !attachments || !attachments.getAttachmentForBackup) {
+            if (!snapshot) {
                 throw Object.assign(new Error('Receipt backup is unavailable'), {
                     code: 'RECEIPTS_UNAVAILABLE'
                 });
             }
-            await snapshot.addReceipts(payload, (attachmentId) =>
-                attachments.getAttachmentForBackup({ attachmentId }));
+            await snapshot.addReceipts(payload, (attachmentId) => {
+                if (!attachments || !attachments.getAttachmentForBackup) {
+                    throw Object.assign(new Error('Receipt backup is unavailable'), {
+                        code: 'RECEIPTS_UNAVAILABLE'
+                    });
+                }
+                return attachments.getAttachmentForBackup({ attachmentId });
+            });
         }
         return payload;
     }
@@ -22762,7 +22768,10 @@ document.addEventListener('DOMContentLoaded', () => {
         let written = false;
         let filename = '';
         try {
-            const fileText = await crypto.encryptBackup(await buildBackupPayload(), password);
+            const fileText = await crypto.encryptBackup(
+                await buildBackupPayload({ includeReceipts: true }),
+                password
+            );
             if (backupTextBytes(fileText) > BACKUP_MAX_FILE_BYTES) {
                 throw Object.assign(new Error('Backup is too large to save'), {
                     code: 'BACKUP_TOO_LARGE'
@@ -23236,7 +23245,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 beforeExpenses = await expenseStore.exportBackup({ includeAttachments: true });
             }
 
-            if (preserveReceiptAttachments && expensePayload) {
+            if (preserveReceiptAttachments && expensePayload && receiptCount > 0) {
                 const snapshot = backupSnapshotUtil();
                 const attachmentPlugin = backupReceiptPlugin();
                 if (!attachmentPlugin || !attachmentPlugin.saveAttachmentFromBackup ||

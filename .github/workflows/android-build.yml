@@ -111,7 +111,12 @@ jobs:
             exit 1
           fi
           title="Interest Calculator APK ($VERSION)"
-          notes="Signed APK auto-built from the apk branch. The app can check this release in Settings. Manual install: download the APK asset from this release and open it on your Android phone (allow 'Install unknown apps' if asked). Fully offline - works without internet."
+          notes="## What's new
+          - Local encrypted .icbackup backups now include saved Expenses receipt images.
+          - OCR drafts remain excluded; older .icbackup backups are still supported.
+
+          ## Install
+          Download the APK asset from this release and open it on your Android phone. Allow Install unknown apps if asked. This signed APK is auto-built from the apk branch, can be checked in Settings, and works offline."
           apk_asset="$(node -p 'require("./update-manifest.json").apkAsset')"
           if ! [[ "$apk_asset" =~ ^interest-calculator-[1-9][0-9]*-[a-f0-9]{64}\.apk$ ]]; then
             echo "::error::The update manifest contains an unsafe APK asset name."
