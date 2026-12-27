@@ -75,11 +75,15 @@ test('release workflow verifies existing immutable APK assets and does not clobb
     );
     assert.match(
         workflow,
-        /Local encrypted \.icbackup backups now include saved Expenses receipt images/
+        /Add an optional authorised-signatory signature to invoice PDFs; previews and image exports stay unchanged/
     );
     assert.match(
         workflow,
-        /OCR drafts remain excluded; older \.icbackup backups are still supported/
+        /Improve payment receipt parsing so inline grand totals are preferred over tax amounts/
+    );
+    assert.match(
+        workflow,
+        /Update Capacitor Android dependencies to patched 7\.6\.11 releases/
     );
 });
 
