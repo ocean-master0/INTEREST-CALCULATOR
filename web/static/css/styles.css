@@ -8300,7 +8300,13 @@ mark.saved-hit {
     color: var(--copper-l);
     font-size: 19px;
 }
-.inv-logo-preview img { width: 100%; height: 100%; object-fit: cover; }
+.inv-logo-preview img {
+    width: 100%;
+    height: 100%;
+    padding: 4px;
+    object-fit: contain;
+    object-position: center;
+}
 .inv-logo-btn,
 .inv-logo-remove {
     min-height: 44px;
@@ -8318,6 +8324,48 @@ mark.saved-hit {
 .inv-logo-btn:active,
 .inv-logo-remove:active { transform: scale(0.96); }
 .inv-logo-remove { color: var(--danger-color); border-color: rgba(180,80,59,0.30); }
+.inv-watermark-row { margin-top: 6px; }
+.inv-watermark-hint {
+    flex-basis: 100%;
+    margin-left: 62px;
+    color: var(--text-muted);
+    font: 500 10px/1.4 var(--sans);
+}
+.inv-signature-row { align-items: center; }
+.inv-signature-preview {
+    flex: 0 0 200px;
+    width: 200px;
+    height: 62px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border: 1px dashed var(--border);
+    border-radius: 12px;
+    background: rgba(255,255,255,0.82);
+    color: var(--copper-l);
+    font-size: 19px;
+}
+.inv-signature-preview img {
+    width: 100%;
+    height: 100%;
+    padding: 6px;
+    object-fit: contain;
+    object-position: center;
+}
+.inv-signature-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.inv-signature-hint {
+    flex-basis: 100%;
+    color: var(--text-muted);
+    font: 500 10px/1.4 var(--sans);
+}
+.inv-signature-actions button:focus-visible {
+    outline: 3px solid rgba(169,112,63,0.45);
+    outline-offset: 2px;
+}
 
 .inv-items { display: flex; flex-direction: column; gap: 10px; }
 
@@ -8837,6 +8885,249 @@ mark.saved-hit {
     .inv-total-row.grand b { font-size: 14px; }
 }
 
+/* Thermal receipt treatment for the generated bill preview. */
+.inv-paper {
+    position: relative;
+    width: 100%;
+    max-width: 370px;
+    margin: 0 auto;
+    padding: 0 10px;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: #FBE6CA;
+    color: #24211b;
+    box-shadow: 0 14px 28px -20px rgba(124,75,36,.55);
+}
+.inv-receipt-body {
+    position: relative;
+    display: flex;
+    min-height: 414px;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    padding: 12px 16px 14px;
+    background: #F5F1E5;
+    color: #24211b;
+    font-family: 'Courier New', Courier, monospace;
+}
+.inv-receipt-body > :not(.inv-watermark) { position: relative; z-index: 1; }
+.inv-watermark {
+    position: absolute;
+    z-index: 0;
+    inset: 18px 20px;
+    pointer-events: none;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 88% auto;
+    opacity: .95;
+    mix-blend-mode: multiply;
+    transform: rotate(-18deg) scale(1.05);
+}
+.inv-receipt-edge {
+    height: 8px;
+    background: #F5F1E5;
+    clip-path: polygon(0 100%,2.5% 0,5% 100%,7.5% 0,10% 100%,12.5% 0,15% 100%,17.5% 0,20% 100%,22.5% 0,25% 100%,27.5% 0,30% 100%,32.5% 0,35% 100%,37.5% 0,40% 100%,42.5% 0,45% 100%,47.5% 0,50% 100%,52.5% 0,55% 100%,57.5% 0,60% 100%,62.5% 0,65% 100%,67.5% 0,70% 100%,72.5% 0,75% 100%,77.5% 0,80% 100%,82.5% 0,85% 100%,87.5% 0,90% 100%,92.5% 0,95% 100%,97.5% 0,100% 100%);
+}
+.inv-receipt-edge-bottom { transform: rotate(180deg); }
+.inv-paper-head {
+    display: block;
+    padding: 4px 0 9px;
+    border: 0;
+    text-align: center;
+}
+.inv-brand {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+}
+.inv-brand-logo {
+    flex: 0 1 auto;
+    width: auto;
+    height: auto;
+    max-width: 225px;
+    max-height: 54px;
+    margin: 0 auto 5px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    object-fit: contain;
+}
+.inv-brand-wordmark-copy p { margin-top: 1px; }
+.inv-brand-copy { min-width: 0; }
+.inv-brand-copy h3 {
+    color: #24211b;
+    font: 700 16px/1.2 'Courier New', Courier, monospace;
+    letter-spacing: -.04em;
+    text-align: center;
+}
+.inv-brand-copy p {
+    margin-top: 4px;
+    color: #565147;
+    font: 400 8px/1.4 'Courier New', Courier, monospace;
+    text-align: center;
+}
+.inv-doc {
+    max-width: none;
+    margin-top: 7px;
+    text-align: center;
+}
+.inv-doc-title {
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #3b372f;
+    font: 700 9px 'Courier New', Courier, monospace;
+    letter-spacing: .06em;
+}
+.inv-doc b {
+    display: inline-block;
+    margin: 4px 0 0;
+    color: #24211b;
+    font: 400 8px 'Courier New', Courier, monospace;
+}
+.inv-doc small {
+    display: inline-block;
+    margin: 4px 0 0 7px;
+    color: #565147;
+    font: 400 8px 'Courier New', Courier, monospace;
+}
+.inv-billto {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px;
+    padding: 7px 0;
+    border-top: 1px dashed rgba(36,33,27,.42);
+    border-bottom: 1px dashed rgba(36,33,27,.42);
+}
+.inv-billto small {
+    color: #565147;
+    font: 400 8px 'Courier New', Courier, monospace;
+    letter-spacing: .03em;
+}
+.inv-billto b {
+    margin-top: 2px;
+    color: #24211b;
+    font: 700 9px/1.35 'Courier New', Courier, monospace;
+}
+.inv-billto p {
+    margin-top: 2px;
+    color: #565147;
+    font: 400 8px/1.35 'Courier New', Courier, monospace;
+}
+.inv-paid-stamp {
+    padding: 3px 5px;
+    border: 1px solid #625D53;
+    border-radius: 0;
+    background: transparent;
+    color: #39362f;
+    font: 700 7px 'Courier New', Courier, monospace;
+    letter-spacing: .04em;
+    transform: none;
+}
+.inv-unpaid-stamp { display: none; }
+.inv-receipt-items { margin: 8px 0 5px; }
+.inv-receipt-items-head { display: none; }
+.inv-receipt-item {
+    padding: 4px 0 3px;
+    border: 0;
+}
+.inv-receipt-item-main {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
+}
+.inv-receipt-item-main b {
+    min-width: 0;
+    color: #24211b;
+    font: 400 9px/1.4 'Courier New', Courier, monospace;
+    overflow-wrap: anywhere;
+}
+.inv-receipt-item-main strong {
+    flex: 0 0 auto;
+    color: #24211b;
+    font: 400 9px 'Courier New', Courier, monospace;
+    white-space: nowrap;
+}
+.inv-receipt-item-meta {
+    display: flex;
+    gap: 7px;
+    margin: 0 0 0 14px;
+    color: #625D53;
+    font: 400 7px 'Courier New', Courier, monospace;
+}
+.inv-receipt-item-meta small { color: #625D53; font: inherit; }
+.inv-empty-row {
+    padding: 8px 0;
+    color: #565147;
+    font: 400 8px 'Courier New', Courier, monospace;
+    text-align: center;
+}
+.inv-bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    margin-top: 5px;
+}
+.inv-totals { gap: 0; }
+.inv-total-row {
+    padding: 2px 0;
+    color: #403C34;
+    font: 400 8px 'Courier New', Courier, monospace;
+}
+.inv-total-row b {
+    color: #24211b;
+    font: 400 8px 'Courier New', Courier, monospace;
+}
+.inv-total-row.grand {
+    margin-top: 4px;
+    padding: 5px 0 1px;
+    border: 0;
+    border-top: 1px dashed rgba(36,33,27,.5);
+    border-radius: 0;
+    background: transparent;
+    color: #171613;
+    font: 700 11px 'Courier New', Courier, monospace;
+}
+.inv-total-row.grand b { color: #171613; font: 700 12px 'Courier New', Courier, monospace; }
+.inv-qr { margin: 1px auto 0; }
+.inv-qr img {
+    width: 72px;
+    height: 72px;
+    margin-bottom: 3px;
+    padding: 3px;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+}
+.inv-qr small,
+.inv-qr span { color: #403C34; font: 700 7px 'Courier New', Courier, monospace; }
+.inv-qr span { font-weight: 400; }
+.inv-notes {
+    margin-top: 5px;
+    padding-top: 5px;
+    border-top: 1px dashed rgba(36,33,27,.35);
+    color: #565147;
+    font: 400 7px/1.4 'Courier New', Courier, monospace;
+}
+.inv-paper-foot {
+    margin-top: 7px;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(36,33,27,.42);
+    color: #403C34;
+    font: 400 8px 'Courier New', Courier, monospace;
+    letter-spacing: 0;
+}
+@media (max-width: 380px) {
+    .inv-paper { max-width: 350px; padding: 0 7px; }
+    .inv-receipt-body { padding-right: 13px; padding-left: 13px; }
+    .inv-watermark-hint { margin-left: 0; }
+    .inv-signature-preview { flex-basis: 100%; max-width: 220px; }
+}
 /* Invoice saved cards reuse the saved-item layout with a receipt feel. */
 .saved-item.invoice {
     border-left-color: var(--green);

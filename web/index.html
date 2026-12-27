@@ -1008,6 +1008,32 @@
                             <i class="bi bi-x-lg"></i> Remove
                         </button>
                     </div>
+                    <div class="inv-logo-row inv-watermark-row">
+                        <div class="inv-logo-preview" id="inv-watermark-preview" aria-hidden="true"><i class="bi bi-droplet"></i></div>
+                        <label class="inv-logo-btn" for="inv-watermark-input">
+                            <i class="bi bi-upload"></i> Add bill watermark
+                        </label>
+                        <input id="inv-watermark-input" type="file" accept="image/*" class="hidden">
+                        <button type="button" id="inv-watermark-remove" class="inv-logo-remove hidden">
+                            <i class="bi bi-x-lg"></i> Remove
+                        </button>
+                        <small class="inv-watermark-hint">Printed faintly on the receipt image and A4 PDF.</small>
+                    </div>
+                    <div class="inv-logo-row inv-signature-row">
+                        <div class="inv-signature-preview" id="inv-signature-preview" role="img" aria-label="Signature preview">
+                            <i class="bi bi-pen" aria-hidden="true"></i>
+                        </div>
+                        <div class="inv-signature-actions">
+                            <button type="button" id="inv-signature-upload" class="inv-logo-btn" aria-controls="inv-signature-input">
+                                <i class="bi bi-upload" aria-hidden="true"></i> Upload / replace signature
+                            </button>
+                            <input id="inv-signature-input" type="file" accept="image/*" class="hidden" aria-label="Signature image file">
+                            <button type="button" id="inv-signature-remove" class="inv-logo-remove hidden">
+                                <i class="bi bi-x-lg" aria-hidden="true"></i> Remove
+                            </button>
+                        </div>
+                        <small class="inv-signature-hint">Used only in PDF exports.</small>
+                    </div>
 
                     <div class="input-label inv-gap-top"><i class="bi bi-receipt"></i> Bill details</div>
                     <div class="inv-grid">

@@ -76,6 +76,14 @@ test('invoice: rupee inputs use half-up rounding at half-paise boundaries', () =
     assert.equal(core.round2('1.004'), 1);
 });
 
+test('invoice: amount in words uses Indian groups and preserves paise', () => {
+    assert.equal(core.amountInWords(0), 'Rupees Zero Only');
+    assert.equal(core.amountInWords(200), 'Rupees Two Hundred Only');
+    assert.equal(core.amountInWords(236.05), 'Rupees Two Hundred Thirty Six and Five Paise Only');
+    assert.equal(core.amountInWords(12345678), 'Rupees One Crore Twenty Three Lakh Forty Five Thousand Six Hundred Seventy Eight Only');
+    assert.equal(core.amountInWords(1.01), 'Rupee One and One Paisa Only');
+});
+
 test('invoice: a zero rate never creates tax lines', () => {
     const result = core.calculateInvoice(invoice({ gstRate: 0 }));
     assert.equal(result.tax, 0);
@@ -136,6 +144,27 @@ test('invoice: UPI URI carries payee, amount and bill note', () => {
 test('invoice: profile rejects unsafe logo values', () => {
     assert.equal(core.normalizeProfile({ name: 'Shop', logo: 'javascript:alert(1)' }).logo, '');
     assert.equal(core.normalizeProfile(null), null);
+});
+
+test('invoice: signature is bounded, normalized, and optional for legacy invoices', () => {
+    const signature = 'data:image/png;base64,Zm9v';
+    assert.equal(core.normalizeProfile({ name: 'Shop', signature }).signature, signature);
+    assert.equal(core.normalizeProfile({ signature: 'javascript:alert(1)' }).signature, '');
+    assert.equal(core.normalizeProfile({
+        signature: 'data:image/png;base64,' + 'a'.repeat(160001)
+    }).signature, '');
+    assert.equal(core.normalizeInvoice(invoice()).business.signature, '');
+    assert.equal(core.normalizeInvoice(invoice({
+        business: { name: 'Shop', signature }
+    })).business.signature, signature);
+});
+
+test('invoice: watermark accepts bounded image data and rejects unsafe or oversized values', () => {
+    const watermark = 'data:image/png;base64,Zm9v';
+    assert.equal(core.normalizeInvoice(invoice({ watermark })).watermark, watermark);
+    assert.equal(core.normalizeInvoice(invoice({ watermark: 'javascript:alert(1)' })).watermark, '');
+    assert.equal(core.normalizeInvoice(invoice({ watermark: 'data:image/png;base64,' + 'a'.repeat(160001) })).watermark, '');
+    assert.equal(core.normalizeInvoice(invoice()).watermark, '');
 });
 
 test('invoice: share text includes totals and items', () => {

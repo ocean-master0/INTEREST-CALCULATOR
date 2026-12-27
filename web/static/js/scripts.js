@@ -7290,6 +7290,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let invoiceSavedId = null;
     let invoicePaid = false;
     let invoiceLogoData = '';
+    let invoiceLogoWide = false;
+    let invoiceSignatureData = '';
+    let invoiceWatermarkData = '';
+    let invoiceWatermarkRenderData = '';
     let invoiceAutoNumber = '';
 
     function invoiceEl(id) {
@@ -7443,8 +7447,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 address: valueOf('inv-biz-address'),
                 gstin: valueOf('inv-biz-gstin'),
                 upi: valueOf('inv-biz-upi'),
-                logo: invoiceLogoData
+                logo: invoiceLogoData,
+                signature: invoiceSignatureData
             },
+            watermark: invoiceWatermarkData,
             customer: {
                 name: valueOf('inv-customer'),
                 phone: valueOf('inv-customer-phone'),
@@ -7668,23 +7674,31 @@ document.addEventListener('DOMContentLoaded', () => {
         const businessName = business.name || L('Your Business', 'आपका व्यवसाय');
         const docTitle = t.tax > 0 ? L('TAX INVOICE', 'जीएसटी बिल') : L('INVOICE', 'बिल');
         const customerName = customer.name || L('Walk-in customer', 'ग्राहक');
+        const hasWordmark = !!(business.logo && invoiceLogoWide);
+        const watermarkLayer = inv.watermark
+            ? `<div class="inv-watermark" aria-hidden="true" style="background-image:url('${escapeHtml(invoiceWatermarkRenderData || inv.watermark)}')"></div>`
+            : '';
         const logo = business.logo
             ? `<img class="inv-brand-logo" src="${escapeHtml(business.logo)}" alt="">`
             : '';
         const qr = invoiceBuildQr(inv, t.total);
         const qrHtml = qr
             ? `<div class="inv-qr"><img src="${escapeHtml(qr)}" alt="${escapeHtml(L('UPI payment QR', 'UPI भुगतान QR'))}"><small>${escapeHtml(L('Scan to pay', 'भुगतान के लिए स्कैन करें'))}</small><span>${escapeHtml(business.upi || '')}</span></div>`
-            : `<div class="inv-qr"><div class="inv-qr-empty">${escapeHtml(L('Add a UPI ID to show the payment QR', 'भुगतान QR के लिए UPI ID जोड़ें'))}</div></div>`;
+            : '';
 
         const itemRows = t.items.map((line) =>
-            `<tr>
-                <td>${escapeHtml(line.desc)}${inv.gstScope === 'item'
-                    ? `<small class="inv-line-gst">GST ${escapeHtml(String(line.gstRate))}%</small>`
-                    : ''}</td>
-                <td class="num">${escapeHtml(String(line.qty))}</td>
-                <td class="num">${escapeHtml(core.money(line.rate))}</td>
-                <td class="num">${escapeHtml(core.money(line.amount))}</td>
-            </tr>`
+            `<div class="inv-receipt-item">
+                <div class="inv-receipt-item-main">
+                    <b>${escapeHtml(line.desc)}</b>
+                    <strong>${escapeHtml(core.money(line.amount))}</strong>
+                </div>
+                <div class="inv-receipt-item-meta">
+                    <span>${escapeHtml(String(line.qty))} × ${escapeHtml(core.money(line.rate))}</span>
+                    ${inv.gstScope === 'item'
+                        ? `<small>GST ${escapeHtml(String(line.gstRate))}%</small>`
+                        : ''}
+                </div>
+            </div>`
         ).join('');
 
         const totalRows = [];
@@ -7706,45 +7720,46 @@ document.addEventListener('DOMContentLoaded', () => {
             .filter(Boolean).map(escapeHtml).join(' · ');
 
         paper.innerHTML =
-            `<div class="inv-paper-head">
-                <div class="inv-brand">
-                    ${logo}
-                    <div class="inv-brand-copy">
-                        <h3>${escapeHtml(businessName)}</h3>
+            `<div class="inv-receipt-edge inv-receipt-edge-top" aria-hidden="true"></div>
+            <div class="inv-receipt-body">
+                ${watermarkLayer}
+                <div class="inv-paper-head">
+                    <div class="inv-brand">${logo}</div>
+                    <div class="inv-brand-copy${hasWordmark ? ' inv-brand-wordmark-copy' : ''}">
+                        ${hasWordmark ? '' : `<h3>${escapeHtml(businessName)}</h3>`}
                         ${businessMeta ? `<p>${businessMeta}</p>` : ''}
                     </div>
+                    <div class="inv-doc">
+                        <span class="inv-doc-title">${escapeHtml(docTitle)}</span>
+                        <b>${escapeHtml(inv.number || '')}</b>
+                        <small>${escapeHtml(invoiceDateDisplay(inv.date) || L('No date', 'तारीख नहीं'))}</small>
+                    </div>
                 </div>
-                <div class="inv-doc">
-                    <span class="inv-doc-title">${escapeHtml(docTitle)}</span>
-                    <b>${escapeHtml(inv.number || '')}</b>
-                    <small>${escapeHtml(invoiceDateDisplay(inv.date) || L('No date', 'तारीख नहीं'))}</small>
+                <div class="inv-billto">
+                    <div>
+                        <small>${escapeHtml(L('Bill to', 'ग्राहक'))}</small>
+                        <b>${escapeHtml(customerName)}</b>
+                        ${customerMeta ? `<p>${customerMeta}</p>` : ''}
+                    </div>
+                    ${invoicePaid
+                        ? `<span class="inv-paid-stamp">${escapeHtml(L('PAID', 'भुगतान'))}</span>`
+                        : ''}
                 </div>
-            </div>
-            <div class="inv-billto">
-                <div>
-                    <small>${escapeHtml(L('Bill to', 'ग्राहक'))}</small>
-                    <b>${escapeHtml(customerName)}</b>
-                    ${customerMeta ? `<p>${customerMeta}</p>` : ''}
+                <div class="inv-receipt-items">
+                    <div class="inv-receipt-items-head">
+                        <b>${escapeHtml(L('Item', 'आइटम'))}</b>
+                        <b>${escapeHtml(L('Amount', 'रकम'))}</b>
+                    </div>
+                    ${itemRows || `<div class="inv-empty-row">${escapeHtml(L('No items', 'कोई आइटम नहीं'))}</div>`}
                 </div>
-                ${invoicePaid
-                    ? `<span class="inv-paid-stamp">${escapeHtml(L('PAID', 'भुगतान'))}</span>`
-                    : `<span class="inv-unpaid-stamp">${escapeHtml(L('PAYMENT DUE', 'बाकी'))}</span>`}
+                <div class="inv-bottom">
+                    <div class="inv-totals">${totalRows.join('')}</div>
+                    ${qrHtml}
+                </div>
+                ${inv.notes ? `<div class="inv-notes">${escapeHtml(inv.notes)}</div>` : ''}
+                <div class="inv-paper-foot">${escapeHtml(L('Thank you!', 'धन्यवाद!'))}</div>
             </div>
-            <table class="inv-table">
-                <thead><tr>
-                    <th class="inv-col-desc">${escapeHtml(L('Item', 'आइटम'))}</th>
-                    <th class="inv-col-qty num">${escapeHtml(L('Qty', 'मात्रा'))}</th>
-                    <th class="inv-col-rate num">${escapeHtml(L('Rate', 'दर'))}</th>
-                    <th class="inv-col-amt num">${escapeHtml(L('Amount', 'रकम'))}</th>
-                </tr></thead>
-                <tbody>${itemRows || `<tr class="inv-empty-row"><td colspan="4">${escapeHtml(L('No items', 'कोई आइटम नहीं'))}</td></tr>`}</tbody>
-            </table>
-            <div class="inv-bottom">
-                ${qrHtml}
-                <div class="inv-totals">${totalRows.join('')}</div>
-            </div>
-            ${inv.notes ? `<div class="inv-notes">${escapeHtml(inv.notes)}</div>` : ''}
-            <div class="inv-paper-foot">${escapeHtml(L('Computer-generated invoice · Thank you!', 'कंप्यूटर से बना बिल · धन्यवाद!'))}</div>`;
+            <div class="inv-receipt-edge inv-receipt-edge-bottom" aria-hidden="true"></div>`;
 
         result.classList.remove('hidden');
         invoicePaidSync();
@@ -7809,12 +7824,15 @@ document.addEventListener('DOMContentLoaded', () => {
             address: (invoiceEl('inv-biz-address') || {}).value || '',
             gstin: (invoiceEl('inv-biz-gstin') || {}).value || '',
             upi: (invoiceEl('inv-biz-upi') || {}).value || '',
-            logo: invoiceLogoData
+            logo: invoiceLogoData,
+            signature: invoiceSignatureData
         };
     }
 
     function invoiceApplyLogo(dataUrl, previewOnly) {
         invoiceLogoData = dataUrl || '';
+        invoiceLogoWide = false;
+        const logoSource = invoiceLogoData;
         const preview = invoiceEl('inv-logo-preview');
         const remove = invoiceEl('inv-logo-remove');
         if (preview) {
@@ -7823,9 +7841,73 @@ document.addEventListener('DOMContentLoaded', () => {
                 : '<i class="bi bi-image"></i>';
         }
         if (remove) remove.classList.toggle('hidden', !invoiceLogoData);
+        if (logoSource) {
+            invoiceLoadImage(logoSource).then((image) => {
+                if (invoiceLogoData !== logoSource) return;
+                invoiceLogoWide = !!(image && image.width / image.height >= 2.2);
+                if (invoiceCurrent && invoiceCurrent.business &&
+                    invoiceCurrent.business.logo === logoSource &&
+                    invoiceTotals && !invoiceTotals.error) {
+                    invoiceRenderPaper();
+                }
+            });
+        }
         if (!previewOnly && invoiceCurrent) {
             invoiceCurrent.business = invoiceCurrent.business || {};
             invoiceCurrent.business.logo = invoiceLogoData;
+            if (invoiceTotals && !invoiceTotals.error) invoiceRenderPaper();
+        }
+    }
+
+    function invoiceApplySignature(dataUrl, previewOnly) {
+        invoiceSignatureData = dataUrl || '';
+        const preview = invoiceEl('inv-signature-preview');
+        const remove = invoiceEl('inv-signature-remove');
+        if (preview) {
+            preview.innerHTML = invoiceSignatureData
+                ? `<img src="${escapeHtml(invoiceSignatureData)}" alt="${escapeHtml(L('Uploaded signature', 'अपलोड किया गया हस्ताक्षर'))}">`
+                : '<i class="bi bi-pen" aria-hidden="true"></i>';
+        }
+        if (remove) remove.classList.toggle('hidden', !invoiceSignatureData);
+        if (!previewOnly && invoiceCurrent) {
+            invoiceCurrent.business = invoiceCurrent.business || {};
+            invoiceCurrent.business.signature = invoiceSignatureData;
+        }
+    }
+
+    function invoiceApplyWatermark(dataUrl, previewOnly) {
+        invoiceWatermarkData = dataUrl || '';
+        invoiceWatermarkRenderData = invoiceWatermarkData;
+        const watermarkSource = invoiceWatermarkData;
+        const preview = invoiceEl('inv-watermark-preview');
+        const remove = invoiceEl('inv-watermark-remove');
+        if (preview) {
+            preview.innerHTML = watermarkSource
+                ? `<img src="${escapeHtml(watermarkSource)}" alt="">`
+                : '<i class="bi bi-droplet"></i>';
+        }
+        if (remove) remove.classList.toggle('hidden', !invoiceWatermarkData);
+        if (watermarkSource) {
+            invoiceLoadImage(watermarkSource).then((image) => {
+                if (!image || invoiceWatermarkData !== watermarkSource) return;
+                try {
+                    const watermarkCanvas = invoiceCreateWatermarkCanvas(image);
+                    invoiceWatermarkRenderData = watermarkCanvas.toDataURL('image/png');
+                    if (preview) {
+                        preview.innerHTML = `<img src="${escapeHtml(invoiceWatermarkRenderData)}" alt="">`;
+                    }
+                    if (invoiceCurrent && invoiceCurrent.watermark === watermarkSource &&
+                        invoiceTotals && !invoiceTotals.error) {
+                        invoiceRenderPaper();
+                    }
+                } catch (e) {
+                    invoiceWatermarkRenderData = watermarkSource;
+                }
+            });
+        }
+        if (!previewOnly && invoiceCurrent) {
+            invoiceCurrent.watermark = invoiceWatermarkData;
+            if (invoiceTotals && !invoiceTotals.error) invoiceRenderPaper();
         }
     }
 
@@ -7841,6 +7923,7 @@ document.addEventListener('DOMContentLoaded', () => {
         set('inv-biz-gstin', profile.gstin);
         set('inv-biz-upi', profile.upi);
         invoiceApplyLogo(profile.logo || '', true);
+        invoiceApplySignature(profile.signature || '', true);
     }
 
     function invoicePrefillFromSaved() {
@@ -7853,6 +7936,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!nameInput || !nameInput.value.trim()) {
                 invoiceApplyProfile(latest.invoice.business);
             }
+            invoiceApplyWatermark(latest.invoice.watermark || '', true);
             if (latest.invoice.gstRate >= 0 && invoiceEl('inv-gst-rate') &&
                 !invoiceEl('inv-gst-rate').value.trim()) {
                 invoiceEl('inv-gst-rate').value = String(latest.invoice.gstRate);
@@ -8082,112 +8166,187 @@ document.addEventListener('DOMContentLoaded', () => {
             const M = 14;
             const PW = 210;
             const PH = doc.internal.pageSize.height;
-            const copper = [169, 112, 63];
-            const dark = [90, 59, 34];
+            const copper = [224, 139, 34];
+            const dark = [20, 40, 75];
             const green = [47, 125, 91];
             const muted = [124, 100, 78];
-            const lineColor = [224, 205, 182];
-            const paper = [255, 253, 247];
-
-            doc.setFillColor(paper[0], paper[1], paper[2]);
-            doc.rect(0, 0, PW, PH, 'F');
-            doc.setFillColor(dark[0], dark[1], dark[2]);
-            doc.rect(0, 0, PW, 42, 'F');
-            doc.setFillColor(copper[0], copper[1], copper[2]);
-            doc.rect(0, 42, PW, 2.5, 'F');
-
+            const lineColor = [222, 228, 237];
+            const paper = [255, 255, 255];
             const business = inv.business || {};
             const customer = inv.customer || {};
             const businessName = business.name || 'Your Business';
+            const invoiceLogic = invoiceCore();
+            const amountWords = invoiceLogic && invoiceLogic.amountInWords
+                ? invoiceLogic.amountInWords(totals.total)
+                : '';
             const logo = business.logo || '';
-            let brandX = M;
-            if (logo) {
+            const logoImg = await invoiceLoadImage(logo);
+            const isWordmark = !!(logoImg && logoImg.width / logoImg.height >= 2.2);
+            let signatureData = business.signature || '';
+            const signatureImg = await invoiceLoadImage(signatureData);
+            if (signatureImg && /^data:image\/webp/i.test(signatureData)) {
                 try {
-                    doc.addImage(logo, invoiceLogoImageType(logo), M, 10, 22, 22);
-                    brandX = M + 27;
-                } catch (e) { brandX = M; }
+                    const signatureCanvas = document.createElement('canvas');
+                    signatureCanvas.width = signatureImg.naturalWidth || signatureImg.width;
+                    signatureCanvas.height = signatureImg.naturalHeight || signatureImg.height;
+                    const signatureContext = signatureCanvas.getContext('2d');
+                    signatureContext.drawImage(signatureImg, 0, 0);
+                    signatureData = signatureCanvas.toDataURL('image/png');
+                } catch (e) {
+                    signatureData = '';
+                }
+            }
+            const watermarkImg = await invoiceLoadImage(inv.watermark || '');
+            const watermarkCanvas = watermarkImg ? invoiceCreateWatermarkCanvas(watermarkImg) : null;
+            const rotatedWatermark = watermarkCanvas ? invoiceRotateCanvas(watermarkCanvas, -18) : null;
+            let watermarkData = '';
+            if (rotatedWatermark) {
+                const watermarkJpegCanvas = document.createElement('canvas');
+                watermarkJpegCanvas.width = rotatedWatermark.width;
+                watermarkJpegCanvas.height = rotatedWatermark.height;
+                const watermarkJpegCtx = watermarkJpegCanvas.getContext('2d');
+                watermarkJpegCtx.fillStyle = '#FFFFFF';
+                watermarkJpegCtx.fillRect(0, 0, watermarkJpegCanvas.width, watermarkJpegCanvas.height);
+                watermarkJpegCtx.drawImage(rotatedWatermark, 0, 0);
+                watermarkData = watermarkJpegCanvas.toDataURL('image/jpeg', 0.88);
+            }
+            const paintPageBackground = () => {
+                doc.setFillColor(paper[0], paper[1], paper[2]);
+                doc.rect(0, 0, PW, PH, 'F');
+                if (!watermarkData) return;
+                try {
+                    const scale = Math.min(
+                        128 / rotatedWatermark.width,
+                        112 / rotatedWatermark.height
+                    );
+                    const wmWidth = rotatedWatermark.width * scale;
+                    const wmHeight = rotatedWatermark.height * scale;
+                    doc.addImage(
+                        watermarkData,
+                        'JPEG',
+                        (PW - wmWidth) / 2,
+                        (PH - wmHeight) / 2,
+                        wmWidth,
+                        wmHeight
+                    );
+                } catch (e) {
+                }
+            };
+
+            paintPageBackground();
+            doc.setFillColor(dark[0], dark[1], dark[2]);
+            doc.rect(0, 0, PW, 2.5, 'F');
+            doc.setFillColor(copper[0], copper[1], copper[2]);
+            doc.rect(0, 41, PW, 1.2, 'F');
+
+            let brandX = M;
+            let metaY = 24;
+            if (logoImg) {
+                try {
+                    const maxLogoWidth = isWordmark ? 64 : 20;
+                    const maxLogoHeight = isWordmark ? 18 : 20;
+                    const logoScale = Math.min(
+                        maxLogoWidth / logoImg.width,
+                        maxLogoHeight / logoImg.height
+                    );
+                    const logoWidth = logoImg.width * logoScale;
+                    const logoHeight = logoImg.height * logoScale;
+                    doc.addImage(
+                        logo,
+                        invoiceLogoImageType(logo),
+                        M,
+                        10 + (maxLogoHeight - logoHeight) / 2,
+                        logoWidth,
+                        logoHeight
+                    );
+                    if (isWordmark) {
+                        metaY = 33;
+                    } else {
+                        brandX = M + logoWidth + 6;
+                    }
+                } catch (e) {
+                    brandX = M;
+                }
             } else {
-                doc.setFillColor(255, 248, 236);
-                doc.roundedRect(M, 10, 22, 22, 4, 4, 'F');
-                doc.setTextColor(dark[0], dark[1], dark[2]);
-                doc.setFont('helvetica', 'bold');
-                doc.setFontSize(15);
-                doc.text(String(businessName).slice(0, 1).toUpperCase(), M + 11, 25, { align: 'center' });
-                brandX = M + 27;
+                brandX = M;
             }
 
-            doc.setTextColor(255, 248, 236);
-            doc.setFont('helvetica', 'bold');
-            doc.setFontSize(15);
-            doc.text(String(businessName).slice(0, 40), brandX, 18);
+            if (!isWordmark) {
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(13);
+                doc.text(
+                    doc.splitTextToSize(String(businessName), PW - brandX - M - 42)[0],
+                    brandX,
+                    18
+                );
+            }
             const meta = [business.address, business.phone, business.gstin ? 'GSTIN: ' + business.gstin : '']
                 .filter(Boolean).join('  ·  ');
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(7.5);
-            doc.setTextColor(236, 220, 200);
+            doc.setTextColor(muted[0], muted[1], muted[2]);
             if (meta) {
                 const metaLines = doc.splitTextToSize(meta, PW - brandX - M - 38).slice(0, 3);
-                metaLines.forEach((line, index) => doc.text(line, brandX, 24 + index * 3.6));
+                metaLines.forEach((line, index) => doc.text(line, brandX, metaY + index * 3.6));
             }
 
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(14);
-            doc.setTextColor(242, 211, 164);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
             doc.text(totals.tax > 0 ? 'TAX INVOICE' : 'INVOICE', PW - M, 16, { align: 'right' });
             doc.setFontSize(8);
-            doc.setTextColor(255, 248, 236);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
             doc.text('No: ' + (inv.number || '-'), PW - M, 23, { align: 'right' });
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(8);
+            doc.setTextColor(muted[0], muted[1], muted[2]);
             doc.text('Date: ' + (invoiceDateDisplay(inv.date) || '-'), PW - M, 28, { align: 'right' });
             if (invoicePaid) {
                 doc.setFont('helvetica', 'bold');
-                doc.setTextColor(126, 219, 174);
+                doc.setTextColor(green[0], green[1], green[2]);
                 doc.text('PAID', PW - M, 36, { align: 'right' });
             }
 
-            let y = 52;
+            let y = 48;
             doc.setFillColor(252, 247, 238);
             doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
-            doc.roundedRect(M, y, 106, 27, 3, 3, 'FD');
+            doc.roundedRect(M, y, 106, 23, 3, 3, 'FD');
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(6.5);
             doc.setTextColor(copper[0], copper[1], copper[2]);
-            doc.text('BILL TO', M + 5, y + 6.5);
-            doc.setFontSize(10.5);
+            doc.text('BILL TO', M + 5, y + 5.5);
+            doc.setFontSize(9.5);
             doc.setTextColor(dark[0], dark[1], dark[2]);
-            doc.text(String(customer.name || 'Walk-in customer').slice(0, 40), M + 5, y + 13);
+            doc.text(String(customer.name || 'Walk-in customer').slice(0, 40), M + 5, y + 12);
             const customerMeta = [customer.phone, customer.address, customer.gstin ? 'GSTIN: ' + customer.gstin : '']
                 .filter(Boolean).join('  ·  ');
             if (customerMeta) {
                 doc.setFont('helvetica', 'normal');
-                doc.setFontSize(7);
+                doc.setFontSize(6.5);
                 doc.setTextColor(muted[0], muted[1], muted[2]);
-                const lines = doc.splitTextToSize(customerMeta, 96).slice(0, 2);
+                const lines = doc.splitTextToSize(customerMeta, 96).slice(0, 1);
                 lines.forEach((line, index) => doc.text(line, M + 5, y + 18 + index * 3.4));
             }
 
+            const dueX = PW - M - 70;
+            doc.setFillColor(245, 247, 250);
+            doc.roundedRect(dueX, y, 70, 23, 3, 3, 'F');
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(6.5);
             doc.setTextColor(copper[0], copper[1], copper[2]);
-            doc.text('BILL DATE', PW - M - 58, y + 6.5);
-            doc.setFontSize(9);
+            doc.text(invoicePaid ? 'AMOUNT PAID' : 'AMOUNT DUE', dueX + 5, y + 6);
+            doc.setFontSize(15);
             doc.setTextColor(dark[0], dark[1], dark[2]);
-            doc.text(invoiceDateDisplay(inv.date) || '-', PW - M, y + 7, { align: 'right' });
-            if (inv.dueDate) {
-                doc.setFont('helvetica', 'normal');
-                doc.setFontSize(7);
-                doc.setTextColor(muted[0], muted[1], muted[2]);
-                doc.text('Due: ' + invoiceDateDisplay(inv.dueDate), PW - M, y + 12, { align: 'right' });
-            }
-            y += 34;
+            doc.text(invoiceDocMoney(totals.total), dueX + 5, y + 17.5);
+            y = 78;
 
             const descWidth = 98;
             const colQty = 128;
             const colRate = 158;
             const colAmount = PW - M;
             const tableHead = () => {
-                doc.setFillColor(copper[0], copper[1], copper[2]);
+                doc.setFillColor(dark[0], dark[1], dark[2]);
                 doc.rect(M, y, PW - M * 2, 8.5, 'F');
                 doc.setFont('helvetica', 'bold');
                 doc.setFontSize(7);
@@ -8206,8 +8365,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const rowHeight = Math.max(8.5, descLines.length * 3.8 + 4.5 + (itemGst ? 3.2 : 0));
                 if (y + rowHeight > 252) {
                     doc.addPage();
-                    doc.setFillColor(paper[0], paper[1], paper[2]);
-                    doc.rect(0, 0, PW, PH, 'F');
+                    paintPageBackground();
                     y = 18;
                     tableHead();
                 }
@@ -8239,33 +8397,36 @@ document.addEventListener('DOMContentLoaded', () => {
             doc.line(M, y, PW - M, y);
             y += 7;
 
+            const qr = invoiceBuildQr(inv, totals.total);
             if (y > 215) {
                 doc.addPage();
-                doc.setFillColor(paper[0], paper[1], paper[2]);
-                doc.rect(0, 0, PW, PH, 'F');
-                y = 20;
-            }
-
-            const qr = invoiceBuildQr(inv, totals.total);
-            const qrTop = y;
-            if (qr) {
-                try {
-                    // qrcode-generator returns a GIF data URL; jsPDF decodes
-                    // GIF87a/89a itself, but the format hint must match.
-                    doc.addImage(qr, /^data:image\/gif/i.test(qr) ? 'GIF' : 'PNG', M, y, 33, 33);
-                } catch (e) {}
+                paintPageBackground();
+                doc.setFillColor(dark[0], dark[1], dark[2]);
+                doc.rect(0, 0, PW, 2.5, 'F');
+                doc.setFillColor(copper[0], copper[1], copper[2]);
+                doc.rect(0, 14, PW, 0.8, 'F');
                 doc.setFont('helvetica', 'bold');
-                doc.setFontSize(6.5);
-                doc.setTextColor(green[0], green[1], green[2]);
-                doc.text('SCAN TO PAY', M, y + 38);
-                doc.setFont('helvetica', 'normal');
-                doc.setFontSize(6.5);
-                doc.setTextColor(muted[0], muted[1], muted[2]);
-                doc.text(String(business.upi || ''), M, y + 42);
+                doc.setFontSize(8);
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                doc.text('INVOICE SUMMARY', M, 10);
+                y = 22;
             }
 
             const tx = 112;
-            let ty = y;
+            const summaryTop = y + 3;
+            const wordLines = amountWords
+                ? doc.splitTextToSize(amountWords, tx - M - 10).slice(0, 3)
+                : [];
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(6.5);
+            doc.setTextColor(copper[0], copper[1], copper[2]);
+            doc.text('AMOUNT IN WORDS', M, summaryTop + 3);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
+            wordLines.forEach((line, index) => doc.text(line, M, summaryTop + 8 + index * 3.8));
+
+            let ty = summaryTop + 1;
             const totalLine = (label, value, bold) => {
                 doc.setFont('helvetica', bold ? 'bold' : 'normal');
                 doc.setFontSize(bold ? 9 : 8);
@@ -8296,26 +8457,91 @@ document.addEventListener('DOMContentLoaded', () => {
             doc.text(invoiceDocMoney(totals.total), PW - M - 3, ty + 2, { align: 'right' });
             ty += 11;
 
-            y = Math.max(qrTop + (qr ? 44 : 0), ty) + 6;
-
+            let summaryBottom = Math.max(ty + 3, summaryTop + 9 + wordLines.length * 3.8);
             if (inv.notes) {
-                if (y > 258) {
-                    doc.addPage();
-                    doc.setFillColor(paper[0], paper[1], paper[2]);
-                    doc.rect(0, 0, PW, PH, 'F');
-                    y = 20;
-                }
+                const noteLines = doc.splitTextToSize(String(inv.notes), tx - M - 10).slice(0, 4);
+                const notesY = summaryTop + 12 + wordLines.length * 3.8;
                 doc.setFont('helvetica', 'bold');
                 doc.setFontSize(6.5);
                 doc.setTextColor(copper[0], copper[1], copper[2]);
-                doc.text('NOTES', M, y);
+                doc.text('NOTES', M, notesY);
                 doc.setFont('helvetica', 'normal');
                 doc.setFontSize(7.5);
                 doc.setTextColor(muted[0], muted[1], muted[2]);
-                const noteLines = doc.splitTextToSize(String(inv.notes), PW - M * 2);
-                noteLines.forEach((textLine, index) => doc.text(textLine, M, y + 4 + index * 3.6));
-                y += 4 + noteLines.length * 3.6;
+                noteLines.forEach((line, index) => doc.text(line, M, notesY + 4 + index * 3.6));
+                summaryBottom = Math.max(summaryBottom, notesY + 5 + noteLines.length * 3.6);
             }
+
+            let paymentTop = Math.max(157, summaryBottom + 14);
+            if (paymentTop + (qr ? 47 : 0) + 35 > PH - 18) {
+                doc.addPage();
+                paintPageBackground();
+                doc.setFillColor(dark[0], dark[1], dark[2]);
+                doc.rect(0, 0, PW, 2.5, 'F');
+                doc.setFillColor(copper[0], copper[1], copper[2]);
+                doc.rect(0, 14, PW, 0.8, 'F');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(8);
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                doc.text('PAYMENT & SIGNATURE', M, 10);
+                paymentTop = 22;
+            }
+            if (qr) {
+                doc.setFillColor(245, 247, 250);
+                doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+                doc.roundedRect(M, paymentTop, PW - M * 2, 47, 3, 3, 'FD');
+                try {
+                    // qrcode-generator returns a GIF data URL; jsPDF decodes
+                    // GIF87a/89a itself, but the format hint must match.
+                    doc.addImage(qr, /^data:image\/gif/i.test(qr) ? 'GIF' : 'PNG', M + 5, paymentTop + 5, 36, 36);
+                } catch (e) {}
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(8);
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                doc.text('SCAN TO PAY  |  UPI', M + 48, paymentTop + 11);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(9);
+                doc.setTextColor(dark[0], dark[1], dark[2]);
+                doc.text(String(business.upi || ''), M + 48, paymentTop + 22);
+                doc.setFontSize(7);
+                doc.setTextColor(muted[0], muted[1], muted[2]);
+                doc.text('Reference: Bill ' + (inv.number || '-'), M + 48, paymentTop + 32);
+            }
+
+            const signY = Math.max(paymentTop + (qr ? 57 : 10), 239);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(dark[0], dark[1], dark[2]);
+            doc.text('For ' + String(businessName).slice(0, 55), PW - M, signY, { align: 'right' });
+            if (signatureImg && signatureData) {
+                try {
+                    const maxSignatureWidth = 40;
+                    const maxSignatureHeight = 10;
+                    const signatureScale = Math.min(
+                        maxSignatureWidth / signatureImg.width,
+                        maxSignatureHeight / signatureImg.height
+                    );
+                    const signatureWidth = signatureImg.width * signatureScale;
+                    const signatureHeight = signatureImg.height * signatureScale;
+                    const signatureX = PW - M - 42 + (42 - signatureWidth) / 2;
+                    const signatureY = signY + 3 + (maxSignatureHeight - signatureHeight) / 2;
+                    doc.addImage(
+                        signatureData,
+                        /^data:image\/png/i.test(signatureData) ? 'PNG' : 'JPEG',
+                        signatureX,
+                        signatureY,
+                        signatureWidth,
+                        signatureHeight
+                    );
+                } catch (e) {}
+            }
+            doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+            doc.setLineWidth(0.35);
+            doc.line(PW - M - 42, signY + 16, PW - M, signY + 16);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7);
+            doc.setTextColor(muted[0], muted[1], muted[2]);
+            doc.text('Authorised Signatory', PW - M, signY + 21, { align: 'right' });
 
             const pageCount = doc.getNumberOfPages();
             for (let p = 1; p <= pageCount; p++) {
@@ -8387,260 +8613,330 @@ document.addEventListener('DOMContentLoaded', () => {
         ctx.closePath();
     }
 
+    function invoiceImageAlphaBounds(img) {
+        const sampleScale = Math.min(1, 320 / Math.max(img.width, img.height));
+        const sampleWidth = Math.max(1, Math.round(img.width * sampleScale));
+        const sampleHeight = Math.max(1, Math.round(img.height * sampleScale));
+        const sample = document.createElement('canvas');
+        sample.width = sampleWidth;
+        sample.height = sampleHeight;
+        const sampleCtx = sample.getContext('2d');
+        sampleCtx.drawImage(img, 0, 0, sampleWidth, sampleHeight);
+        const pixels = sampleCtx.getImageData(0, 0, sampleWidth, sampleHeight).data;
+        let left = sampleWidth;
+        let top = sampleHeight;
+        let right = -1;
+        let bottom = -1;
+        let maxAlpha = 0;
+        for (let y = 0; y < sampleHeight; y++) {
+            for (let x = 0; x < sampleWidth; x++) {
+                const alpha = pixels[(y * sampleWidth + x) * 4 + 3];
+                if (alpha > maxAlpha) maxAlpha = alpha;
+                if (alpha <= 1) continue;
+                left = Math.min(left, x);
+                top = Math.min(top, y);
+                right = Math.max(right, x);
+                bottom = Math.max(bottom, y);
+            }
+        }
+        if (right < left || bottom < top) {
+            return { x: 0, y: 0, width: img.width, height: img.height, maxAlpha };
+        }
+        const padding = 1;
+        const x = Math.max(0, (left - padding) / sampleScale);
+        const y = Math.max(0, (top - padding) / sampleScale);
+        const rightEdge = Math.min(img.width, (right + padding + 1) / sampleScale);
+        const bottomEdge = Math.min(img.height, (bottom + padding + 1) / sampleScale);
+        return {
+            x,
+            y,
+            width: rightEdge - x,
+            height: bottomEdge - y,
+            maxAlpha
+        };
+    }
+
+    function invoiceLimitCanvasAlpha(canvas, maxAlpha, targetAlpha) {
+        const sourceAlpha = Math.max(0, Number(maxAlpha) || 0) / 255;
+        const target = Math.max(0, Math.min(255, Number(targetAlpha) || 0)) / 255;
+        if (!sourceAlpha || sourceAlpha <= target) return;
+        const alphaScale = target / sourceAlpha;
+        const ctx = canvas.getContext('2d');
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const pixels = imageData.data;
+        for (let i = 3; i < pixels.length; i += 4) {
+            pixels[i] = Math.round(pixels[i] * alphaScale);
+        }
+        ctx.putImageData(imageData, 0, 0);
+    }
+
+    function invoiceCreateWatermarkCanvas(img) {
+        const bounds = invoiceImageAlphaBounds(img);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.ceil(bounds.width));
+        canvas.height = Math.max(1, Math.ceil(bounds.height));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(
+            img,
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+        invoiceLimitCanvasAlpha(canvas, bounds.maxAlpha, 31);
+        return canvas;
+    }
+
+    function invoiceRotateCanvas(source, degrees) {
+        const radians = degrees * Math.PI / 180;
+        const cosine = Math.abs(Math.cos(radians));
+        const sine = Math.abs(Math.sin(radians));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(source.width * cosine + source.height * sine);
+        canvas.height = Math.ceil(source.width * sine + source.height * cosine);
+        const ctx = canvas.getContext('2d');
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.rotate(radians);
+        ctx.drawImage(source, -source.width / 2, -source.height / 2);
+        return canvas;
+    }
+
     async function invoiceCreateCanvas(inv, totals) {
-        const W = 1080;
-        const M = 64;
-        const core = invoiceCore();
+        const W = 794;
+        const pageHeight = 1123;
+        const M = 54;
+        const right = W - M;
+        const contentWidth = W - M * 2;
         const business = inv.business || {};
         const customer = inv.customer || {};
         const businessName = business.name || 'Your Business';
-        const contentWidth = W - M * 2;
         const measure = document.createElement('canvas').getContext('2d');
-        const sans = 'Manrope, "Segoe UI", sans-serif';
-        const serif = 'Georgia, "Times New Roman", serif';
-
-        measure.font = '600 26px ' + sans;
+        const sans = 'Arial, Helvetica, sans-serif';
+        const logic = invoiceCore();
+        const logo = await invoiceLoadImage(business.logo || '');
+        const logoWide = !!(logo && logo.width / logo.height >= 2.2);
+        const displayBrandName = !logoWide;
+        const logoMaxWidth = logoWide ? 258 : 66;
+        const logoMaxHeight = logoWide ? 72 : 66;
+        const logoScale = logo
+            ? Math.min(logoMaxWidth / logo.width, logoMaxHeight / logo.height)
+            : 0;
+        const logoWidth = logo ? logo.width * logoScale : 0;
+        const logoHeight = logo ? logo.height * logoScale : 0;
+        measure.font = '700 25px ' + sans;
+        const brandLines = displayBrandName ? invoiceCanvasWrap(measure, businessName, 310, 2) : [];
+        const meta = [business.address, business.phone, business.gstin ? 'GSTIN: ' + business.gstin : '']
+            .filter(Boolean).join('  ·  ');
+        measure.font = '400 12px ' + sans;
+        const metaLines = meta ? invoiceCanvasWrap(measure, meta, 330, 2) : [];
+        const customerMeta = [customer.phone, customer.address, customer.gstin ? 'GSTIN: ' + customer.gstin : '']
+            .filter(Boolean).join('  ·  ');
+        measure.font = '400 12px ' + sans;
+        const customerLines = customerMeta ? invoiceCanvasWrap(measure, customerMeta, 360, 2) : [];
         const prepared = totals.items.map((line) => {
-            measure.font = '600 26px ' + sans;
-            const descLines = invoiceCanvasWrap(measure, line.desc || 'Item', 560, 4);
+            measure.font = '400 14px ' + sans;
+            const descLines = invoiceCanvasWrap(measure, line.desc || 'Item', contentWidth - 225, 4);
             const itemGst = inv.gstScope === 'item' ? 'GST ' + line.gstRate + '%' : '';
             return {
                 line,
                 descLines,
                 itemGst,
-                height: Math.max(62, descLines.length * 34 + 24 + (itemGst ? 26 : 0))
+                height: Math.max(38, descLines.length * 19 + 18 + (itemGst ? 13 : 0))
             };
         });
-        const itemHeight = prepared.reduce((sum, row) => sum + row.height, 0);
-        measure.font = '500 24px ' + sans;
-        const noteLines = inv.notes ? invoiceCanvasWrap(measure, inv.notes, contentWidth - 40, 5) : [];
+        measure.font = '400 11px ' + sans;
+        const noteLines = inv.notes ? invoiceCanvasWrap(measure, inv.notes, 350, 3) : [];
         const taxRows = invoiceTaxRows(totals);
-        const totalsRows = 1 +
-            (totals.discount > 0 ? 1 : 0) +
-            taxRows.length +
-            (totals.roundOff !== 0 ? 1 : 0);
-        const qrBlockHeight = business.upi ? 330 : 0;
-        const totalsHeight = totalsRows * 40 + 80;
-        const bottomHeight = Math.max(qrBlockHeight, totalsHeight);
-        const height = 300 + 150 + 60 + itemHeight + 40 + bottomHeight + (noteLines.length ? noteLines.length * 36 + 70 : 0) + 110;
-
-        const canvas = document.createElement('canvas');
-        canvas.width = W;
-        canvas.height = Math.ceil(height);
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#FFFDF7';
-        ctx.fillRect(0, 0, W, canvas.height);
-
-        ctx.fillStyle = '#5A3B22';
-        ctx.fillRect(0, 0, W, 210);
-        ctx.fillStyle = '#A9703F';
-        ctx.fillRect(0, 210, W, 8);
-
-        const logo = await invoiceLoadImage(business.logo || '');
-        let brandX = M;
-        if (logo) {
-            ctx.fillStyle = '#FFF8EC';
-            invoiceCanvasRoundRect(ctx, M, 38, 118, 118, 18);
-            ctx.fill();
-            ctx.save();
-            invoiceCanvasRoundRect(ctx, M + 6, 44, 106, 106, 14);
-            ctx.clip();
-            ctx.drawImage(logo, M + 6, 44, 106, 106);
-            ctx.restore();
-            brandX = M + 142;
-        } else {
-            ctx.fillStyle = '#FFF8EC';
-            invoiceCanvasRoundRect(ctx, M, 38, 118, 118, 18);
-            ctx.fill();
-            ctx.fillStyle = '#5A3B22';
-            ctx.font = '700 62px ' + serif;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(String(businessName).slice(0, 1).toUpperCase(), M + 59, 100);
-            brandX = M + 142;
-        }
-
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
-        ctx.fillStyle = '#FFF8EC';
-        ctx.font = '700 48px ' + serif;
-        const brandLines = invoiceCanvasWrap(ctx, businessName, 600, 2);
-        brandLines.forEach((textLine, index) => ctx.fillText(textLine, brandX, 82 + index * 52));
-
-        const meta = [business.address, business.phone, business.gstin ? 'GSTIN: ' + business.gstin : '']
-            .filter(Boolean).join('  ·  ');
-        if (meta) {
-            ctx.fillStyle = '#EADCC8';
-            ctx.font = '500 22px ' + sans;
-            const metaLines = invoiceCanvasWrap(ctx, meta, 600, 3);
-            metaLines.forEach((textLine, index) => ctx.fillText(textLine, brandX, 150 + index * 28));
-        }
-
-        ctx.textAlign = 'right';
-        ctx.fillStyle = '#F2D3A4';
-        ctx.font = '700 30px ' + sans;
-        ctx.fillText(totals.tax > 0 ? 'TAX INVOICE' : 'INVOICE', W - M, 66);
-        ctx.fillStyle = '#FFF8EC';
-        ctx.font = '600 26px ' + sans;
-        ctx.fillText(inv.number || '', W - M, 106);
-        ctx.fillStyle = '#EADCC8';
-        ctx.font = '500 24px ' + sans;
-        ctx.fillText(invoiceDateDisplay(inv.date) || '', W - M, 142);
-        if (invoicePaid) {
-            ctx.fillStyle = '#2F7D5B';
-            invoiceCanvasRoundRect(ctx, W - M - 96, 160, 96, 34, 10);
-            ctx.fill();
-            ctx.fillStyle = '#FFFFFF';
-            ctx.font = '700 20px ' + sans;
-            ctx.textAlign = 'center';
-            ctx.fillText('PAID', W - M - 48, 184);
-            ctx.textAlign = 'right';
-        }
-
-        let y = 262;
-        ctx.fillStyle = '#FBF5EA';
-        invoiceCanvasRoundRect(ctx, M, y, contentWidth, 132, 18);
-        ctx.fill();
-        ctx.fillStyle = '#A9703F';
-        ctx.font = '700 20px ' + sans;
-        ctx.textAlign = 'left';
-        ctx.fillText('BILL TO', M + 24, y + 34);
-        ctx.fillStyle = '#2A1A0E';
-        ctx.font = '700 32px ' + sans;
-        ctx.fillText(String(customer.name || 'Walk-in customer').slice(0, 44), M + 24, y + 74);
-        const customerMeta = [customer.phone, customer.address, customer.gstin ? 'GSTIN: ' + customer.gstin : '']
-            .filter(Boolean).join('  ·  ');
-        if (customerMeta) {
-            ctx.fillStyle = '#7C6450';
-            ctx.font = '500 21px ' + sans;
-            const customerLines = invoiceCanvasWrap(ctx, customerMeta, contentWidth - 60, 2);
-            customerLines.forEach((textLine, index) => ctx.fillText(textLine, M + 24, y + 104 + index * 25));
-        }
-        y += 156;
-
-        ctx.fillStyle = '#A9703F';
-        ctx.fillRect(M, y, contentWidth, 54);
-        ctx.fillStyle = '#FFF8EC';
-        ctx.font = '700 20px ' + sans;
-        ctx.fillText('ITEM', M + 18, y + 34);
-        ctx.textAlign = 'right';
-        ctx.fillText('QTY', 708, y + 34);
-        ctx.fillText('RATE', 860, y + 34);
-        ctx.fillText('AMOUNT', W - M - 18, y + 34);
-        y += 54;
-
-        prepared.forEach((row, index) => {
-            if (index % 2 === 1) {
-                ctx.fillStyle = '#FAF5EB';
-                ctx.fillRect(M, y, contentWidth, row.height);
-            }
-            ctx.fillStyle = '#2A1A0E';
-            ctx.font = '600 25px ' + sans;
-            ctx.textAlign = 'left';
-            row.descLines.forEach((textLine, li) => {
-                ctx.fillText(textLine, M + 18, y + 40 + li * 32);
-            });
-            if (row.itemGst) {
-                ctx.fillStyle = '#A08A72';
-                ctx.font = '600 18px ' + sans;
-                ctx.fillText(row.itemGst, M + 18, y + 40 + row.descLines.length * 32 - 4);
-            }
-            ctx.fillStyle = '#6F5640';
-            ctx.font = '500 24px ' + sans;
-            ctx.textAlign = 'right';
-            ctx.fillText(String(row.line.qty), 708, y + 40);
-            ctx.fillText(invoiceMoney(row.line.rate), 860, y + 40);
-            ctx.fillStyle = '#2A1A0E';
-            ctx.font = '600 24px ' + sans;
-            ctx.fillText(invoiceMoney(row.line.amount), W - M - 18, y + 40);
-            y += row.height;
-        });
-
-        ctx.strokeStyle = '#E0CDB6';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(M, y);
-        ctx.lineTo(W - M, y);
-        ctx.stroke();
-        y += 30;
-
+        const totalsRows = 1 + (totals.discount > 0 ? 1 : 0) + taxRows.length + (totals.roundOff !== 0 ? 1 : 0);
         const qr = invoiceBuildQr(inv, totals.total);
         const qrImg = qr ? await invoiceLoadImage(qr) : null;
-        if (qrImg) {
-            ctx.fillStyle = '#FFFFFF';
-            invoiceCanvasRoundRect(ctx, M, y, 250, 250, 14);
-            ctx.fill();
-            ctx.drawImage(qrImg, M + 10, y + 10, 230, 230);
-            ctx.textAlign = 'left';
-            ctx.fillStyle = '#2F7D5B';
-            ctx.font = '700 20px ' + sans;
-            ctx.fillText('SCAN TO PAY', M, y + 278);
-            ctx.fillStyle = '#7C6450';
-            ctx.font = '500 20px ' + sans;
-            ctx.fillText(String(business.upi || ''), M, y + 304);
+        const amountWords = logic && logic.amountInWords ? logic.amountInWords(totals.total) : '';
+        const billTop = 184;
+        const tableTop = 294;
+        const itemRowsTop = tableTop + 36;
+        const itemsHeight = prepared.reduce((sum, row) => sum + row.height, 0);
+        const itemsEnd = itemRowsTop + itemsHeight;
+        const summaryTop = itemsEnd + 24;
+        const summaryHeight = 52 + totalsRows * 25;
+        const wordsLines = amountWords ? invoiceCanvasWrap(measure, amountWords, 365, 3) : [];
+        const notesTop = summaryTop + Math.max(54, wordsLines.length * 18 + 30);
+        const notesHeight = noteLines.length ? 30 + noteLines.length * 16 : 0;
+        const summaryBottom = Math.max(summaryTop + summaryHeight, notesTop + notesHeight);
+        const paymentTop = Math.max(610, summaryBottom + 34);
+        const signatureTop = Math.max(930, paymentTop + (qrImg ? 220 : 100));
+        const footerTop = Math.max(pageHeight - 64, signatureTop + 112);
+        const logicalCanvasHeight = Math.ceil(Math.max(pageHeight, footerTop + 42));
+        const renderScale = Math.min(
+            4,
+            16384 / W,
+            16384 / logicalCanvasHeight,
+            Math.sqrt(16000000 / (W * logicalCanvasHeight))
+        );
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(W * renderScale);
+        canvas.height = Math.ceil(logicalCanvasHeight * renderScale);
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.scale(renderScale, renderScale);
+
+        const watermarkImg = await invoiceLoadImage(inv.watermark || '');
+        const watermark = watermarkImg ? invoiceCreateWatermarkCanvas(watermarkImg) : null;
+        if (watermark) {
+            const scale = Math.min(
+                470 / watermark.width,
+                430 / watermark.height
+            );
+            const wmWidth = watermark.width * scale;
+            const wmHeight = watermark.height * scale;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(M, 160, contentWidth, logicalCanvasHeight - 240);
+            ctx.clip();
+            ctx.translate(W / 2, logicalCanvasHeight * 0.52);
+            ctx.rotate(-18 * Math.PI / 180);
+            ctx.globalCompositeOperation = 'multiply';
+            ctx.drawImage(watermark, -wmWidth / 2, -wmHeight / 2, wmWidth, wmHeight);
+            ctx.restore();
         }
 
-        let ty = y + 16;
-        const row = (label, value, strong) => {
-            ctx.textAlign = 'left';
-            ctx.fillStyle = strong ? '#5A3B22' : '#7C6450';
-            ctx.font = (strong ? '700 ' : '500 ') + (strong ? 28 : 24) + 'px ' + sans;
-            ctx.fillText(label, 620, ty);
-            ctx.textAlign = 'right';
-            ctx.fillStyle = strong ? '#5A3B22' : '#2A1A0E';
-            ctx.font = (strong ? '700 ' : '600 ') + (strong ? 28 : 24) + 'px ' + sans;
-            ctx.fillText(value, W - M, ty);
-            ty += strong ? 46 : 36;
+        const line = (x1, y1, x2, y2, color, width) => {
+            ctx.beginPath();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width || 1;
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
         };
-        row('Subtotal', invoiceMoney(totals.subtotal));
-        if (totals.discount > 0) row('Discount', '- ' + invoiceMoney(totals.discount));
-        taxRows.forEach((taxRow) => {
-            row(taxRow.label, invoiceMoney(taxRow.value));
-        });
-        if (totals.roundOff !== 0) {
-            row('Round off', (totals.roundOff > 0 ? '+ ' : '- ') + invoiceMoney(Math.abs(totals.roundOff)));
-        }
-        ty += 8;
-        ctx.fillStyle = '#5A3B22';
-        invoiceCanvasRoundRect(ctx, 604, ty - 32, W - M - 604, 56, 12);
-        ctx.fill();
-        ctx.fillStyle = '#F2D3A4';
-        ctx.font = '700 20px ' + sans;
-        ctx.textAlign = 'left';
-        ctx.fillText('TOTAL', 624, ty + 3);
-        ctx.fillStyle = '#FFF8EC';
-        ctx.font = '700 28px ' + sans;
-        ctx.textAlign = 'right';
-        ctx.fillText(invoiceMoney(totals.total), W - M - 20, ty + 3);
-        ty += 44;
+        const text = (value, x, y, font, color, align) => {
+            ctx.font = font;
+            ctx.fillStyle = color;
+            ctx.textAlign = align || 'left';
+            ctx.textBaseline = 'alphabetic';
+            ctx.fillText(String(value), x, y);
+        };
+        const dark = '#14284B';
+        const copper = '#E08B22';
+        const muted = '#7C6450';
 
-        y = Math.max(y + (qrImg ? 320 : 0), ty) + 18;
+        ctx.fillStyle = dark;
+        ctx.fillRect(0, 0, W, 9);
+        ctx.fillStyle = copper;
+        ctx.fillRect(0, 155, W, 5);
+
+        const brandX = M;
+        if (logo) {
+            ctx.save();
+            ctx.drawImage(logo, brandX, 37, logoWidth, logoHeight);
+            ctx.restore();
+        }
+        if (!logoWide) {
+            brandLines.forEach((brandLine, index) => text(brandLine, logo ? brandX + logoWidth + 16 : brandX, 63 + index * 29, '700 25px ' + sans, dark));
+        }
+        metaLines.forEach((metaLine, index) => text(metaLine, brandX, 137 + index * 16, '400 12px ' + sans, muted));
+        text(totals.tax > 0 ? 'TAX INVOICE' : 'INVOICE', right, 61, '700 31px ' + sans, dark, 'right');
+        text('No: ' + (inv.number || '-'), right, 91, '700 14px ' + sans, dark, 'right');
+        text('Date: ' + (invoiceDateDisplay(inv.date) || '-'), right, 117, '400 13px ' + sans, muted, 'right');
+        if (invoicePaid) text('PAID', right, 140, '700 12px ' + sans, '#2F7D5B', 'right');
+
+        ctx.fillStyle = '#F7F8FA';
+        ctx.strokeStyle = '#E3E7ED';
+        ctx.lineWidth = 1;
+        invoiceCanvasRoundRect(ctx, M, billTop, 400, 82, 9);
+        ctx.fill();
+        ctx.stroke();
+        text('BILL TO', M + 18, billTop + 24, '700 11px ' + sans, copper);
+        text(customer.name || 'Walk-in customer', M + 18, billTop + 49, '700 19px ' + sans, dark);
+        customerLines.forEach((customerLine, index) => text(customerLine, M + 18, billTop + 68 + index * 15, '400 11px ' + sans, muted));
+
+        ctx.fillStyle = '#F3F5F8';
+        invoiceCanvasRoundRect(ctx, 500, billTop, 240, 82, 9);
+        ctx.fill();
+        text(invoicePaid ? 'AMOUNT PAID' : 'AMOUNT DUE', 520, billTop + 25, '700 11px ' + sans, muted);
+        text(invoiceMoney(totals.total), 520, billTop + 59, '700 29px ' + sans, dark);
+
+        const colNumber = M + 16;
+        const colItem = M + 54;
+        const colQty = right - 206;
+        const colRate = right - 111;
+        const colAmount = right - 14;
+        ctx.fillStyle = dark;
+        ctx.fillRect(M, tableTop, contentWidth, 36);
+        text('#', colNumber, tableTop + 23, '700 12px ' + sans, '#FFF8EC');
+        text('ITEM', colItem, tableTop + 23, '700 12px ' + sans, '#FFF8EC');
+        text('QTY', colQty, tableTop + 23, '700 12px ' + sans, '#FFF8EC', 'right');
+        text('RATE', colRate, tableTop + 23, '700 12px ' + sans, '#FFF8EC', 'right');
+        text('AMOUNT', colAmount, tableTop + 23, '700 12px ' + sans, '#FFF8EC', 'right');
+
+        let rowY = itemRowsTop;
+        prepared.forEach((row, index) => {
+            if (index % 2 === 1) {
+                ctx.fillStyle = '#F8F9FB';
+                ctx.fillRect(M, rowY, contentWidth, row.height);
+            }
+            text(String(index + 1), colNumber, rowY + 22, '400 13px ' + sans, muted);
+            row.descLines.forEach((description, lineIndex) => {
+                text(description, colItem, rowY + 22 + lineIndex * 18, '400 14px ' + sans, dark);
+            });
+            if (row.itemGst) text(row.itemGst, colItem, rowY + row.height - 4, '400 10px ' + sans, muted);
+            text(String(row.line.qty), colQty, rowY + 22, '400 13px ' + sans, dark, 'right');
+            text(invoiceMoney(row.line.rate), colRate, rowY + 22, '400 13px ' + sans, dark, 'right');
+            text(invoiceMoney(row.line.amount), colAmount, rowY + 22, '600 13px ' + sans, dark, 'right');
+            line(M, rowY + row.height, right, rowY + row.height, '#DEE3EA', 1);
+            rowY += row.height;
+        });
+
+        text('AMOUNT IN WORDS', M, summaryTop + 13, '700 11px ' + sans, copper);
+        wordsLines.forEach((wordLine, index) => text(wordLine, M, summaryTop + 39 + index * 19, '700 15px ' + sans, dark));
+
+        let totalY = summaryTop + 12;
+        const totalRow = (label, value, strong) => {
+            text(label, 510, totalY, (strong ? '700 14px ' : '400 13px ') + sans, strong ? dark : muted);
+            text(value, right - 8, totalY, (strong ? '700 14px ' : '600 13px ') + sans, dark, 'right');
+            totalY += strong ? 31 : 25;
+        };
+        totalRow('Subtotal', invoiceMoney(totals.subtotal));
+        if (totals.discount > 0) totalRow('Discount', '- ' + invoiceMoney(totals.discount));
+        taxRows.forEach((taxRow) => totalRow(taxRow.label, invoiceMoney(taxRow.value)));
+        if (totals.roundOff !== 0) totalRow('Round off', (totals.roundOff > 0 ? '+ ' : '- ') + invoiceMoney(Math.abs(totals.roundOff)));
+        ctx.fillStyle = dark;
+        invoiceCanvasRoundRect(ctx, 492, totalY - 5, 248, 42, 8);
+        ctx.fill();
+        text('TOTAL', 509, totalY + 22, '700 15px ' + sans, '#F2D3A4');
+        text(invoiceMoney(totals.total), right - 13, totalY + 22, '700 17px ' + sans, '#FFF8EC', 'right');
 
         if (noteLines.length) {
-            ctx.fillStyle = '#A9703F';
-            ctx.font = '700 20px ' + sans;
-            ctx.textAlign = 'left';
-            ctx.fillText('NOTES', M, y);
-            ctx.fillStyle = '#7C6450';
-            ctx.font = '500 23px ' + sans;
-            noteLines.forEach((textLine, index) => ctx.fillText(textLine, M, y + 32 + index * 34));
-            y += 32 + noteLines.length * 34;
+            text('NOTES', M, notesTop + 12, '700 10px ' + sans, copper);
+            noteLines.forEach((noteLine, index) => text(noteLine, M, notesTop + 30 + index * 16, '400 11px ' + sans, muted));
         }
 
-        const footerY = canvas.height - 42;
-        ctx.strokeStyle = '#E0CDB6';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(M, footerY - 22);
-        ctx.lineTo(W - M, footerY - 22);
-        ctx.stroke();
-        ctx.fillStyle = '#A08A72';
-        ctx.font = '500 19px ' + sans;
-        ctx.textAlign = 'center';
-        ctx.fillText('Computer-generated invoice  ·  Thank you!', W / 2, footerY + 4);
+        if (qrImg) {
+            ctx.fillStyle = '#F3F5F8';
+            ctx.strokeStyle = '#E3E7ED';
+            invoiceCanvasRoundRect(ctx, M, paymentTop, contentWidth, 180, 11);
+            ctx.fill();
+            ctx.stroke();
+            ctx.drawImage(qrImg, M + 20, paymentTop + 20, 140, 140);
+            text('SCAN TO PAY  |  UPI', M + 190, paymentTop + 44, '700 17px ' + sans, dark);
+            text(String(business.upi || ''), M + 190, paymentTop + 78, '400 17px ' + sans, dark);
+            text('Reference: Bill ' + (inv.number || '-'), M + 190, paymentTop + 112, '400 14px ' + sans, muted);
+        }
+
+        text('For ' + businessName, right, signatureTop + 6, '700 15px ' + sans, dark, 'right');
+        line(right - 180, signatureTop + 48, right, signatureTop + 48, '#DDE2E8', 1);
+        text('Authorised Signatory', right, signatureTop + 69, '400 13px ' + sans, muted, 'right');
+        line(M, footerTop, right, footerTop, '#DDE2E8', 1);
+        text('Thank you for your business.', M, footerTop + 24, '700 13px ' + sans, dark);
+        text('Computer-generated invoice', M, footerTop + 44, '400 12px ' + sans, muted);
+        text('Page 1 of 1', right, footerTop + 44, '400 12px ' + sans, muted, 'right');
         return canvas;
     }
-
     async function invoiceShareImage(inv, totals) {
         if (!inv || !totals || totals.error) {
             showAppToast(L('Generate the bill first', 'पहले बिल बनाएं'));
@@ -8684,6 +8980,8 @@ document.addEventListener('DOMContentLoaded', () => {
         set('inv-biz-gstin', business.gstin);
         set('inv-biz-upi', business.upi);
         invoiceApplyLogo(business.logo || '', true);
+        invoiceApplySignature(business.signature || '', true);
+        invoiceApplyWatermark(inv.watermark || '', true);
         set('inv-customer', inv.customer.name);
         set('inv-customer-phone', inv.customer.phone);
         set('inv-customer-address', inv.customer.address);
@@ -8783,6 +9081,119 @@ document.addEventListener('DOMContentLoaded', () => {
         if (numberInput) numberInput.value = invoiceAutoNumber;
         invoiceRenderItems([]);
         invoicePaidSync();
+    }
+
+    function invoiceCompressImageFile(file, preserveTransparency, normalizeWatermark, forceNormalize) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+                const img = new Image();
+                img.onload = () => {
+                    const originalData = String(reader.result || '');
+                    if (/^image\/(?:png|jpe?g)$/i.test(file.type || '') &&
+                        originalData.length <= 150000 &&
+                        Math.max(img.width, img.height) <= 1440 &&
+                        !forceNormalize) {
+                        resolve(originalData);
+                        return;
+                    }
+                    const sourceBounds = preserveTransparency
+                        ? invoiceImageAlphaBounds(img)
+                        : { x: 0, y: 0, width: img.width, height: img.height, maxAlpha: 255 };
+                    let max = preserveTransparency ? 1440 : 320;
+                    let quality = 0.85;
+                    try {
+                        for (let attempt = 0; attempt < 7; attempt++) {
+                            const scale = Math.min(1, max / Math.max(sourceBounds.width, sourceBounds.height));
+                            const width = Math.max(1, Math.round(sourceBounds.width * scale));
+                            const height = Math.max(1, Math.round(sourceBounds.height * scale));
+                            const canvas = document.createElement('canvas');
+                            canvas.width = width;
+                            canvas.height = height;
+                            const ctx = canvas.getContext('2d');
+                            if (!ctx) {
+                                reject(new Error('Canvas unavailable'));
+                                return;
+                            }
+                            if (!preserveTransparency) {
+                                ctx.fillStyle = '#FFFFFF';
+                                ctx.fillRect(0, 0, width, height);
+                            }
+                            ctx.drawImage(
+                                img,
+                                sourceBounds.x,
+                                sourceBounds.y,
+                                sourceBounds.width,
+                                sourceBounds.height,
+                                0,
+                                0,
+                                width,
+                                height
+                            );
+                            if (normalizeWatermark) {
+                                invoiceLimitCanvasAlpha(canvas, sourceBounds.maxAlpha, 31);
+                            }
+                            const dataUrl = canvas.toDataURL(
+                                preserveTransparency ? 'image/png' : 'image/jpeg',
+                                quality
+                            );
+                            if (dataUrl.length <= 150000) {
+                                resolve(dataUrl);
+                                return;
+                            }
+                            max = Math.max(96, Math.round(max * 0.72));
+                            quality = Math.max(0.5, quality - 0.08);
+                        }
+                        resolve('');
+                    } catch (error) {
+                        reject(error);
+                    }
+                };
+                img.onerror = () => reject(new Error('Image decode failed'));
+                img.src = reader.result;
+            };
+            reader.onerror = () => reject(new Error('File read failed'));
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function invoiceBindImageUpload(inputId, isWatermark, isSignature) {
+        invoiceEl(inputId)?.addEventListener('change', (event) => {
+            const input = event.currentTarget;
+            const file = input.files && input.files[0];
+            input.value = '';
+            if (!file) return;
+            if (!/^image\//.test(file.type)) {
+                showAppToast(L('Choose an image file', 'इमेज फाइल चुनें'));
+                return;
+            }
+            if (file.size > 6 * 1024 * 1024) {
+                showAppToast(isSignature
+                    ? L('Signature is too large — use an image under 6 MB', 'हस्ताक्षर बहुत बड़ा है — 6 MB से कम इमेज चुनें')
+                    : isWatermark
+                        ? L('Watermark is too large — use an image under 6 MB', 'वॉटरमार्क बहुत बड़ा है — 6 MB से कम इमेज चुनें')
+                        : L('Logo is too large — use an image under 6 MB', 'लोगो बहुत बड़ा है — 6 MB से कम इमेज चुनें'));
+                return;
+            }
+            invoiceCompressImageFile(file, true, isWatermark, isSignature).then((dataUrl) => {
+                if (!dataUrl) {
+                    showAppToast(L('Could not compress the image — choose a simpler image', 'इमेज छोटी नहीं हो सकी — दूसरी इमेज चुनें'));
+                    return;
+                }
+                if (isWatermark) {
+                    invoiceApplyWatermark(dataUrl, false);
+                    showAppToast(L('Watermark added', 'वॉटरमार्क जुड़ गया'));
+                } else if (isSignature) {
+                    invoiceApplySignature(dataUrl, false);
+                    showAppToast(L('Signature added', 'हस्ताक्षर जोड़ दिया गया'));
+                } else {
+                    invoiceApplyLogo(dataUrl, false);
+                    showAppToast(L('Logo added', 'लोगो जुड़ गया'));
+                }
+            }).catch(() => {
+                showAppToast(L('Could not read the image', 'इमेज पढ़ी नहीं जा सकी'));
+            });
+        });
     }
 
     function initInvoiceFeature() {
@@ -8889,53 +9300,24 @@ document.addEventListener('DOMContentLoaded', () => {
             invoiceUpdateLive();
         });
 
-        invoiceEl('inv-logo-input')?.addEventListener('change', (e) => {
-            const file = e.target.files && e.target.files[0];
-            e.target.value = '';
-            if (!file) return;
-            if (!/^image\//.test(file.type)) {
-                showAppToast(L('Choose an image file', 'इमेज फाइल चुनें'));
-                return;
-            }
-            if (file.size > 6 * 1024 * 1024) {
-                showAppToast(L('Logo is too large — use an image under 6 MB', 'लोगो बहुत बड़ा है — 6 MB से कम इमेज चुनें'));
-                return;
-            }
-            const reader = new FileReader();
-            reader.onload = () => {
-                const img = new Image();
-                img.onload = () => {
-                    let max = 320;
-                    let quality = 0.85;
-                    let dataUrl = '';
-                    for (let attempt = 0; attempt < 3; attempt++) {
-                        const scale = Math.min(1, max / Math.max(img.width, img.height));
-                        const w = Math.max(1, Math.round(img.width * scale));
-                        const h = Math.max(1, Math.round(img.height * scale));
-                        const canvas = document.createElement('canvas');
-                        canvas.width = w;
-                        canvas.height = h;
-                        const ctx = canvas.getContext('2d');
-                        ctx.fillStyle = '#FFFFFF';
-                        ctx.fillRect(0, 0, w, h);
-                        ctx.drawImage(img, 0, 0, w, h);
-                        dataUrl = canvas.toDataURL('image/jpeg', quality);
-                        if (dataUrl.length <= 150000) break;
-                        max = Math.max(120, Math.round(max * 0.75));
-                        quality = Math.max(0.6, quality - 0.1);
-                    }
-                    invoiceApplyLogo(dataUrl, false);
-                    showAppToast(L('Logo added', 'लोगो जुड़ गया'));
-                };
-                img.onerror = () => showAppToast(L('Could not read the image', 'इमेज पढ़ी नहीं जा सकी'));
-                img.src = reader.result;
-            };
-            reader.onerror = () => showAppToast(L('Could not read the image', 'इमेज पढ़ी नहीं जा सकी'));
-            reader.readAsDataURL(file);
+        invoiceBindImageUpload('inv-logo-input', false);
+        invoiceBindImageUpload('inv-watermark-input', true);
+        invoiceBindImageUpload('inv-signature-input', false, true);
+
+        invoiceEl('inv-signature-upload')?.addEventListener('click', () => {
+            invoiceEl('inv-signature-input')?.click();
         });
 
         invoiceEl('inv-logo-remove')?.addEventListener('click', () => {
             invoiceApplyLogo('', false);
+        });
+
+        invoiceEl('inv-signature-remove')?.addEventListener('click', () => {
+            invoiceApplySignature('', false);
+        });
+
+        invoiceEl('inv-watermark-remove')?.addEventListener('click', () => {
+            invoiceApplyWatermark('', false);
         });
 
         invoiceEl('inv-clear')?.addEventListener('click', () => {
@@ -9649,6 +10031,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'UPI ID': 'UPI ID',
         'Address': 'पता',
         'Add logo': 'लोगो जोड़ें',
+        'Upload / replace signature': 'हस्ताक्षर अपलोड / बदलें',
+        'Used only in PDF exports.': 'केवल PDF एक्सपोर्ट में उपयोग होता है।',
         'Remove': 'हटाएं',
         'Bill details': 'बिल की जानकारी',
         'Bill to': 'ग्राहक',
@@ -9738,6 +10122,9 @@ document.addEventListener('DOMContentLoaded', () => {
         'Sort saved calculations': 'सेव कैलकुलेशन क्रम में लगाएं',
         'Sort cleared bills': 'क्लियर बिल क्रम में लगाएं',
         'Add bill': 'बिल जोड़ें',
+        'Signature preview': 'हस्ताक्षर का प्रीव्यू',
+        'Signature image file': 'हस्ताक्षर की इमेज फाइल',
+        'Uploaded signature': 'अपलोड किया गया हस्ताक्षर',
         'Close': 'बंद करें',
         'Dismiss': 'बंद करें',
         'Time Unit': 'समय इकाई',

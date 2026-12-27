@@ -7,7 +7,7 @@
 // Configuration
 // ============================================================
 
-const CACHE_NAME = 'interest-calc-apk-v34';
+const CACHE_NAME = 'interest-calc-apk-v39';
 
 const ASSETS_TO_CACHE = [
     './',

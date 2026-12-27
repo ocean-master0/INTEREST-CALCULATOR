@@ -1,5 +1,5 @@
 {
-  "source_report": "APK_DIFF_REVIEW_PACKET.md (post-remediation independent review, 2026-12-23)",
+  "source_report": "APK_DIFF_REVIEW_PACKET.md (post-remediation independent review, 2026-12-23); INTEREST-CALCULATOR-improvement-report.md (2026-12-26)",
   "created_at": "2026-12-23T00:00:00Z",
   "config": {
     "max_attempts": 3,
@@ -55,6 +55,64 @@
         }
       ],
       "final_note": "Resolved by validating every merged record before persistence. Attempt 1 was rejected because validateExpenseBackup truncates at 20,000 records; attempt 2 uses an uncapped full-set validator and passed independent verification plus regression testing."
+    },
+    {
+      "id": "P0-GRAND-TOTAL",
+      "title": "Inline Grand Total loses to tax amounts",
+      "severity": "high",
+      "location": [
+        "android/app/src/main/java/com/oceanmaster0/interestcalculator/PaymentParser.java:571-607",
+        "android/app/src/test/java/com/oceanmaster0/interestcalculator/PaymentParserTest.java"
+      ],
+      "description": "On an inline receipt row such as `CGST 6.00, SGST 6.00, Grand Total 252.00`, the parser boosts every amount on a total row only when currency symbols are present. Without a symbol, lower tax candidates can outrank the total.",
+      "suggested_fix": "Identify the numeric amount associated with the strongest inline total label and boost only candidates with that value; preserve the existing split-label total behavior.",
+      "status": "fixed_verified",
+      "attempts": [
+        {
+          "attempt_number": 1,
+          "approach": "Parse the amount associated with the strongest inline total label and boost only same-line candidates with that value; preserve split-label logic.",
+          "files_changed": [
+            "android/app/src/main/java/com/oceanmaster0/interestcalculator/PaymentParser.java",
+            "android/app/src/test/java/com/oceanmaster0/interestcalculator/PaymentParserTest.java"
+          ],
+          "fixer_summary": "Inline grand/net/bill/invoice total labels now identify their associated amount, with subtotal and tax-context guards. Parser version was incremented and regressions cover no-currency and currency tax rows.",
+          "verification": {
+            "method": "Independent read-only source re-trace plus direct Java reproduction and JUnitCore execution of PaymentParserTest",
+            "result": "pass",
+            "reason": "The original no-currency and currency examples both select 252.00; a split-label Total still selects 586.00. JUnitCore ran all 44 parser tests. The Gradle task itself remains blocked locally by signing/compileSdk configuration."
+          }
+        }
+      ],
+      "final_note": "Verified: inline totals beat earlier tax amounts without changing split-label behavior. Direct JUnitCore run passed all 44 parser tests; local Gradle task could not configure because of existing Android signing and compileSdk setup."
+    },
+    {
+      "id": "CRIT-CAPACITOR-ANDROID",
+      "title": "Capacitor Android 7.6.8 critical advisory",
+      "severity": "critical",
+      "location": [
+        "package.json:13-15",
+        "package-lock.json:1751-2216"
+      ],
+      "description": "The lockfile resolves @capacitor/android 7.6.8, in the affected range of GHSA-rvm3-566m-v7fv. `npm audit --omit=dev` reports this as critical.",
+      "suggested_fix": "Update Capacitor Android to a patched 7.6.x release and keep the direct Capacitor core dependency compatible; regenerate the lockfile and verify the production dependency audit.",
+      "status": "fixed_verified",
+      "attempts": [
+        {
+          "attempt_number": 1,
+          "approach": "Upgrade Capacitor Android, Core, and CLI together to patched 7.6.11 and regenerate the lockfile without applying broad or forceful audit upgrades.",
+          "files_changed": [
+            "package.json",
+            "package-lock.json"
+          ],
+          "fixer_summary": "Direct Capacitor packages and lockfile now resolve to 7.6.11; npm cap sync completed successfully.",
+          "verification": {
+            "method": "Independent dependency/advisory check, npm ls, and npm audit --omit=dev",
+            "result": "pass",
+            "reason": "@capacitor/android is locked and installed at 7.6.11, outside the GHSA-rvm3-566m-v7fv affected range; production audit reports zero vulnerabilities."
+          }
+        }
+      ],
+      "final_note": "Verified: @capacitor/android/core/cli are 7.6.11 and `npm audit --omit=dev` reports zero vulnerabilities. The full audit still reports separate dev-dependency findings; no forced broad dependency upgrades were made."
     }
   ]
 }

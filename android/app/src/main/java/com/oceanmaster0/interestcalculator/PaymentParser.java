@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  */
 public final class PaymentParser {
 
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
     public static final long MAX_AMOUNT_MINOR = 10000000000L; // ₹10 crore
     public static final long LARGE_AMOUNT_MINOR = 100000000L; // ₹10 lakh
 
@@ -51,8 +51,18 @@ public final class PaymentParser {
         "(?:\\s+(?:amount|payable|due|to\\s+pay))?\\s*:?\\s*$"
     );
 
-    private static final Pattern TOTAL_KEYWORD_LINE = Pattern.compile(
-        "(?i)\\b(?:grand\\s+total|total|amount\\s+due|to\\s+pay)\\b"
+    private static final Pattern TOTAL_INLINE_AMOUNT = Pattern.compile(
+        "(?i)\\b(grand\\s+total|net\\s+total|bill\\s+total|invoice\\s+total|" +
+        "amount\\s+due|to\\s+pay|total)\\b[^0-9\\n]{0,24}" +
+        "([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?![0-9A-Za-z])"
+    );
+
+    private static final Pattern SUBTOTAL_PREFIX = Pattern.compile(
+        "(?i)\\bsub[\\s-]*$"
+    );
+
+    private static final Pattern NON_TOTAL_AMOUNT_CONTEXT = Pattern.compile(
+        "(?i)\\b(?:tax|gst|discount|savings?|qty|items?)\\b"
     );
 
     private static final Pattern RECEIPT_HINT = Pattern.compile(
@@ -595,14 +605,19 @@ public final class PaymentParser {
                         chosen.minor, chosen.text, chosen.line,
                         chosen.score + 35, chosen.decimal));
                 }
-            } else if (TOTAL_KEYWORD_LINE.matcher(line).find() &&
-                       CURRENCY_AMOUNT.matcher(line).find()) {
-                for (int c = 0; c < candidates.size(); c++) {
-                    AmountCandidate candidate = candidates.get(c);
-                    if (candidate.line != i || candidate.minor == null) continue;
-                    candidates.set(c, new AmountCandidate(
-                        candidate.minor, candidate.text, candidate.line,
-                        candidate.score + 20, candidate.decimal));
+            } else {
+                Long inlineTotal = findInlineTotalAmountMinor(line);
+                if (inlineTotal != null) {
+                    for (int c = 0; c < candidates.size(); c++) {
+                        AmountCandidate candidate = candidates.get(c);
+                        if (candidate.line != i || candidate.minor == null ||
+                            !inlineTotal.equals(candidate.minor)) {
+                            continue;
+                        }
+                        candidates.set(c, new AmountCandidate(
+                            candidate.minor, candidate.text, candidate.line,
+                            candidate.score + 20, candidate.decimal));
+                    }
                 }
             }
         }
@@ -649,6 +664,38 @@ public final class PaymentParser {
             truncate(lines.get(best.line), 120), best.score));
 
         return new AmountResult(best.minor, best.text, confidence, ambiguous);
+    }
+
+    private static Long findInlineTotalAmountMinor(String line) {
+        Matcher matcher = TOTAL_INLINE_AMOUNT.matcher(line);
+        Long bestMinor = null;
+        int bestPriority = 0;
+
+        while (matcher.find()) {
+            String prefix = line.substring(0, matcher.start(1));
+            String betweenLabelAndAmount = line.substring(matcher.end(1), matcher.start(2));
+            if (SUBTOTAL_PREFIX.matcher(prefix).find() ||
+                NON_TOTAL_AMOUNT_CONTEXT.matcher(betweenLabelAndAmount).find()) {
+                continue;
+            }
+
+            Long minor = parseMinor(matcher.group(2));
+            if (minor == null) continue;
+
+            String label = matcher.group(1).toLowerCase(Locale.ENGLISH);
+            int priority;
+            if (label.contains("grand")) priority = 4;
+            else if (label.contains("due") || "to pay".equals(label)) priority = 3;
+            else if (label.contains("net") || label.startsWith("bill") ||
+                     label.startsWith("invoice")) priority = 2;
+            else priority = 1;
+
+            if (priority >= bestPriority) {
+                bestMinor = minor;
+                bestPriority = priority;
+            }
+        }
+        return bestMinor;
     }
 
     private static void addAmountCandidate(List<AmountCandidate> out, String digits,

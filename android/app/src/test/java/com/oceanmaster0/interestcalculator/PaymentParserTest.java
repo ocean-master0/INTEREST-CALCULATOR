@@ -402,7 +402,7 @@ public class PaymentParserTest {
             "10 Dec 2026\n" +
             "Success");
 
-        assertEquals(1, result.parserVersion);
+        assertEquals(2, result.parserVersion);
         assertTrue(result.rawText.contains("Paid"));
         assertNotNull(result.evidence.get("amount"));
         assertNotNull(result.evidence.get("date"));
@@ -435,6 +435,26 @@ public class PaymentParserTest {
         assertEquals("2026-12-10", result.date);
         assertEquals("20:45", result.time);
         assertEquals("completed", result.status);
+    }
+
+    @Test
+    public void inlineGrandTotalBeatsEarlierTaxAmountsWithoutCurrencySymbols() {
+        PaymentParser.Result result = parse(
+            "CGST 6.00, SGST 6.00, Grand Total 252.00");
+
+        assertEquals(25200L, result.amountMinor.longValue());
+        assertEquals("high", result.amountConfidence);
+        assertFalse(result.amountAmbiguous);
+    }
+
+    @Test
+    public void inlineGrandTotalBeatsEarlierTaxAmountsWithCurrencySymbols() {
+        PaymentParser.Result result = parse(
+            "CGST \u20B96.00, SGST \u20B96.00, Grand Total \u20B9252.00");
+
+        assertEquals(25200L, result.amountMinor.longValue());
+        assertEquals("high", result.amountConfidence);
+        assertFalse(result.amountAmbiguous);
     }
 
     @Test

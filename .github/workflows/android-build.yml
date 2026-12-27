@@ -112,8 +112,9 @@ jobs:
           fi
           title="Interest Calculator APK ($VERSION)"
           notes="## What's new
-          - Local encrypted .icbackup backups now include saved Expenses receipt images.
-          - OCR drafts remain excluded; older .icbackup backups are still supported.
+          - Add an optional authorised-signatory signature to invoice PDFs; previews and image exports stay unchanged.
+          - Improve payment receipt parsing so inline grand totals are preferred over tax amounts.
+          - Update Capacitor Android dependencies to patched 7.6.11 releases.
 
           ## Install
           Download the APK asset from this release and open it on your Android phone. Allow Install unknown apps if asked. This signed APK is auto-built from the apk branch, can be checked in Settings, and works offline."

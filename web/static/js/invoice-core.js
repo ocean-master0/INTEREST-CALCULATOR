@@ -63,6 +63,60 @@
         }
     }
 
+    function integerInWords(value) {
+        var units = [
+            'Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+            'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
+            'Seventeen', 'Eighteen', 'Nineteen'
+        ];
+        var tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+        var scales = [
+            ['Padma', 1000000000000000],
+            ['Neel', 10000000000000],
+            ['Kharab', 100000000000],
+            ['Arab', 1000000000],
+            ['Crore', 10000000],
+            ['Lakh', 100000],
+            ['Thousand', 1000]
+        ];
+        var number = Math.floor(Math.max(0, Number(value) || 0));
+        var words = [];
+        var i;
+        if (number === 0) return units[0];
+        for (i = 0; i < scales.length; i++) {
+            var scale = scales[i];
+            if (number < scale[1]) continue;
+            var group = Math.floor(number / scale[1]);
+            words.push(integerInWords(group) + ' ' + scale[0]);
+            number %= scale[1];
+        }
+        if (number >= 100) {
+            words.push(units[Math.floor(number / 100)] + ' Hundred');
+            number %= 100;
+        }
+        if (number >= 20) {
+            words.push(tens[Math.floor(number / 10)] + (number % 10 ? ' ' + units[number % 10] : ''));
+        } else if (number > 0) {
+            words.push(units[number]);
+        }
+        return words.join(' ');
+    }
+
+    function amountInWords(value) {
+        var amount = Math.max(0, round2(value));
+        var rupees = Math.floor(amount);
+        var paise = Math.round((amount - rupees) * 100);
+        if (paise === 100) {
+            rupees++;
+            paise = 0;
+        }
+        var words = (rupees === 1 ? 'Rupee ' : 'Rupees ') + integerInWords(rupees);
+        if (paise) {
+            words += ' and ' + integerInWords(paise) + (paise === 1 ? ' Paisa' : ' Paise');
+        }
+        return words + ' Only';
+    }
+
     function pad2(n) {
         return n < 10 ? '0' + n : String(n);
     }
@@ -97,11 +151,15 @@
         return year + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
     }
 
-    function normalizeLogo(value) {
+    function normalizeImage(value) {
         var raw = String(value == null ? '' : value).trim();
         if (!/^data:image\/(?:png|jpe?g|webp);base64,/i.test(raw)) return '';
         if (raw.length > 160000) return '';
         return raw;
+    }
+
+    function normalizeLogo(value) {
+        return normalizeImage(value);
     }
 
     function normalizeProfile(raw) {
@@ -112,7 +170,8 @@
             address: text(raw.address, 200),
             gstin: text(raw.gstin, 20).toUpperCase(),
             upi: text(raw.upi, 80),
-            logo: normalizeLogo(raw.logo)
+            logo: normalizeLogo(raw.logo),
+            signature: normalizeImage(raw.signature)
         };
     }
 
@@ -162,7 +221,7 @@
             date: normalizeDate(raw.date),
             dueDate: normalizeDate(raw.dueDate),
             business: business || {
-                name: '', phone: '', address: '', gstin: '', upi: '', logo: ''
+                name: '', phone: '', address: '', gstin: '', upi: '', logo: '', signature: ''
             },
             customer: {
                 name: text(customer.name, 80),
@@ -177,7 +236,8 @@
             gstType: gstType,
             discount: discount,
             roundOff: roundOff,
-            notes: text(raw.notes, 300)
+            notes: text(raw.notes, 300),
+            watermark: normalizeImage(raw.watermark)
         };
     }
 
@@ -426,6 +486,7 @@
         round2: round2,
         clamp: clamp,
         money: money,
+        amountInWords: amountInWords,
         todayIso: todayIso,
         normalizeDate: normalizeDate,
         normalizeProfile: normalizeProfile,
